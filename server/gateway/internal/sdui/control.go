@@ -465,7 +465,7 @@ func (p *Payload) Validate() *ValidationError {
 
 	errs = append(errs, validatePayloadSections(p.Sections)...)
 	// The field loop above reports the bounds it can address by path; validSections holds the full
-	// reference schema (per-ref id lengths, chips, banners, campaigns). Any section set it rejects is
+	// reference schema (per-ref id lengths, chips, campaigns). Any section set it rejects is
 	// refused here too, so the publish path bounds a stored document exactly as the Studio's editor does.
 	if len(errs) == 0 && len(p.Sections) > 0 && !validSections(p.Sections) {
 		add("sections", "one or more sections exceed the documented bounds")
@@ -501,6 +501,10 @@ func validatePayloadSections(sections []contracts.SduiSection) []FieldError {
 		}
 		if len(section.Title) > maxTitleLen {
 			add(base+".title", fmt.Sprintf("must be %d characters or fewer", maxTitleLen))
+		}
+		if strings.EqualFold(strings.TrimSpace(section.Kind), "heroCarousel") ||
+			isLegacyHeroSectionID(section.ID) {
+			add(base+".kind", "heroCarousel is retired — publish the hero banner on the widget plane")
 		}
 		if len(section.Subtitle) > maxSubtitleLen {
 			add(base+".subtitle", fmt.Sprintf("must be %d characters or fewer", maxSubtitleLen))
@@ -565,6 +569,16 @@ func validTileImage(raw string) bool {
 		if strings.HasPrefix(raw, prefix) && len(raw) > len(prefix) {
 			return true
 		}
+	}
+	return false
+}
+
+// isLegacyHeroSectionID reports the retired section-plane hero ids. The hero banner lives only on
+// the widget plane (`HERO_PROMO_BANNER`), so a publish carrying one of these is refused.
+func isLegacyHeroSectionID(id string) bool {
+	switch strings.TrimSpace(id) {
+	case "adBanner", "martHero", "foodHero", "pharmaHero":
+		return true
 	}
 	return false
 }

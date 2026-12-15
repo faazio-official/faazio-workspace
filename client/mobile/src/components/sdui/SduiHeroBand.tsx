@@ -23,8 +23,8 @@ interface Props extends SduiHeroHandlers {
    * A layout the host already fetched (Food reads it for the header tint too). When given,
    * the band does not poll the same scope a second time.
    */
-  layout?: SduiScreenLayout | null;
-  clockOffset?: number;
+  layout?: SduiScreenLayout | null | undefined;
+  clockOffset?: number | undefined;
   style?: StyleProp<ViewStyle>;
   /**
    * Remove the poster's built-in top gap so it sits flush against whatever is above it (the Home

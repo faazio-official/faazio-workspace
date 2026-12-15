@@ -13,24 +13,10 @@ import { storeDirectory } from '../directory/stores';
 import { filterChips } from './filterFeed';
 import { adCampaigns } from './campaigns';
 
-/** One editorial hero banner (image + copy) carried by a section. Never money — prices are joined. */
-export interface SduiBanner {
-  id: string;
-  title: string;
-  subtitle?: string;
-  /** Background hex for the banner card (mirrors `bgHex`). */
-  accent?: string;
-  imageUrl?: string;
-  /** Deep link the poster opens. Banners are image-only, so the route is the only action. */
-  route?: string;
-  /** Coupon auto-applied to the cart when the shopper taps through the poster. */
-  couponCode?: string;
-}
-
 /** A Home feed section, resolved by ID only. */
 export interface SduiSection {
   id: HomeSectionKind;
-  /** Server widget kind (`heroCarousel`, `productRail`, …). Absent on legacy documents, where the
+  /** Server widget kind (`productRail`, `storeRail`, …). Absent on legacy documents, where the
    * screen falls back to dispatching on `id`. */
   kind?: string;
   /** Locked mobile geometry metadata for the kind (columns, image aspect). */
@@ -61,8 +47,6 @@ export interface SduiSection {
   storeIds?: string[];
   /** Optional per-chip product ids (filter feed). */
   chips?: { id: string; label: string; accent: string; productIds: string[] }[];
-  /** Optional editorial hero banners (Mart hero rail). */
-  banners?: SduiBanner[];
   /** Optional editorial vendor campaigns (Home "Deals of the day" drill-in). */
   campaigns?: SduiCampaign[];
 }
@@ -157,35 +141,6 @@ const TODAYS_SPECIAL_PRODUCT_IDS = [
 ];
 
 export const homeSdui: SduiSection[] = [
-  // Mart-only sections live in the same Home doc so the Mart feed has one merchandising owner
-  // (super-admin SDUI editor) and the mock/remote shapes match exactly. `HomeView` skips unknown
-  // ids (`default → null`); `martService.fetchMartFeed` is the only reader. The `md-*`/`gr-*` ids
-  // are raw here (not `resolveProductIds`) so the seed generator can fail loudly on a typo.
-  {
-    id: 'martHero',
-    title: 'Mart Highlights',
-    accent: '#F25C3D',
-    productIds: [],
-    banners: [
-      { id: 'hb-1', title: 'Big Savings Everyday', subtitle: 'UP TO 50% OFF', accent: '#FFF8D6', imageUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?fm=jpg&fit=crop&q=80&w=400&h=400' },
-      { id: 'hb-2', title: 'Fresh Groceries Doorstep', subtitle: 'FREE DELIVERY', accent: '#E8F5E9', imageUrl: 'https://images.unsplash.com/photo-1579113800032-c38bd1625818?fm=jpg&fit=crop&q=80&w=400&h=400' },
-      { id: 'hb-3', title: 'Electronics Mega Sale', subtitle: 'FLAT 40% OFF', accent: '#FFF3E0', imageUrl: 'https://images.unsplash.com/photo-1498050108023-c5249f4df085?fm=jpg&fit=crop&q=80&w=400&h=400' },
-    ],
-  },
-  // Home top hero: the paid `HOME_HERO` placement renders first; these editorial `banners` are the
-  // DB-driven house fallback shown when no LIVE paid fill exists (same contract as `martHero`/
-  // `foodHero`). Without them the top of Home collapsed to a blank band.
-  {
-    id: 'adBanner',
-    title: 'Offers',
-    accent: '#111827',
-    productIds: [],
-    banners: [
-      { id: 'hbh-1', title: 'One App, Everything You Need', subtitle: 'MART · FOOD · PHARMA', accent: '#E0E7FF', imageUrl: 'https://images.unsplash.com/photo-1607083206869-4c7672e72a8a?fm=jpg&fit=crop&q=80&w=800&h=450' },
-      { id: 'hbh-2', title: 'Fresh Groceries Delivered', subtitle: 'FREE DELIVERY ON ₹499+', accent: '#E8F5E9', imageUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?fm=jpg&fit=crop&q=80&w=800&h=450' },
-      { id: 'hbh-3', title: 'Order Food in Minutes', subtitle: 'LOCAL FAVOURITES', accent: '#FFF3E0', imageUrl: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?fm=jpg&fit=crop&q=80&w=800&h=450' },
-    ],
-  },
   // Home "Hot Brand Deals" — the section itself is a portal-owned container for the vendor
   // campaigns the app renders in the two Home carousels; its own productIds are unused by
   // `BrandCampaignsSection` (kept for shape parity).
@@ -208,22 +163,6 @@ export const homeSdui: SduiSection[] = [
   // Deals lived in code, Essentials in SDUI). Money is joined at compile time by the gateway.
   { id: 'martDeals', title: 'Deals of the Day', accent: '#F25C3D', productIds: ['md-1', 'md-2', 'md-3', 'md-4', 'md-5', 'md-6'] },
   { id: 'martEssentials', title: 'Daily Essentials', accent: '#0F766E', productIds: ['gr-p3', 'gr-p4', 'gr-p5', 'gr-p6', 'gr-p7'] },
-  // Food-only section, same pattern as the Mart rails: lives in the Home doc so Food has one
-  // merchandising owner (super-admin SDUI editor) and the mock/remote shapes match. Only
-  // `restaurantFeedService.fetchRestaurantFeed` reads it (via `GET /sdui/food`); `HomeView` skips
-  // the unknown id. Banners are editorial (never money) and render as the organic fallback when the
-  // paid `FOOD_HERO` placement has no LIVE fill. Raw ids so the seed generator can fail loudly.
-  {
-    id: 'foodHero',
-    title: 'Food Highlights',
-    accent: '#1E5D44',
-    productIds: [],
-    banners: [
-      { id: 'fb-1', title: 'Restaurant Deals Near You', subtitle: 'UP TO 40% OFF', accent: '#E8F5E9', imageUrl: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?fm=jpg&fit=crop&q=80&w=800&h=450' },
-      { id: 'fb-2', title: 'Biryani Festival', subtitle: 'FLAT ₹150 OFF', accent: '#FFF3E0', imageUrl: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?fm=jpg&fit=crop&q=80&w=800&h=450' },
-      { id: 'fb-3', title: 'Late Night Cravings', subtitle: 'FREE DELIVERY', accent: '#EDE9FE', imageUrl: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?fm=jpg&fit=crop&q=80&w=800&h=450' },
-    ],
-  },
   // Food-only dish rail: the super-admin SDUI editor owns "Today's Special Near You" order
   // (ID-only, money joined). Served on `GET /sdui/food` and read by
   // `restaurantFeedService.fetchRestaurantFeed`; `HomeView` skips the id (`default → null`).
@@ -239,17 +178,6 @@ export const homeSdui: SduiSection[] = [
   // dedicated `GET /sdui/pharma`; `HomeView` skips the unknown ids. Rx-gated categories
   // (hypertension/asthma/fever) are deliberately excluded from these public rails. Raw `ph-*` ids
   // so the seed generator fails loudly on a typo (all exist in `catalogIndex`).
-  {
-    id: 'pharmaHero',
-    title: 'Pharma Highlights',
-    accent: '#0E7490',
-    productIds: [],
-    banners: [
-      { id: 'phb-1', title: 'Health Essentials', subtitle: 'UP TO 30% OFF', accent: '#E0F2FE', imageUrl: 'https://images.unsplash.com/photo-1584017911766-d451b3d0e843?fm=jpg&fit=crop&q=80&w=800&h=450' },
-      { id: 'phb-2', title: 'Free Delivery', subtitle: 'ON ORDERS ABOVE ₹499', accent: '#E8F5E9', imageUrl: 'https://images.unsplash.com/photo-1607619056574-7b8d304f2c38?fm=jpg&fit=crop&q=80&w=800&h=450' },
-      { id: 'phb-3', title: 'Upload Prescription', subtitle: 'FASTEST FULFILMENT', accent: '#F3E8FF', imageUrl: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?fm=jpg&fit=crop&q=80&w=800&h=450' },
-    ],
-  },
   // Popular Medicines rail — portal-editable order of OTC products (money joined at compile time).
   { id: 'pharmaPopular', title: 'Popular Medicines', accent: '#0E7490', productIds: ['ph-t1', 'ph-c1', 'ph-s1', 'ph-otc3', 'ph-om1'] },
   // Health Essentials rail — portal-editable order of OTC/device products (Rx excluded).

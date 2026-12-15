@@ -91,15 +91,13 @@
     shopper's district scope, orders resolved rows by the section `sort`, prefers the Tamil `titleTa`
     on a `ta` locale, caps every section at its authored `limit` and renders the authored **See all**
     CTA only when a label is authored.
-12. The **hero band** (`AdBannerSection`) prefers real authored slides: when the feed's `heroCarousel`
-    section holds at least one `https://` poster that is not `images.unsplash.com` seed art, those
-    slides render as the paged carousel; otherwise the band falls back to the published layout-plane
-    `HERO_PROMO_BANNER` widget (`GET /sdui/layout`). A stale seed banner therefore never masks the
-    studio's published hero, and no fixture or editorial art is ever drawn.
-    A banner is an **image-only poster**: the card draws only `imageUrl` — no title above it, no
+12. The **hero band** (`HomeHero` → `SduiHeroBand`) renders only the published layout-plane
+    `HERO_PROMO_BANNER` widget (`GET /sdui/layout`, canonical id `hero_home`). There is no
+    `heroCarousel` section and no fixture or editorial fallback: no live widget → no band.
+    A hero is an **image-only poster**: the card draws only `media.url` — no title above it, no
     headline/subtitle on a scrim, no "Ends in" countdown and no "Offer ended" overlay — and a tap
-    follows the slide's authored `route` (a product/store/venue/coupon deep link, or the sub-app a
-    section-level route names). A slide with no `route` is inert rather than a dead CTA.
+    follows the widget's authored `action.route` (a product/store/venue/coupon deep link). A poster
+    with no route is inert rather than a dead CTA.
 
 ## State
 

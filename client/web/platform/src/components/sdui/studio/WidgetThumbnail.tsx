@@ -23,26 +23,6 @@ function PricePill({ className = "" }: { className?: string }) {
 
 export function WidgetThumbnail({ spec }: { spec: WireframeSpec }) {
   switch (spec.glyph) {
-    case "hero":
-      return (
-        <div className="w-full">
-          <div
-            className={`${PANE} relative flex w-full items-center justify-center bg-muted/40`}
-            style={{ aspectRatio: `${spec.ratio[0]} / ${spec.ratio[1]}` }}
-          >
-            <ImageIcon className="h-3 w-3 text-muted-foreground/70" aria-hidden />
-            <div className="absolute inset-x-2 bottom-1.5 flex items-center gap-1">
-              {Array.from({ length: spec.dots }, (_, i) => (
-                <span
-                  key={i}
-                  className={`h-1 w-1 rounded-full ${i === 0 ? "bg-foreground/80" : "bg-muted-foreground/40"}`}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      );
-
     case "rail":
       return (
         <Row className="w-full overflow-hidden">

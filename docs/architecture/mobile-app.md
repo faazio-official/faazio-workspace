@@ -285,7 +285,7 @@ serves all four surfaces, so a banner cannot exist on one screen and be unreacha
 the server validates/stores, so a layout published at another ratio cannot make one surface's band a
 different height; the frame is never stretched to fit the copy, which is laid over the poster's bottom
 edge, so one poster is the same height on every surface):
-`AdBannerSection` on Home (the first feed row, flush under the header), `SubAppWrapper` on Mart and
+`HomeHero` on Home (in the list header, flush under the header), `SubAppWrapper` on Mart and
 Pharma (the first feed row of `FaMartScreen`/`PharmaScreen`, mounted `flushTop` like Home so it sits
 flush under the pinned sub-app header, scrolls behind it and returns at the top), and
 `FoodHomeScreen` on Food (below `FoodHeader`). Tap
@@ -300,7 +300,8 @@ No promo → the band renders nothing (no house leaf since the `HouseHero` fallb
 `CATEGORY_TOP` and `STORE_TOP` were removed on 2026-11-29 (`0152`): category and
 shop pages carry no banner at all.
 
-**(2026-11-29) Banner vs rail split.** Banners are super-admin SDUI (`/admin/super/banners` →
+**(2026-11-29, consolidated in `0231`) Banner vs rail split.** Banners are super-admin SDUI
+(`/admin/super/sdui` → **Hero banner** →
 `admins.sdui_layout_versions`, widget `HERO_PROMO_BANNER`) and are served **only** from that pipeline
 (`0153` retired `GET /ads/hero` and every `/ads/campaigns*` route). Sellers keep only the three
 **product rails** (`HOME_TOP`, `SPONSORED_SHOWCASE`, `SECTOR_RAIL` via `SponsoredRail`).
@@ -586,7 +587,7 @@ The rail itself is a **plain horizontal `ScrollView`** (not a FlashList) — thi
 Visually, `HubGradient` is a **solid, fully opaque Faazio-blue field** filling the header box (square
  bottom edge, no rounded corners, no drop shadow, no bleed-through that would ghost scrolling
  content under the overlay), so the collapsed header is a clean blue band over the pinned rows.
- The Home hero band (`features/home/sections/AdBannerSection.tsx`) paints a **Faazio-blue → white
+ The Home hero band (`features/home/sections/HomeHero.tsx`) paints a **Faazio-blue → white
  SVG gradient** (`AppGradient`) behind the SDUI poster: solid blue over the top ~62% of the band (so
  it meets the header seamlessly wherever the collage has scrolled) and a gentle fade to the white
  feed through the lower band. The band is padded up by `SECTOR_ART_H` and pulled back with a matching
@@ -1998,9 +1999,9 @@ priority + `SWAP_TO_FALLBACK`/`LOCK_OVERLAY`). The hook hydrates the device-pers
 (`services/api/sduiLayoutCache.ts`, per-scope key, 24 h max age) on cold start before the network
 answer, prefetches every hero media URL as soon as the layout parses, and the ETag turns each
 revalidation into a 304 (the gateway edge-caches the layout; see
-`caching-cloudflare-valkey.md` §5b). Home renders the hero row before the feed resolves
-(`HomeView` puts `adBanner` first while `loading`). All four surfaces now use that same component (`0153`
-retired the ad-server hero fill). The "Today's Special" rail
+`caching-cloudflare-valkey.md` §5b). Home renders the hero in its list header from the same layout
+(no feed-plane hero section any more; `0231` retired it). All four surfaces use the same component
+(`0153` retired the ad-server hero fill). The "Today's Special" rail
 is built from the server-joined `foodSpecials.products` (server money/image/rating); the "What's on
 your mind?" and snack rails render empty because no server feed backs them (no bundled fixture).
 
@@ -2588,7 +2589,7 @@ The "lightweight, fast, secure" mandate (AGENTS.md) is enforced at build and del
   gateway; offline writes still display locally and report `offline`.
 - **Pharma home rails are server-backed (W50)** — stores are server-backed (`getStores('PHARMA')`)
   and the "Popular Medicines"/"Health Essentials" rails now read the Pharma-only
-  `GET /sdui/pharma` projection (allowlist `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, joined to
+  `GET /sdui/pharma` projection (allowlist `pharmaPopular`/`pharmaEssentials`, joined to
   the catalog), with the `@data` fixture as the offline fallback. The section ids reference real,
   non-Rx `ph-*` catalog rows (asserted by the seed generator), close to the Mart/Food symmetry
   (`pharmaService.ts`, `PENDING_WORK.md` W50).

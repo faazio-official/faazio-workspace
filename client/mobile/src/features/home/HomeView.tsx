@@ -4,10 +4,11 @@ import { SPACE } from '@/theme/spacing';
 import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 import { homeSections } from '@data/home/sections';
-import type { SduiBanner, SduiCampaign, SduiSection } from '@data/home/sdui';
+import type { SduiCampaign, SduiSection } from '@data/home/sdui';
 import type { Product, StoreProfile } from '@data/types';
 import type { StoreRecord } from '@data/directory/stores';
 import type { SubAppId } from '@/state/uiStore';
+import type { SduiScreenLayout } from '@/services/api/sduiLayout';
 import { gateway, type DishCard } from '@/services/api/GatewayClient';
 import { useHomeFeed } from './hooks/useHomeFeed';
 import { SECTOR_ART_H } from './hubHeader';
@@ -18,7 +19,7 @@ import { useBootCache } from '@/state/bootCacheStore';
 import { useTabBarClearance } from '@/hooks/useTabBarClearance';
 import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 
-import AdBannerSection from '@/features/home/sections/AdBannerSection';
+import HomeHero from '@/features/home/sections/HomeHero';
 import HomeFeedSkeleton from '@/features/home/components/HomeFeedSkeleton';
 import DealsOfDaySection from '@/features/home/sections/DealsOfDaySection';
 import DishRailSection from '@/features/home/sections/DishRailSection';
@@ -66,6 +67,9 @@ interface HomeViewProps {
   contentPaddingTop: number;
   /** 0 = sector artwork shown, 1 = collapsed. Drives the content-top spacer, never the frame. */
   artProgress: SharedValue<number>;
+  /** The Home layout the header already reads: the hero renders from the same document. */
+  sduiLayout?: SduiScreenLayout | null | undefined;
+  sduiClockOffset?: number | undefined;
 }
 
 /**
@@ -107,7 +111,6 @@ interface HomeRow {
   chipProducts?: Record<string, string[]>;
   chips?: SduiSection['chips'];
   campaigns?: SduiCampaign[];
-  banners?: SduiBanner[];
 }
 
 /**
@@ -119,33 +122,24 @@ interface HomeRow {
  * Keep in step with `server/gateway/internal/sdui/legacy.go` (`LegacySectionKinds`) and
  * `client/web/platform/src/lib/sdui/studio.ts` (`LEGACY_SECTION_KIND`).
  */
-/**
- * A Mart/Food/Pharma section belongs to its own screen, never to Main Home. The gateway already
- * withholds them from `GET /sdui/home`; this is the client-side guard for a cached or older body, and
- * it keeps a vertical hero from repainting the home hero a second time.
- */
 const VERTICAL_SECTION_ID = /^(mart|food|pharma)/;
 
 const isVerticalSection = (id: string) => VERTICAL_SECTION_ID.test(id);
+/** A legacy hero row from an older cached feed: the hero is a widget now, never a section. */
+const isLegacyHeroRow = (row: { id: string; kind?: string }) =>
+  row.kind === 'heroCarousel' || /^(adBanner|martHero|foodHero|pharmaHero)$/.test(row.id);
 
 const LEGACY_KIND: Record<string, string> = {
-  adBanner: 'heroCarousel',
   hotBrandDeals: 'adShelves',
   coinsPromo: 'promoPair',
   dealsOfDay: 'productRail',
   /** Dining specials are a second product rail on the legacy Home document. */
   diningSpecials: 'productRail',
   sponsoredRail: 'adRail',
-  /** Mart vertical: the published hero is a banner carousel, its two rails are product rails. */
-  martHero: 'heroCarousel',
   martDeals: 'productRail',
   martEssentials: 'productRail',
-  /** Food vertical: hero carousel, the dish rail, and the rated-venue store rail. */
-  foodHero: 'heroCarousel',
   foodSpecials: 'productRail',
   mostRatedVenues: 'storeRail',
-  /** Pharma vertical. */
-  pharmaHero: 'heroCarousel',
   pharmaPopular: 'productRail',
   pharmaEssentials: 'productRail',
   mostRatedDining: 'storeRail',
@@ -197,6 +191,8 @@ function HomeView({
   viewportH,
   contentPaddingTop,
   artProgress,
+  sduiLayout,
+  sduiClockOffset,
 }: HomeViewProps) {
   /**
    * Cards read their own cart line (`useCartLineQuantity`), so this screen does NOT subscribe to the
@@ -282,38 +278,41 @@ function HomeView({
       // wait for the feed: rendering it here puts the published poster on the first frame while the
       // rails are still loading. When the feed lands, the server row order takes over.
       if (!loading) return [];
-      const skeleton = (cachedFeed ?? []).filter((s) => !isVerticalSection(s.id));
-      if (skeleton.length === 0) return [{ id: 'adBanner' }, { id: 'feedLoading' }];
+      const skeleton = (cachedFeed ?? []).filter(
+        (s) => !isVerticalSection(s.id) && !isLegacyHeroRow(s),
+      );
+      if (skeleton.length === 0) return [{ id: 'feedLoading' }];
       return skeleton.map((s): HomeRow => ({ id: s.id, kind: s.kind, preset: s.preset }));
     }
-    return feed.filter((s) => !isVerticalSection(s.id)).map((s): HomeRow => ({
-      id: s.id,
-      kind: s.kind,
-      title: s.title,
-      subtitle: s.subtitle,
-      accent: s.accent,
-      seeAllLabel: s.seeAllLabel,
-      seeAllRoute: s.seeAllRoute,
-      taxonomyCategoryIds: s.taxonomyCategoryIds,
-      preset: s.preset,
-      layout: s.layout,
-      fillMode: s.fillMode,
-      limit: s.limit,
-      sort: s.sort,
-      districtIds: s.districtIds,
-      hideWhenEmpty: s.hideWhenEmpty,
-      products: s.products as unknown as Product[],
-      // A Food dish rail ships `directory.menus` rows instead of catalog products; both travel so
-      // the renderer can pick the right card without a second read.
-      ...(s.dishes && s.dishes.length > 0 ? { dishes: s.dishes } : {}),
-      stores: s.stores,
-      campaigns: s.campaigns,
-      banners: s.banners,
-      chips: s.chips,
-      chipProducts: s.chips?.length
-        ? Object.fromEntries(s.chips.map((c) => [c.id, c.productIds]))
-        : undefined,
-    }));
+    return feed
+      .filter((s) => !isVerticalSection(s.id) && !isLegacyHeroRow(s))
+      .map((s): HomeRow => ({
+        id: s.id,
+        kind: s.kind,
+        title: s.title,
+        subtitle: s.subtitle,
+        accent: s.accent,
+        seeAllLabel: s.seeAllLabel,
+        seeAllRoute: s.seeAllRoute,
+        taxonomyCategoryIds: s.taxonomyCategoryIds,
+        preset: s.preset,
+        layout: s.layout,
+        fillMode: s.fillMode,
+        limit: s.limit,
+        sort: s.sort,
+        districtIds: s.districtIds,
+        hideWhenEmpty: s.hideWhenEmpty,
+        products: s.products as unknown as Product[],
+        // A Food dish rail ships `directory.menus` rows instead of catalog products; both travel so
+        // the renderer can pick the right card without a second read.
+        ...(s.dishes && s.dishes.length > 0 ? { dishes: s.dishes } : {}),
+        stores: s.stores,
+        campaigns: s.campaigns,
+        chips: s.chips,
+        chipProducts: s.chips?.length
+          ? Object.fromEntries(s.chips.map((c) => [c.id, c.productIds]))
+          : undefined,
+      }));
   }, [feed, offline, loading, cachedFeed]);
 
   // 1:1 with finger scroll — matches native collapsing toolbars. Damping below 1
@@ -412,15 +411,6 @@ function HomeView({
       switch (widget) {
         case 'feedLoading':
           return <HomeFeedSkeleton />;
-        case 'heroCarousel':
-          return (
-            <AdBannerSection
-              {...sectionProps}
-              {...authored}
-              banners={row.banners}
-              allowLayoutHero={id === 'adBanner' || id === 'hero_home'}
-            />
-          );
         case 'adShelves':
           // Retired with 0208: paid items are inline sponsored cards inside the organic rails, so a
           // document that still carries the old ad shelf renders nothing for it.
@@ -540,7 +530,18 @@ function HomeView({
       ]}
       data={rows}
       keyExtractor={(item) => item.id}
-      ListHeaderComponent={<Animated.View style={headerSpacerStyle} />}
+      ListHeaderComponent={
+        <View>
+          <Animated.View style={headerSpacerStyle} />
+          <HomeHero
+            layout={sduiLayout}
+            clockOffset={sduiClockOffset}
+            onProductClick={onProductClick}
+            onStoreClick={onStoreClick}
+            onCoupon={onCoupon}
+          />
+        </View>
+      }
       renderItem={renderItem}
       showsVerticalScrollIndicator={false}
       onScroll={scrollHandler}

@@ -10,14 +10,12 @@
 
 import Image from "next/image";
 import { ChevronRight, MapPin, Star } from "lucide-react";
-import type { SduiBanner, SduiSection } from "@/data/types";
-import { resolveImage } from "@/lib/media/productImages";
+import type { SduiSection } from "@/data/types";
 import { cn } from "@/lib/utils";
 import {
   gridColumns,
   isAdPlane,
   isDataDriven,
-  isHero,
   isStoreRail,
   kindOf,
   type SectionKind,
@@ -228,50 +226,6 @@ function StoreRail({ stores }: { stores: CanvasStore[] }) {
   );
 }
 
-/**
- * The hero carousel is strictly image-only, exactly as the customer app draws it: one poster per
- * slide on the app's 7:2 frame, no title, subtitle or countdown over the artwork. A poster URL is
- * resolved through the media CDN so a stored `r2:` key (or an old API asset host) still loads.
- */
-function HeroSlides({ banners, accent }: { banners: SduiBanner[]; accent: string }) {
-  return (
-    <div className="relative">
-      <div className="flex gap-1 overflow-x-auto">
-        {banners.map((banner, slide) => {
-          const poster = resolveImage(banner.imageUrl);
-          return (
-            <div key={`${banner.id}-${slide}`} className="w-full shrink-0">
-              <div className="relative aspect-[7/2] w-full overflow-hidden rounded-lg bg-muted">
-                {poster ? (
-                  <Image
-                    src={poster}
-                    alt=""
-                    width={1600}
-                    height={457}
-                    unoptimized
-                    className="h-full w-full object-cover"
-                  />
-                ) : null}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      {banners.length > 1 ? (
-        <div className="mt-1 flex items-center justify-center gap-1">
-          {banners.map((banner, slide) => (
-            <span
-              key={`${banner.id}-dot-${slide}`}
-              className="h-1 w-1 rounded-full"
-              style={{ backgroundColor: slide === 0 ? accent || "#111827" : "currentColor" }}
-            />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 function AdShelves({ products }: { products: CanvasProduct[] }) {
   // Two shelves of three cells, as `SponsoredAdsSection` lays them out. Paid rows carry no "Ad" badge.
   const shelves: CanvasProduct[][] = [products.slice(0, 3), products.slice(3, 6)].filter(
@@ -396,13 +350,6 @@ export function SectionPreview({
   data: CanvasSectionData;
 }) {
   const kind = kindOf(section);
-  const accent = section.accent || "";
-
-  if (isHero(section)) {
-    const banners = section.banners ?? [];
-    if (banners.length === 0) return <EmptyRows source={data.source} />;
-    return <HeroSlides banners={banners} accent={accent} />;
-  }
 
   if (isAdPlane(section)) {
     return data.products.length > 0 ? (

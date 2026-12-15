@@ -4,27 +4,6 @@
   "version": 1,
   "sections": [
     {
-      "id": "adBanner",
-      "title": "Offers",
-      "subtitle": "",
-      "accent": "#111827",
-      "kind": "heroCarousel",
-      "fillMode": "",
-      "limit": 0,
-      "preset": {
-        "ratio": "7:2",
-        "paged": true,
-        "fullBleed": true
-      },
-      "taxonomyCategoryIds": [],
-      "hideWhenEmpty": false,
-      "productIds": [],
-      "storeIds": [],
-      "chips": [],
-      "banners": [],
-      "campaigns": []
-    },
-    {
       "id": "hotBrandDeals",
       "title": "Hot Brand Deals",
       "subtitle": "",
@@ -43,7 +22,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": [
         {
           "id": "camp-darling-mobiles",
@@ -143,7 +121,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -177,7 +154,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -197,7 +173,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -218,7 +193,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -237,7 +211,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -256,7 +229,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -275,7 +247,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -297,7 +268,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -317,7 +287,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -337,7 +306,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -357,7 +325,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -380,7 +347,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -462,50 +428,6 @@
           "productIds": []
         }
       ],
-      "banners": [],
-      "campaigns": []
-    },
-    {
-      "id": "foodHero",
-      "title": "Food Highlights",
-      "subtitle": "",
-      "accent": "#1E5D44",
-      "kind": "heroCarousel",
-      "fillMode": "",
-      "limit": 0,
-      "preset": {
-        "ratio": "7:2",
-        "paged": true,
-        "fullBleed": true
-      },
-      "taxonomyCategoryIds": [],
-      "hideWhenEmpty": false,
-      "productIds": [],
-      "storeIds": [],
-      "chips": [],
-      "banners": [
-        {
-          "id": "fb-1",
-          "title": "Restaurant Deals Near You",
-          "subtitle": "UP TO 40% OFF",
-          "accent": "#E8F5E9",
-          "imageUrl": "https://images.unsplash.com/photo-1504674900247-0877df9cc836?fm=jpg&fit=crop&q=80&w=800&h=450"
-        },
-        {
-          "id": "fb-2",
-          "title": "Biryani Festival",
-          "subtitle": "FLAT ₹150 OFF",
-          "accent": "#FFF3E0",
-          "imageUrl": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?fm=jpg&fit=crop&q=80&w=800&h=450"
-        },
-        {
-          "id": "fb-3",
-          "title": "Late Night Cravings",
-          "subtitle": "FREE DELIVERY",
-          "accent": "#EDE9FE",
-          "imageUrl": "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?fm=jpg&fit=crop&q=80&w=800&h=450"
-        }
-      ],
       "campaigns": []
     },
     {
@@ -525,7 +447,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -553,50 +474,6 @@
         "tr-6"
       ],
       "chips": [],
-      "banners": [],
-      "campaigns": []
-    },
-    {
-      "id": "pharmaHero",
-      "title": "Pharma Highlights",
-      "subtitle": "",
-      "accent": "#0E7490",
-      "kind": "heroCarousel",
-      "fillMode": "",
-      "limit": 0,
-      "preset": {
-        "ratio": "7:2",
-        "paged": true,
-        "fullBleed": true
-      },
-      "taxonomyCategoryIds": [],
-      "hideWhenEmpty": false,
-      "productIds": [],
-      "storeIds": [],
-      "chips": [],
-      "banners": [
-        {
-          "id": "phb-1",
-          "title": "Health Essentials",
-          "subtitle": "UP TO 30% OFF",
-          "accent": "#E0F2FE",
-          "imageUrl": "https://images.unsplash.com/photo-1584017911766-d451b3d0e843?fm=jpg&fit=crop&q=80&w=800&h=450"
-        },
-        {
-          "id": "phb-2",
-          "title": "Free Delivery",
-          "subtitle": "ON ORDERS ABOVE ₹499",
-          "accent": "#E8F5E9",
-          "imageUrl": "https://images.unsplash.com/photo-1607619056574-7b8d304f2c38?fm=jpg&fit=crop&q=80&w=800&h=450"
-        },
-        {
-          "id": "phb-3",
-          "title": "Upload Prescription",
-          "subtitle": "FASTEST FULFILMENT",
-          "accent": "#F3E8FF",
-          "imageUrl": "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?fm=jpg&fit=crop&q=80&w=800&h=450"
-        }
-      ],
       "campaigns": []
     },
     {
@@ -616,7 +493,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     },
     {
@@ -636,7 +512,6 @@
       "productIds": [],
       "storeIds": [],
       "chips": [],
-      "banners": [],
       "campaigns": []
     }
   ]

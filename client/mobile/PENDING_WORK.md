@@ -6,7 +6,7 @@ Authority: root `PENDING_WORK.md` → "ADS — split into two pipelines, two own
 
 - Banner slots: Home hub, Mart, Food and Pharma, all rendered by one component
   (`components/sdui/SduiHeroBand` → `SduiHeroCard`) from `GET /sdui/layout`. No promo → the band
-  collapses; the editorial `HouseHero` fallback was deleted.
+  collapses; there is no house-banner fallback.
 - **Removed:** `CATEGORY_TOP` (`CategoryDrillInPanel`) and `STORE_TOP` (`VendorDetailScreen`,
   `VendorProfileView`, `MedicalShopDetailsScreen`, `RestaurantProfileScreen`). No ad band on category
   or shop pages; the restaurant profile keeps an explicit status-bar spacer where the hero used to sit.

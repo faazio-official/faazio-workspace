@@ -15,7 +15,6 @@ export const STUDIO_SCREENS: { key: StudioScreen; label: string }[] = [
 
 /** The locked section kinds the Go compiler and the React Native renderer both know. */
 export const SECTION_KINDS = [
-  "heroCarousel",
   "adShelves",
   "promoPair",
   "productRail",
@@ -36,21 +35,16 @@ export type SectionKind = (typeof SECTION_KINDS)[number];
  * legacy row shows its real kind, icon and geometry instead of "kind unset".
  */
 export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
-  adBanner: "heroCarousel",
   diningSpecials: "productRail",
   hotBrandDeals: "adShelves",
   coinsPromo: "promoPair",
   dealsOfDay: "productRail",
   sponsoredRail: "adRail",
-  // Mart / Food / Pharma verticals: the published hero is a banner carousel and the rails are
-  // product rails; the rated venues are the store rail.
-  martHero: "heroCarousel",
+  // Mart / Food / Pharma verticals: the rails are product rails; the rated venues are the store rail.
   martDeals: "productRail",
   martEssentials: "productRail",
-  foodHero: "heroCarousel",
   foodSpecials: "dishRail",
   mostRatedVenues: "storeRail",
-  pharmaHero: "heroCarousel",
   pharmaPopular: "productRail",
   pharmaEssentials: "productRail",
   mostRatedDining: "storeRail",
@@ -67,7 +61,6 @@ export const LEGACY_SECTION_KIND: Record<string, SectionKind> = {
 
 /** Human names for the inspector header and the canvas row title. */
 export const KIND_LABELS: Record<SectionKind, string> = {
-  heroCarousel: "Hero Banner Carousel",
   adShelves: "Sponsored Product Shelves",
   promoPair: "Promo Banner Pair",
   productRail: "Product Rail",
@@ -110,7 +103,6 @@ export type SortMode = (typeof SORT_MODES)[number]["key"];
  * ratios only — never data, colours or prices — so the palette cannot drift into a fake preview.
  */
 export type WireframeSpec =
-  | { glyph: "hero"; ratio: [number, number]; dots: number }
   | { glyph: "rail"; cards: number; peek: 0.15 }
   | { glyph: "grid"; columns: number; rows: number }
   | { glyph: "chips"; pills: number; columns: number; rows: number }
@@ -137,15 +129,6 @@ export interface WidgetPreset {
  * width. Every other geometry (hero ratio, card width, image aspect, chip rail, promo variant) is the
  * native widget's, locked in the app, so publishing it changed nothing on the phone. */
 export const WIDGET_PALETTE: WidgetPreset[] = [
-  {
-    key: "heroCarousel",
-    label: "Hero Banner 7:2",
-    hint: "Full-bleed paged hero. Posters publish on the widget plane.",
-    idPrefix: "hero",
-    title: "",
-    preset: {},
-    wireframe: { glyph: "hero", ratio: [7, 2], dots: 3 },
-  },
   {
     key: "productRail",
     label: "Product Rail",
@@ -254,11 +237,6 @@ export function isDataDriven(section: Pick<SduiSection, "id" | "kind">): boolean
   return kind !== null && DATA_DRIVEN_KINDS.includes(kind);
 }
 
-/** true when the widget renders a hero carousel and owns a multi-slide manager. */
-export function isHero(section: Pick<SduiSection, "id" | "kind">): boolean {
-  return kindOf(section) === "heroCarousel";
-}
-
 /** true when the widget renders a store/dining rail (sort by rating, max stores). */
 export function isStoreRail(section: Pick<SduiSection, "id" | "kind">): boolean {
   return kindOf(section) === "storeRail";
@@ -273,7 +251,7 @@ export function isAdPlane(section: Pick<SduiSection, "id" | "kind">): boolean {
 /** true when the widget paints image-only posters: no title copy, accent or see-all CTA. */
 export function isImageOnly(section: Pick<SduiSection, "id" | "kind">): boolean {
   const kind = kindOf(section);
-  return kind === "heroCarousel" || kind === "promoPair";
+  return kind === "promoPair";
 }
 
 /**
@@ -394,15 +372,14 @@ export function makeSection(
     // the same surface rather than each inferring it from the id.
     vertical: screen,
     screen: "home",
-    fillMode: kind === "heroCarousel" ? undefined : "auto",
-    limit: kind === "heroCarousel" ? undefined : 12,
+    fillMode: "auto",
+    limit: 12,
     preset: { ...widget.preset },
     taxonomyCategoryIds: [],
-    hideWhenEmpty: kind === "heroCarousel" ? false : true,
+    hideWhenEmpty: true,
     productIds: [],
     storeIds: [],
     chips: [],
-    banners: [],
     campaigns: [],
     // The nearby rail's radius is the section's own `maxDistanceKm` (the compile pass applies it),
     // so a new geo rail starts inside the 25 km the native preset draws.
@@ -425,7 +402,6 @@ export function cloneSection(section: SduiSection): SduiSection {
     productIds: [...section.productIds],
     storeIds: [...(section.storeIds ?? [])],
     chips: (section.chips ?? []).map((chip) => ({ ...chip, productIds: [...chip.productIds] })),
-    banners: (section.banners ?? []).map((banner) => ({ ...banner })),
     campaigns: (section.campaigns ?? []).map((campaign) => ({
       ...campaign,
       productIds: [...campaign.productIds],

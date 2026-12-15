@@ -6,28 +6,17 @@
 //
 // Controls are gated by widget kind, not by what happens to be loaded: only the data-driven kinds
 // (productRail / audienceGrid / chipGrid / storeRail / geoRail) own a data source, a row limit and a
-// sub-category picker. A hero owns a slide manager; an ad plane owns a slide cap.
+// sub-category picker. An ad plane owns a slide cap. The hero banner is authored on the widget plane.
 //
 // Every control here has a reader on the phone or in the gateway compile pass. A knob the app never
 // reads is not drawn. The "View all" destination is derived from the section's own category,
 // sub-category or metric (`lib/sdui/studio.ts` `deriveAutoSeeAllRoute`) instead of a typed route.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import Image from "next/image";
-import {
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Loader2,
-  Plus,
-  Search,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Copy, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import type { SduiBanner, SduiSection } from "@/data/types";
+import type { SduiSection } from "@/data/types";
 import type { CategoryRow } from "@/lib/api";
-import { uploadSduiPoster } from "@/lib/api/sduiLayouts";
 import {
   DATA_SOURCE_MODES,
   type DataSourceMode,
@@ -39,7 +28,6 @@ import {
   gridColumns,
   isAdPlane,
   isDataDriven,
-  isHero,
   isImageOnly,
   isStoreRail,
   kindOf,
@@ -48,8 +36,6 @@ import {
   screenOf,
   withMode,
 } from "@/lib/sdui/studio";
-import { PosterCropper } from "@/components/sdui/PosterCropper";
-import { resolveImage } from "@/lib/media/productImages";
 import { ProductPicker, type ProductPickerOption } from "@/components/patterns/ProductPicker";
 import { StorePicker, type StorePickerOption } from "@/components/sdui/studio/StorePicker";
 import { Button } from "@/components/ui/button";
@@ -82,21 +68,6 @@ interface Props {
 
 const ACCENT_SWATCHES = ["#1627E9", "#F25C3D", "#0F766E", "#8B5CF6", "#C2410C", "#111827"];
 
-// The gateway keys the stored object by Content-Type; only these three are accepted end to end.
-const POSTER_IMAGE_TYPES = /^image\/(webp|jpeg|png)$/i;
-
-/** newBannerId keeps slide ids unique under the section so an add never collides with a stored one. */
-function newBannerId(section: SduiSection): string {
-  const taken = new Set((section.banners ?? []).map((banner) => banner.id));
-  let index = taken.size + 1;
-  let id = `${section.id}-slide-${index}`;
-  while (taken.has(id)) {
-    index += 1;
-    id = `${section.id}-slide-${index}`;
-  }
-  return id;
-}
-
 /** clockValue trims a stored "HH:MM" to what <input type="time"> accepts. */
 function clockValue(value: string | undefined): string {
   return value && /^\d{2}:\d{2}$/.test(value) ? value : "";
@@ -113,11 +84,6 @@ export function SectionInspector({
   onAddLeaf,
 }: Props) {
   const [leafQuery, setLeafQuery] = useState("");
-  const [cropOpen, setCropOpen] = useState(false);
-  const [cropSlide, setCropSlide] = useState<number | null>(null);
-  const [cropSource, setCropSource] = useState<{ file: File; url: string } | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   /** Manual CTA destination override, collapsed behind "Override route (advanced)". */
   const [routeOverride, setRouteOverride] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -135,7 +101,6 @@ export function SectionInspector({
     setJsonEditing(false);
     setJsonIssues([]);
   }, [section?.id]);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const kind = section ? kindOf(section) : null;
   // A dish rail resolves directory.menus rows, and the Food screen merchandises dishes only: both
@@ -153,70 +118,6 @@ export function SectionInspector({
       : [];
   const patchWindows = (next: { start: string; end: string }[]) =>
     onPatch({ activeWindows: next, activeFrom: "", activeTo: "" });
-  const banners = section?.banners ?? [];
-
-  const patchBanners = useCallback(
-    (next: SduiBanner[]) => onPatch({ banners: next }),
-    [onPatch],
-  );
-
-  const pickFile = useCallback((index: number, file: File | undefined) => {
-    if (!file) return;
-    if (!POSTER_IMAGE_TYPES.test(file.type)) {
-      const message = `Poster must be a WebP, JPEG or PNG image — ${file.name} is ${file.type || "of unknown type"}.`;
-      console.error("[sdui] poster file rejected", { name: file.name, type: file.type, size: file.size });
-      toast.error(message);
-      return;
-    }
-    setCropSlide(index);
-    setCropSource((previous) => {
-      if (previous) URL.revokeObjectURL(previous.url);
-      return { file, url: URL.createObjectURL(file) };
-    });
-    setCropOpen(true);
-  }, []);
-
-  const applyCrop = useCallback(
-    async (cropped: File) => {
-      if (!section) {
-        const message = "Pick a section before uploading a poster.";
-        console.error("[sdui] poster upload has no section");
-        toast.error(message);
-        return;
-      }
-      setUploading(true);
-      try {
-        const url = await uploadSduiPoster(cropped);
-        // Compact first, then clamp, so a slide removed while the cropper was open can never leave a
-        // hole in the array — a hole serialises as `null` and renders as "no poster attached".
-        const current = (section.banners ?? []).filter((banner): banner is SduiBanner => Boolean(banner));
-        const requested = cropSlide ?? 0;
-        const index = Math.min(Math.max(requested, 0), current.length);
-        const existing = current[index];
-        const next = [...current];
-        next[index] = {
-          id: existing?.id ?? newBannerId(section),
-          title: existing?.title ?? section.title ?? "",
-          subtitle: existing?.subtitle ?? "",
-          accent: existing?.accent ?? section.accent ?? "",
-          imageUrl: url,
-          route: existing?.route,
-          activeFrom: existing?.activeFrom,
-          activeTo: existing?.activeTo,
-        };
-        onPatch({ banners: next });
-        setCropOpen(false);
-        toast.success(`Poster uploaded to slide ${index + 1}`);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Poster upload failed";
-        console.error("[sdui] poster upload failed", error);
-        toast.error(message);
-      } finally {
-        setUploading(false);
-      }
-    },
-    [cropSlide, onPatch, section],
-  );
 
   if (!section) {
     return (
@@ -234,7 +135,6 @@ export function SectionInspector({
 
   const mode = modeOf(section);
   const dataDriven = isDataDriven(section);
-  const hero = isHero(section);
   const storeRail = isStoreRail(section);
   const adPlane = isAdPlane(section);
   const imageOnly = isImageOnly(section);
@@ -334,37 +234,6 @@ export function SectionInspector({
     </div>
   );
 
-  const moveSlide = (index: number, delta: number) => {
-    const next = [...banners];
-    const target = index + delta;
-    if (target < 0 || target >= next.length) return;
-    const [row] = next.splice(index, 1);
-    if (!row) return;
-    next.splice(target, 0, row);
-    patchBanners(next);
-  };
-
-  const removeSlide = (index: number) => {
-    const next = banners.filter((_, i) => i !== index);
-    if (next.length === 0) {
-      // The hero carousel needs at least one slide; keep the empty shell rather than a broken layout.
-      patchBanners([]);
-      return;
-    }
-    patchBanners(next);
-  };
-
-  const addSlide = () => {
-    const created: SduiBanner = {
-      id: newBannerId(section),
-      title: "",
-      subtitle: "",
-      accent: section.accent,
-      imageUrl: "",
-    };
-    patchBanners([...banners, created]);
-  };
-
   return (
     <div className="flex h-full flex-col">
       <div className="border-b p-4">
@@ -411,7 +280,7 @@ export function SectionInspector({
             </div>
           ) : null}
 
-          {/* Copy — hidden on image-only posters (hero, promo pair), which paint art alone. */}
+          {/* Copy — hidden on image-only posters (promo pair), which paint art alone. */}
           {imageOnly ? null : (
             <>
               <div className="space-y-2">
@@ -463,156 +332,6 @@ export function SectionInspector({
           </div>
             </>
           )}
-
-          {/* Hero carousel — one slide per banner, each with its own art, tap target and schedule. */}
-          {hero ? (
-            <div className="space-y-3 rounded-md border p-3">
-              <div className="flex items-center justify-between">
-                <Label>Hero slides (7:2)</Label>
-                <span className="text-xs text-muted-foreground">{banners.length} slides</span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Each slide is cropped to 1600×457 and uploaded to the CDN. A slide outside its IST
-                window is dropped from the feed.
-              </p>
-              {banners.length === 0 ? (
-                <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
-                  No slides yet — the hero publishes empty and collapses.
-                </p>
-              ) : null}
-              {banners.map((banner, index) => (
-                <div key={`${banner.id}-${index}`} className="space-y-2 rounded-md border p-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-medium">
-                      Slide {index + 1}
-                      {banner.title ? ` · ${banner.title}` : ""}
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Move slide ${index + 1} up`}
-                        disabled={index === 0}
-                        onClick={() => moveSlide(index, -1)}
-                      >
-                        <ChevronUp className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Move slide ${index + 1} down`}
-                        disabled={index === banners.length - 1}
-                        onClick={() => moveSlide(index, 1)}
-                      >
-                        <ChevronDown className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove slide ${index + 1}`}
-                        onClick={() => removeSlide(index)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                  {banner.imageUrl ? (
-                    resolveImage(banner.imageUrl) ? (
-                      <Image
-                        src={resolveImage(banner.imageUrl) as string}
-                        alt={`Slide ${index + 1} poster`}
-                        width={1600}
-                        height={457}
-                        unoptimized
-                        className="aspect-[7/2] w-full rounded-md border object-cover"
-                      />
-                    ) : (
-                      <div className="flex aspect-[7/2] items-center justify-center rounded-md border border-dashed px-2 text-center text-xs text-destructive">
-                        Poster URL cannot be resolved: {banner.imageUrl}
-                      </div>
-                    )
-                  ) : (
-                    <div className="flex aspect-[7/2] items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
-                      No poster attached
-                    </div>
-                  )}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setCropSlide(index);
-                      fileRef.current?.click();
-                    }}
-                  >
-                    <Upload className="mr-2 h-4 w-4" />
-                    {banner.imageUrl ? "Replace poster" : "Upload poster"}
-                  </Button>
-                  <Input
-                    value={banner.route ?? ""}
-                    aria-label={`Slide ${index + 1} deep link`}
-                    placeholder="faazio://mart/category/sub_v3_sm_milk"
-                    className="font-mono text-xs"
-                    onChange={(event) => {
-                      const next = [...banners];
-                      next[index] = { ...banner, route: event.target.value };
-                      patchBanners(next);
-                    }}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label htmlFor={`slide-${index}-from`} className="text-xs">
-                        Live from (IST)
-                      </Label>
-                      <Input
-                        id={`slide-${index}-from`}
-                        type="time"
-                        value={clockValue(banner.activeFrom)}
-                        onChange={(event) => {
-                          const next = [...banners];
-                          next[index] = { ...banner, activeFrom: event.target.value };
-                          patchBanners(next);
-                        }}
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label htmlFor={`slide-${index}-to`} className="text-xs">
-                        Live until (IST)
-                      </Label>
-                      <Input
-                        id={`slide-${index}-to`}
-                        type="time"
-                        value={clockValue(banner.activeTo)}
-                        onChange={(event) => {
-                          const next = [...banners];
-                          next[index] = { ...banner, activeTo: event.target.value };
-                          patchBanners(next);
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  pickFile(cropSlide ?? Math.max(banners.length - 1, 0), file);
-                  event.target.value = "";
-                }}
-              />
-              <Button type="button" variant="outline" size="sm" onClick={addSlide}>
-                <Plus className="mr-2 h-4 w-4" />
-                Add slide
-              </Button>
-            </div>
-          ) : null}
 
           {/* Data-driven widgets only: source, sub-categories, sort, cap, see-all CTA. */}
           {dataDriven ? (
@@ -1197,19 +916,6 @@ export function SectionInspector({
           </details>
         </div>
       </ScrollArea>
-
-      <PosterCropper
-        open={cropOpen && Boolean(cropSource)}
-        source={cropSource}
-        busy={uploading}
-        onCancel={() => setCropOpen(false)}
-        onApply={applyCrop}
-      />
-      {uploading ? (
-        <p className="flex items-center gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" /> Uploading poster…
-        </p>
-      ) : null}
     </div>
   );
 }

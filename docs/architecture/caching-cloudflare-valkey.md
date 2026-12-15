@@ -199,10 +199,10 @@ Banner heroes are **not** ad-server fill. Since `0153` they come from the SDUI c
 
 | Banner surface | Placement it replaces | Mobile entry |
 |---|---|---|
-| Home hub top | `HOME_HERO` (retired) | `home/sections/AdBannerSection` |
-| Mart feed hero | `MART_HERO` (retired) | `ecommerce/FaMartScreen` |
+| Home hub top | `HOME_HERO` (retired) | `home/sections/HomeHero` (`SduiHeroBand`) |
+| Mart feed hero | `MART_HERO` (retired) | `components/SubAppWrapper` |
 | Food feed hero | `FOOD_HERO` (retired) | `food/screens/FoodHomeScreen` |
-| Pharma top band | `PHARMA_HERO` (retired) | `pharma/PharmaScreen` |
+| Pharma top band | `PHARMA_HERO` (retired) | `components/SubAppWrapper` |
 
 No promo published for a surface → the band collapses; there is no editorial stand-in and no Mongo
 layout store at all (the `(vertical, screen, district)` document in `admins.sdui_layout_versions` is
@@ -239,9 +239,11 @@ surface renders them, no seller or admin form offers them, the gateway `validHer
 rejects them, and their `ads.placements` rows are inactive. Historical rows remain in `ads.campaigns`
 with `status = 'REJECTED'`; see `db-schema.md` §12.14a for the retained dead columns.
 
-The super-admin **Banners** page (`/admin/super/banners`) is the only authoring surface: it publishes
-an image-only `HERO_PROMO_BANNER` widget through the schema-1.2 control plane, into the same Postgres
-screen document as the rails — no Mongo fallback is written.
+The Super Admin **App layout** page (`/admin/super/sdui` → **Hero banner**) is the only authoring
+surface: it publishes an image-only `HERO_PROMO_BANNER` widget through the schema-1.2 control plane,
+into the same Postgres screen document as the rails — no Mongo fallback is written. Migration `0231`
+retired the old section-plane `heroCarousel` sections and moved stored posters onto the canonical
+hero widgets.
 
 Seed (`0001_seed.sql`) carries one LIVE demo slot per rail placement only (`ad-demo-home-*`,
 `ad-demo-showcase-1`, `ad-demo-sector-1`). Banner layouts are seeded by migration `0153`, not by the

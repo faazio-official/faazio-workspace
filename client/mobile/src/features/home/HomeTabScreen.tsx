@@ -564,6 +564,8 @@ export function HomeTabScreen({ navigation }: Props) {
           viewportH={viewportH}
           contentPaddingTop={stackH}
           artProgress={sectorArtProgress}
+          sduiLayout={sdui.layout}
+          sduiClockOffset={sdui.clockOffset}
         />
       </View>
 

@@ -15,7 +15,6 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/edgecache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
-	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -24,19 +23,11 @@ import (
 type Handler struct {
 	service *Service
 	audit   contracts.AuditWriter
-	signer  *r2.Signer
 }
 
 // NewHandler builds the sdui handler.
 func NewHandler(service *Service, audit contracts.AuditWriter) *Handler {
 	return &Handler{service: service, audit: audit}
-}
-
-// WithSigner lets the feed rewrite stored legacy /assets banner URLs onto the CDN origin on read, so a
-// hero slide saved before the custom domain existed resolves without a republish.
-func (h *Handler) WithSigner(s *r2.Signer) *Handler {
-	h.signer = s
-	return h
 }
 
 // Register mounts the public Home/Mart/Food/Pharma feeds, the anon editorial-campaign projection,
@@ -134,8 +125,9 @@ func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 }
 
 // food serves every section published in the Food document, in the Studio's own order (the shipped
-// foodHero/foodSpecials/mostRatedVenues layout is only the fallback when nothing is published), so
-// the Food screen gets its own payload and ETag instead of downloading the whole Home feed.
+// foodSpecials/mostRatedVenues layout is only the fallback when nothing is published), so the Food
+// screen gets its own payload and ETag instead of downloading the whole Home feed. The hero banner
+// is the `hero_food` widget on the widget plane, never a section.
 func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
 	geo := geoOf(r)
@@ -160,7 +152,7 @@ func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 // ETag — is what bounds that staleness.
 func (h *Handler) writeFeed(w http.ResponseWriter, r *http.Request, tag, locale string, sections []contracts.HomeSection, version int64, geo *GeoPoint) {
 	edgecache.Public(w, cache.TTLSdui, 60*time.Second)
-	h.writeJSON(w, r, tag+districtTag(districtOf(r))+localeTag(locale)+geoTag(geo), h.cdnSections(sections), version)
+	h.writeJSON(w, r, tag+districtTag(districtOf(r))+localeTag(locale)+geoTag(geo), sections, version)
 }
 
 // localeTag names the applied language in a feed's ETag. The body is resolved for one language, so
@@ -185,19 +177,6 @@ func districtTag(district string) string {
 	return "-d:" + district
 }
 
-// cdnSections rewrites stored legacy gateway /assets banner media onto the CDN origin on read. The
-// compile path decodes its cached payload per request, so mutating these slices is request-local; the
-// rewrite is deterministic and leaves the ETag unchanged.
-func (h *Handler) cdnSections(sections []contracts.HomeSection) []contracts.HomeSection {
-	for i := range sections {
-		banners := sections[i].Banners
-		for j := range banners {
-			banners[j].ImageURL = h.signer.NormalizePublicURL(banners[j].ImageURL)
-		}
-	}
-	return sections
-}
-
 // writeJSON emits any payload with its version-derived ETag, answering If-None-Match with a 304.
 func (h *Handler) writeJSON(w http.ResponseWriter, r *http.Request, tag string, payload any, version int64) {
 	etag := fmt.Sprintf(`"%s-v%d"`, tag, version)
@@ -209,8 +188,9 @@ func (h *Handler) writeJSON(w http.ResponseWriter, r *http.Request, tag string, 
 	httpx.JSON(w, http.StatusOK, payload)
 }
 
-// pharma serves only the Pharma rails (pharmaHero/pharmaPopular/pharmaEssentials), so the Pharma
-// screen gets a small payload and its own ETag instead of downloading the whole Home feed.
+// pharma serves only the Pharma rails (pharmaPopular/pharmaEssentials), so the Pharma screen gets a
+// small payload and its own ETag instead of downloading the whole Home feed. The hero banner is the
+// `hero_pharma` widget on the widget plane.
 func (h *Handler) pharma(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
 	sections, version, err := h.service.Pharma(r.Context(), locale, districtOf(r))
@@ -337,9 +317,7 @@ const (
 	maxRefs            = 100
 	maxRefLen          = 64
 	maxChips           = 20
-	maxBanners         = 8
 	maxCampaigns       = 20
-	maxImageURLLen     = 512
 	maxTaxonomyRefs    = 40
 	maxPresetBytes     = 2048
 	maxPresetKeys      = 16
@@ -351,13 +329,11 @@ const (
 	maxSeeAllLabelLen = 40
 	maxRouteLen       = 256
 	maxDistrictRefs   = 60
-	maxCouponLen      = 32
 )
 
 // sectionKinds are the locked native widget presets a section may declare. Empty stays valid so a
 // document published before the kind field existed keeps compiling (the client falls back to the id).
 var sectionKinds = map[string]bool{
-	"heroCarousel": true,
 	"adShelves":    true,
 	"promoPair":    true,
 	"productRail":  true,
@@ -419,7 +395,7 @@ func validSections(sections []contracts.SduiSection) bool {
 		if !validRefs(s.ProductIDs) || !validRefs(s.StoreIDs) {
 			return false
 		}
-		if len(s.Chips) > maxChips || len(s.Banners) > maxBanners {
+		if len(s.Chips) > maxChips {
 			return false
 		}
 		for _, c := range s.Chips {
@@ -430,19 +406,6 @@ func validSections(sections []contracts.SduiSection) bool {
 				return false
 			}
 			if !validRefs(c.ProductIDs) {
-				return false
-			}
-		}
-		for _, b := range s.Banners {
-			if b.ID == "" || len(b.ID) > maxSectionIDLen || len(b.Title) > maxTitleLen ||
-				len(b.Subtitle) > maxSubtitleLen || len(b.Accent) > maxAccentLen || len(b.ImageURL) > maxImageURLLen {
-				return false
-			}
-			if !validI18nValues(b.TitleI18n, maxTitleLen) || !validI18nValues(b.SubtitleI18n, maxSubtitleLen) {
-				return false
-			}
-			if len(b.Route) > maxRouteLen || len(b.CouponCode) > maxCouponLen ||
-				!validWindow(b.ActiveFrom, b.ActiveTo) {
 				return false
 			}
 		}

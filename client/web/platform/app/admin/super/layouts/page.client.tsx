@@ -32,7 +32,7 @@ const VERTICALS = ["home", "mart", "food", "pharma"] as const;
 
 /**
  * Layout history for one screen scope: which version is live, what the district overrides point at,
- * and a one-click rollback. Authoring a banner lives on the Banners page; this is the audit trail.
+ * and a one-click rollback. Authoring a hero banner lives on the App layout page; this is the audit trail.
  */
 export default function SduiLayoutsPage() {
   const [vertical, setVertical] = useState<(typeof VERTICALS)[number]>("food");
@@ -112,7 +112,7 @@ export default function SduiLayoutsPage() {
     <div className="space-y-4">
       <PageHeader
         title="Layout history"
-        description="Every published version of a customer screen, what each district is pointed at, and a one-click rollback. Banners are authored on the Banners page."
+        description="Every published version of a customer screen, what each district is pointed at, and a one-click rollback. Hero banners are authored on the App layout page."
       />
 
       <div className="flex flex-wrap items-center gap-2">

@@ -318,7 +318,6 @@ export function isValidSduiRoute(route: string): boolean {
 }
 
 export const SDUI_SECTION_KINDS = [
-  "heroCarousel",
   "adShelves",
   "promoPair",
   "productRail",
@@ -382,7 +381,6 @@ export const sduiSectionSchema = z.object({
   activeTo: z.string().regex(DAYPART_RE, "Use HH:MM").optional().or(z.literal("")),
   preset: z.record(z.string(), z.unknown()).optional(),
   chips: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
-  banners: z.array(z.record(z.string(), z.unknown())).max(8).optional(),
   campaigns: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
   // Surface + display fields the Studio authors and the gateway now persists verbatim. The surface is
   // what keeps a rail on its own screen; the document order is what orders it.

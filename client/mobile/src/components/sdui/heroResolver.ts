@@ -35,7 +35,7 @@ function followFallback(byId: Map<string, SduiWidget>, id: string, now: number):
  * Priority wins among open windows. An expired hero either swaps to its
  * pre-delivered fallback widget or keeps rendering so the card can state that the
  * offer ended. A not-yet-open hero never blocks a live one. `null` means the slot is
- * empty for this screen — the caller then shows its house banners.
+ * empty for this screen — the band collapses (there is no house-banner fallback).
  */
 export function selectHeroWidget(widgets: SduiWidget[], now: number): SduiWidget | null {
   // Priority decides, as the contract above states. Sorting (rather than trusting array order) means a

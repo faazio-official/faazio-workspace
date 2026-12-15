@@ -139,10 +139,11 @@
   `directory.menus`, keyed by the store id in `venue_id`.
 - Food home banner: `gateway.getSduiLayout('food','home',district)` → `GET /sdui/layout` →
   `admins.sdui_layout_versions` (`HERO_PROMO_BANNER`); no renderable hero renders nothing
-  (`foodHero.banners` is no longer read).
+  (the retired `foodHero` section is gone since `0231`).
 - ~~Category banner~~ (`CATEGORY_TOP`) — **removed 2026-11-29** (`0152`) from `CategoryDrillInPanel` and
   the gateway allow-list; the drill-in body starts directly with the sub-category sections. All four
-  remaining banners are super-admin authored (`/admin/super/banners`), not seller-bought.
+  remaining banners are super-admin authored in the App layout page (`/admin/super/sdui` → **Hero
+  banner**), not seller-bought.
 - Cache: catalog/store-products/geo keys per `monolith-breakdown.md`.
 - No local fallback in `useCategoryVendors`: a failed or empty server read leaves the drill-in empty
   and offers "Report issue".

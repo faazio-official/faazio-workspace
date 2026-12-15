@@ -27,7 +27,6 @@ type sectionMeta struct {
 // block. It lives here rather than in the JSON literal so validSections enforces every value and one
 // place documents what the default screen says. Reset-default applies it to the embedded structure.
 var defaultSectionMeta = map[string]sectionMeta{
-	"adBanner":             {TitleTa: "சலுகைகள்"},
 	"hotBrandDeals":        {TitleTa: "பிராண்ட் டீல்கள்", SeeAllLabel: "See all", SeeAllRoute: "faazio://mart/deals"},
 	"coinsPromo":           {TitleTa: "காசின்ஸ் சேமிப்பு"},
 	"dealsOfDay":           {TitleTa: "இன்றைய டீல்கள்", SeeAllLabel: "See all", SeeAllRoute: "faazio://mart/deals", Sort: "discount"},

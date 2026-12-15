@@ -277,7 +277,7 @@ func NewRouter(d Deps) http.Handler {
 	if p := cloudflare.New(cloudflare.Config{ZoneID: d.Config.CFZoneID, APIToken: d.Config.CFAPIToken}); p != nil {
 		edgePurger = p
 	}
-	sdui.NewHandler(sduiService, adminsRepo).WithSigner(d.Signer).Register(r)
+	sdui.NewHandler(sduiService, adminsRepo).Register(r)
 	sdui.NewControlHandler(sduiStore, d.Cache, d.Signer, adminsRepo, sdui.ControlOptions{
 		PublicBaseURL: d.Config.PublicBaseURL,
 		Edge:          edgePurger,

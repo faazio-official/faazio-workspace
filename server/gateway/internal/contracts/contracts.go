@@ -450,8 +450,8 @@ type SduiSection struct {
 	FillMode string `json:"fillMode,omitempty"`
 	// Limit bounds an auto-filled rail (auto / pinned_auto). Zero means the rail's default limit.
 	Limit int `json:"limit,omitempty"`
-	// Kind is the locked native widget preset the section renders as on the phone (heroCarousel,
-	// productRail, chipGrid, …). Empty on legacy documents, where the client uses the id.
+	// Kind is the locked native widget preset the section renders as on the phone (productRail,
+	// chipGrid, …). Empty on legacy documents, where the client uses the id.
 	Kind string `json:"kind,omitempty"`
 	// Preset carries the locked geometry metadata published with the kind ({"columns":3}, {"ratio":"7:2"}).
 	// Display metadata only — never money, never a second data source.
@@ -502,7 +502,6 @@ type SduiSection struct {
 	ProductIDs  []string       `json:"productIds"`
 	StoreIDs    []string       `json:"storeIds,omitempty"`
 	Chips       []SduiChip     `json:"chips,omitempty"`
-	Banners     []SduiBanner   `json:"banners,omitempty"`
 	Campaigns   []SduiCampaign `json:"campaigns,omitempty"`
 	// Vertical / Screen is the surface the section belongs to ("home" | "mart" | "food" | "pharma").
 	// Empty means the feed derives it from the id prefix, exactly as before.
@@ -543,30 +542,6 @@ type SduiChip struct {
 	// LabelI18n is the five-language map of the chip label (0214), resolved per `?locale=` at
 	// compile time exactly like a section title.
 	LabelI18n map[string]string `json:"labelI18n,omitempty"`
-}
-
-// SduiBanner is one editorial hero banner (image + copy) carried by a section. It is the only
-// non-ID leaf in the SDUI doc: an image URL + display copy, never money or a joined row — so the
-// Mart hero rail can be controlled from the portal without a backing SQL table (db-schema §8).
-type SduiBanner struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle,omitempty"`
-	Accent   string `json:"accent,omitempty"`
-	ImageURL string `json:"imageUrl,omitempty"`
-	// Route is the deep link a tap on this slide opens ("faazio://mart/category/<id>"). Empty means
-	// the slide does not navigate.
-	Route string `json:"route,omitempty"`
-	// CouponCode is auto-applied to the cart when the shopper taps through this slide.
-	CouponCode string `json:"couponCode,omitempty"`
-	// ActiveFrom / ActiveTo are the slide's IST schedule ("HH:MM"). A slide outside its window is
-	// omitted from the compiled feed.
-	ActiveFrom string `json:"activeFrom,omitempty"`
-	ActiveTo   string `json:"activeTo,omitempty"`
-	// TitleI18n / SubtitleI18n are the five-language maps of the slide's headline and sub-line
-	// (0214), resolved per `?locale=` at compile time. A blank language falls back to English.
-	TitleI18n    map[string]string `json:"titleI18n,omitempty"`
-	SubtitleI18n map[string]string `json:"subtitleI18n,omitempty"`
 }
 
 // MediaAsset is a media.assets registry row: the single SQL identity for an image whose bytes live in

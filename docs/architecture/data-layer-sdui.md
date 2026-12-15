@@ -171,7 +171,7 @@ imported (no `cmd/sdui-import`); until a scope is published it keeps serving the
 `default_layout.json`, and the Studio says so with `sections_published:false`.
 
 **Widget contract (`kind` / `preset` / `taxonomyCategoryIds` / `hideWhenEmpty`).** Each section may
-carry `kind` (`heroCarousel`, `adShelves`, `promoPair`, `productRail`, `adRail`, `storeRail`,
+carry `kind` (`adShelves`, `promoPair`, `productRail`, `dishRail`, `adRail`, `storeRail`,
 `recentRail`, `geoRail`, `audienceGrid`, `chipGrid`), a mobile-geometry `preset` (e.g.
 `{"columns":3,"imageAspect":"1:1"}`, `{"ratio":"7:2"}`; the Studio authors `columns` and `radiusKm`), the `taxonomyCategoryIds` leaves an auto
 fill expands in the shopper's district, and `hideWhenEmpty` (compiler default `true`) which drops a
@@ -179,9 +179,9 @@ dynamic rail whose server join returned nothing. `HomeView` dispatches on `kind`
 the legacy section `id` when an older document has none, so both shapes render. A section also carries
 `titleTa` (Tamil headline, preferred on a `ta` locale), `seeAllLabel`/`seeAllRoute` (trailing CTA),
 `sort` (row order: `newest`/`discount`/`top_rated`/`price_asc`), an IST `activeFrom`/`activeTo`
-dayparting window and `districtIds` (district scope); a hero `banner` carries its own `route`,
-`couponCode` and IST window. The compile pass normalizes legacy documents (`NormalizeKinds`), drops
-out-of-window / out-of-district sections and banners, ranks resolved rows by `sort`, and fills an
+dayparting window and `districtIds` (district scope). The compile pass normalizes legacy documents
+(`NormalizeKinds`), drops out-of-window / out-of-district sections and the retired `heroCarousel`
+kind, ranks resolved rows by `sort`, and fills an
 auto rail authored with `sort: "discount"` (no id-keyed recipe) from the **discounted** feeder
 (`mrp` above `price`) rather than ranking newest approved rows;
 `default_layout.json` ships the Tamil headlines, see-all copy and per-section sort
@@ -189,9 +189,11 @@ auto rail authored with `sort: "discount"` (no id-keyed recipe) from the **disco
 
 **Legacy kinds are server-side, in all three layers.** `sdui.LegacySectionKinds`
 (`server/gateway/internal/sdui/legacy.go`) maps a pre-`kind` section id to its widget — including the
-Mart/Food/Pharma rails (`martHero`/`martDeals`/`martEssentials`, `foodHero`/`foodSpecials`,
-`mostRatedVenues`, `pharmaHero`/`pharmaPopular`/`pharmaEssentials`) that were never part of the shipped
-`MAIN_HOME` document and so travelled with an absent `kind`. `NormalizeKinds` keeps an authored kind
+Mart/Food/Pharma rails (`martDeals`/`martEssentials`, `foodSpecials`,
+`mostRatedVenues`, `pharmaPopular`/`pharmaEssentials`) that were never part of the shipped
+`MAIN_HOME` document and so travelled with an absent `kind`; the retired hero ids
+(`adBanner`/`martHero`/`foodHero`/`pharmaHero`) map to the retired `heroCarousel` kind so the compile
+pass drops them. `NormalizeKinds` keeps an authored kind
 that is a known preset, otherwise stamps the id's kind, so `/sdui/{home,mart,food,pharma}` always ships
 an explicit `kind` and a row with no kind can only be one no table knows. The same table is mirrored in
 `client/mobile/src/features/home/HomeView.tsx` (`LEGACY_KIND`) and
@@ -209,30 +211,27 @@ settled origin and the selected language on every feed read; omitting them silen
 `trichy` and a read under `TRICHY` address one document and one cache key; a scope with no published
 document serves the shipped `default_layout.json` for that surface.
 
-**Mart merchandising via its own document.** The Mart feed is server-controlled by three sections in
-the Mart document (`vertical=mart, screen=home`), served on their own endpoint `GET /sdui/mart` (so the Mart screen never
-downloads or couples to the full Home payload/ETag): `martHero` (an array of editorial `banners` with
-image + copy), `martDeals` and `martEssentials` (real `catalog` product ids). Because the Home renderer
+**Mart merchandising via its own document.** The Mart feed is server-controlled by the Mart document
+(`vertical=mart, screen=home`), served on its own endpoint `GET /sdui/mart` (so the Mart screen never
+downloads or couples to the full Home payload/ETag): `martDeals` and `martEssentials` (real `catalog`
+product ids). Because the Home renderer
 ignores unknown section ids, one doc drives both feeds. `martService.fetchMartFeed` reads them through
 `gateway.getMartFeed()`; there is no bundled Mart feed fixture, so an offline/disabled read renders
 the rails empty. A section present-but-empty renders empty (a portal typo is visible, not masked) and
 an absent section renders the same honest empty. The read's *outcome* rides on the result
 (`feedAuthoritative`/`feedErrorCode`): when `GET /sdui/mart` itself fails the screen says so and offers
 a retry instead of showing two blank rails, and the copy keys on the gateway code (`sdui_unavailable`
-is a server outage, not the shopper's connection). `banners` is the only non-ID leaf in the doc — it carries display copy + an image
-URL, **never money** (prices are always joined from `catalog.products`), so the ID-only rule holds and
-no per-rail SQL table is needed. Note (W41/W43, revised `0153`): the Mart hero is the SDUI
+is a server outage, not the shopper's connection). The Mart hero is the SDUI
 `hero_mart` banner widget (`components/sdui/SduiHeroBand` → `GET /sdui/layout?vertical=mart`), which
-renders nothing when no promo is published (no house banner, no slot, never a fabricated ad — see
-`caching-cloudflare-valkey.md` §5b). The **Home hub top hero** follows the same contract: the
-`hero_home` widget or nothing. `martHero.banners` / `adBanner.banners` remain in the doc as data,
-but the app no longer renders them.
+renders nothing when no promo is published (the retired `martHero` section was removed in `0231`; no
+house banner, no slot, never a fabricated ad — see `caching-cloudflare-valkey.md` §5b). The **Home hub
+top hero** follows the same contract: the `hero_home` widget or nothing.
 
 **Food merchandising via the same doc.** Food has its own projection of the same doc, served on
-`GET /sdui/food` (allowlist `foodHero`/`foodSpecials`/`mostRatedVenues`) with its own compiled
-cache/ETag. `foodHero` is the Food house-hero fallback (`foodHero.banners`, same non-interactive
-editorial contract as `martHero`, unrendered by the app since the fallback removal):
-`restaurantFeedService.fetchRestaurantFeed` drops it. `foodSpecials.productIds` is the super-admin-editable order of the "Today's Special Near You"
+`GET /sdui/food` (allowlist `foodSpecials`/`mostRatedVenues`) with its own compiled
+cache/ETag. The retired `foodHero` section is gone (`0231`); the Food hero is the `hero_food` widget
+on the widget plane. `foodSpecials.productIds` is the super-admin-editable order of the "Today's
+Special Near You"
 dish rail (ID-only, money joined from `catalog.products`). Like Mart, the Food service reports each
 failed leg (`feedAuthoritative`/`feedErrorCode`, `vendorsAuthoritative`/`vendorsErrorCode`), so an
 empty specials rail caused by a failed feed renders a retry instead of "No specials available right
@@ -244,10 +243,7 @@ Home's `mostRatedDining`; until `0206` it was venue-scoped (`directory.dining_ve
 why the two sections were kept apart. The Food grid reads one list now
 (`GatewayClient.fetchStores('FOOD')`) — the venue leg and its client-side union are gone. The visible
 Food offer is the
-admin-owned coupon (`GET /coupons?app=FOOD`), not the decorative store `offer_tag`. The
-`adBanner`/`martHero`/`foodHero`/`pharmaHero` `banners` leaf is the only non-ID leaf in the doc —
-display copy + an image URL, **never money** (prices are joined from `catalog.products` / authored
-as `directory.menus` MRP).
+admin-owned coupon (`GET /coupons?app=FOOD`), not the decorative store `offer_tag`.
 
 A Food restaurant is a live, approved FOOD `directory.stores` row (`app = 'FOOD'`) — the single
 restaurant source since `0206` dropped `directory.dining_venues` — and it backs food discovery and
@@ -256,8 +252,9 @@ dining/table-booking feature: no reservation tables, time slots, table counts, o
 booking endpoints exist, and the Food flow is delivery or pickup only.
 
 **Pharma merchandising + editorial campaigns via the same doc (W50).** Pharma has its own projection
-served on `GET /sdui/pharma` (allowlist `pharmaHero`/`pharmaPopular`/`pharmaEssentials`, own compiled
-cache/ETag). Only the SDUI `PHARMA_HERO` widget renders (no house-banner fallback), and
+served on `GET /sdui/pharma` (allowlist `pharmaPopular`/`pharmaEssentials`, own compiled
+cache/ETag). The Pharma hero is the `hero_pharma` widget on the widget plane (no house-banner
+fallback), and
 `pharmaPopular`/`pharmaEssentials` are the OTC product rails
 (`pharmaService.fetchPharmaFeed` maps the joined products into the Pharma card shapes; fixture
 fallback). Rx-gated products are deliberately excluded → none are referenced. The same doc's

@@ -34,11 +34,12 @@ columns**: nothing reads or writes them, and `docs/architecture/db-schema.md` §
 
 ## Why
 
-Banners are a super-admin SDUI surface (`/admin/super/banners`); sellers keep only the three product
+Banners are authored in the super-admin **App layout** page
+(`/admin/super/sdui` → **Hero banner**); sellers keep only the three product
 rails (`HOME_TOP`, `SPONSORED_SHOWCASE`, `SECTOR_RAIL`). See root `PENDING_WORK.md` → "ADS — split into
 two pipelines".
 
 ## Linked docs
 
-- [`banners.md`](./banners.md) — the super-admin banner surface
+- [`super-admin-home-layout.md`](./super-admin-home-layout.md) — the super-admin App layout + hero editor
 - `docs/architecture/db-schema.md` §12.14a — the retained dead columns
