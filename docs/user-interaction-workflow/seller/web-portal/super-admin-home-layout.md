@@ -18,9 +18,12 @@ widget-plane header editor (surface + search-bar colour, status-bar style, rotat
 Mart / Food / Pharma sector tiles); the drawer shows the same plane's version history. **Publish
 Live** is one atomic write (`POST /admin/sdui/layouts/publish`) of the whole screen document — its
 sections plus every hero slide and the header theme — keyed by `(vertical, screen, district)` and
-guarded by an idempotency key against double clicks. Each read is `no-store`; a successful publish
-purges the compiled Valkey keys and Cloudflare feed/layout URLs, and the confirmed document is read
-back from Postgres with `GET /sdui/layout?include=sections`, so only a verified publish clears the
+guarded by an idempotency key against double clicks and by the loaded version against a lost update
+(a save written against a document another admin has published since is refused `409` and nothing is
+written: the banner names the live version, and **Reload** is the explicit way to see it, so an
+unsaved edit is never discarded for the operator). Each read is `no-store`; a successful publish purges that surface's compiled
+Valkey keys and Cloudflare feed/layout URLs, and the confirmed document is read
+back from Postgres with `GET /admin/sdui/layout` (SUPER_ADMIN), so only a verified publish clears the
 dirty state; failures show an explicit banner and toast. **Reset to shipped** restores
 `default_layout.json` for the current scope. **Cutover:** a scope that was never published here
 serves the shipped layout with `sections_published:false`; production cut over by publishing each
@@ -31,9 +34,11 @@ read.
 ## Steps
 
 1. Every load (mount, reload, district switch) re-reads the server and never paints a stored
-   snapshot: `GET /sdui/layout?include=sections&vertical=<surface>&screen=home` — the stored Postgres
+   snapshot: `GET /admin/sdui/layout?vertical=<surface>&screen=home` — the stored Postgres
    document itself (header theme, widgets and the surface's sections) with `sections_published:false`
-   when the scope has no document and the shipped layout is being served — and
+   when the scope has no document and the shipped layout is being served, and `sections_inherited:true`
+   when a district read is answering the nationwide document because that district has none of its own
+   — and
    the authoritative ACTIVE catalog (`GET /seller/pricing`, filtered to `status === "ACTIVE"`). Both
    SDUI reads are `no-store`, so a published layout is visible immediately. One catalog read feeds
    every row's picker — no per-row fetch. Pinned cards preview their real media/price from that read.

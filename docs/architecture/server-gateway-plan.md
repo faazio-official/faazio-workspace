@@ -68,7 +68,7 @@ caller) and are event-purged on store live toggle and product edit/status change
   overrides from `accounts.nav` filtered to known app destinations; only groups with real rows are
   served — no empty/placeholder sections), `/seller/orders`, `/seller/orders/:id` (SELLER-only),
   `/coupons?app=` (anon), `/promo/active-discounts?ids=` (anon), `/ads/live?slot=` (anon),
-  `/admin/user-trail?userId=` (admin, ID-only), `/admin/sdui/layouts/publish` + `/admin/sdui/layout?include=sections` (super-admin, the whole screen document),
+  `/admin/user-trail?userId=` (admin, ID-only), `/admin/sdui/layouts/publish` + `/admin/sdui/layout` (super-admin, the whole screen document),
   `/admin/orders` + `/admin/orders/{id}` (super-admin order board across every district/state — real
   customer name/phone; filters status/seller/store/state/district/q/from/to; detail adds line items +
   the latest delivery job) and `/admin/district/orders` (district-admin board, SQL-scoped to the

@@ -268,14 +268,21 @@ type previewRequest struct {
 // the draft body off the URL; the call writes nothing — no layout document, no audit row, no cache
 // entry — so a super admin can see the real resolved items of a `fillMode: "auto"` rail (Today's
 // Special, Daily Essentials, Discover chips, Nearby Offers, store rails) before publishing.
+//
+// The draft is held to the publish plane's own rules (validatePreviewSections), so a document that
+// would be refused at publish time is refused here with the same field paths — the Studio never
+// shows a canvas that cannot ship. An empty draft compiles to nothing: every rail can be deleted.
 func (h *Handler) adminPreviewHome(w http.ResponseWriter, r *http.Request) {
 	var req previewRequest
 	if err := httpx.Decode(r, &req); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
-	if !validSections(req.Sections) {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid layout sections")
+	if verr := validatePreviewSections(req.Sections); verr != nil {
+		httpx.JSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":  "sdui_invalid_payload",
+			"errors": verr.Errors,
+		})
 		return
 	}
 	locale := strings.TrimSpace(req.Locale)

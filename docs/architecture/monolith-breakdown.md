@@ -256,11 +256,13 @@ wazero, CGo-free, no libvips), stripping EXIF/GPS as a side effect, and stores a
 neither can encode AVIF itself.
 
 The SDUI
-editor is super-admin-only: `GET /sdui/layout?include=sections` (`internal/sdui`) reads the stored
-Postgres document and returns it after a publish; the Mongo `sdui_layouts` doc is gone. District
-aliases for global (`""`, `global`, `all`, `PAN_INDIA`) normalize to one scope. Section data includes all
+editor is super-admin-only: `GET /admin/sdui/layout` (`internal/sdui`) reads the stored
+Postgres document and returns it after a publish, and the public `GET /sdui/layout` refuses the
+section plane (`include=sections`) outright; the Mongo `sdui_layouts` doc is gone. District
+aliases for global (`""`, `global`, `all`, `PAN_INDIA`) normalize to one scope, and a district with
+no document of its own reads the nationwide one with `sections_inherited:true`. Section data includes all
 inspector fields (`activeWindows`, distance/sponsored settings, and see-all category); a section save
-purges Valkey and Cloudflare feed/layout URLs. Admin SDUI reads are no-store. The doc is ID-only except
+purges that surface's Valkey and Cloudflare feed/layout URLs. Admin SDUI reads are no-store. The doc is ID-only except
 for optional editorial `banners[]` (`adBanner`, `martHero`, `foodHero`, `pharmaHero`) and `campaigns[]`
 (the `hotBrandDeals` vendor campaigns) on a section; the editor adds no new endpoint/table/cache key. The schema-1.2 control plane (`GET /sdui/layout`, `POST
 /admin/sdui/layouts/publish`, `POST /admin/sdui/layouts/rollback`) serves district-scoped compiled

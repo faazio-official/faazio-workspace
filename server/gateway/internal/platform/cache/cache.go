@@ -188,9 +188,9 @@ func nearbyTilePrefixes(kind string, lat, lng float64) []string {
 	return out
 }
 
-// SduiPrefix is the subtree every compiled feed lives under (locale + district variants). Layout
-// publish writes around it, so one publish clears every district's Home/Mart/Food/Pharma projection
-// instead of only the locale the admin happened to be browsing.
+// SduiPrefix is the subtree every compiled feed lives under (locale + district variants). A layout
+// publish writes around it for the surface it edited, so every district and every language of that
+// surface recompiles instead of only the locale the admin happened to be browsing.
 const SduiPrefix = "faazio:v1:gateway:sdui:"
 
 // sduiKey is the one feed-key shape: faazio:v1:gateway:sdui:<locale>/<screen>:<district>. The
@@ -222,6 +222,14 @@ func SduiFood(locale, district string) string { return sduiKey(locale, "food", d
 // pharmaEssentials) so the Pharma screen never downloads or couples to the full Home feed. Same TTL
 // as the other feeds; purged on layout publish (write-around).
 func SduiPharma(locale, district string) string { return sduiKey(locale, "pharma", district) }
+
+// SduiSurfacePrefix is the compiled-feed subtree of one surface in one language, every district of
+// it: a layout publish for that surface drops exactly these keys (write-around). The segment is the
+// surface's own feed — `SduiHome`/`SduiMart`/`SduiFood`/`SduiPharma` key by it — never the screen
+// id, which is `home` for every surface a layout can target.
+func SduiSurfacePrefix(locale, surface string) string {
+	return fmt.Sprintf("%s%s/%s:", SduiPrefix, locale, surface)
+}
 
 // HomeCampaigns caches the compiled anon editorial-campaign list (Home "Deals of the day" drill-in).
 // HomeCampaign caches one campaign by id. Both are purged write-around on layout publish via

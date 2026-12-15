@@ -9,6 +9,7 @@ package sdui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -80,6 +81,26 @@ func TestControlStorePublishResolveRollback(t *testing.T) {
 	if v2.VersionNum != 2 {
 		t.Fatalf("version_num = %d, want 2", v2.VersionNum)
 	}
+	// A document loaded before v2 must not overwrite it: the store refuses the stale base and names
+	// the live version, so the Studio reloads instead of erasing another admin's publish.
+	staleBase, liveBase := 1, 2
+	if _, err := store.Publish(ctx, PublishInput{
+		Vertical: vertical, Screen: screen, Payload: payload, Note: "stale", Actor: "test", BaseVersionNum: &staleBase,
+	}); err == nil {
+		t.Fatal("a publish from a stale base version was accepted")
+	} else {
+		var conflict *VersionConflict
+		if !errors.As(err, &conflict) || conflict.Current != 2 {
+			t.Fatalf("stale publish err = %v, want VersionConflict{Current: 2}", err)
+		}
+	}
+	// The same edit at the live base publishes, so the precondition never blocks a correct save.
+	v3, err := store.Publish(ctx, PublishInput{
+		Vertical: vertical, Screen: screen, Payload: payload, Note: "third", Actor: "test", BaseVersionNum: &liveBase,
+	})
+	if err != nil || v3.VersionNum != 3 {
+		t.Fatalf("publish v3 at base 2 = %+v (%v)", v3, err)
+	}
 	// A district with no override must still answer from the PAN_INDIA row.
 	var code string
 	if err := pool.QueryRow(ctx, `select district_code from admins.district_master where is_active limit 1`).Scan(&code); err == nil {
@@ -87,13 +108,13 @@ func TestControlStorePublishResolveRollback(t *testing.T) {
 		if ferr != nil {
 			t.Fatalf("district fallback: %v", ferr)
 		}
-		if fallback.VersionID != v2.ID || fallback.DistrictSet {
-			t.Fatalf("district %s should fall back to PAN_INDIA v2: %+v", code, fallback)
+		if fallback.VersionID != v3.ID || fallback.DistrictSet {
+			t.Fatalf("district %s should fall back to PAN_INDIA v3: %+v", code, fallback)
 		}
 	}
 
 	versions, err := store.Versions(ctx, vertical, screen, "", 10)
-	if err != nil || len(versions) != 2 || !versions[0].IsLive || versions[0].VersionNum != 2 {
+	if err != nil || len(versions) != 3 || !versions[0].IsLive || versions[0].VersionNum != 3 {
 		t.Fatalf("history wrong: %+v (%v)", versions, err)
 	}
 
@@ -101,7 +122,7 @@ func TestControlStorePublishResolveRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
-	if ptr.VersionID != v1.ID || ptr.Epoch != 3 {
+	if ptr.VersionID != v1.ID || ptr.Epoch != 4 {
 		t.Fatalf("rollback pointer wrong: %+v", ptr)
 	}
 	live, err = store.Resolve(ctx, vertical, screen, "")

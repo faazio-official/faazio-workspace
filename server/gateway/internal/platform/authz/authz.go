@@ -104,8 +104,8 @@ func build() map[string]string {
 	add("festival.manage", "POST /admin/festival/calendar", "DELETE /admin/festival/calendar/{id}")
 
 	add("sdui.read",
-		"GET /sdui/layout", "GET /admin/sdui/layouts", "GET /admin/sdui/versions",
-		"GET /admin/sdui/districts", "POST /admin/sdui/preview")
+		"GET /sdui/layout", "GET /sdui/epoch", "GET /admin/sdui/layout", "GET /admin/sdui/layouts",
+		"GET /admin/sdui/versions", "GET /admin/sdui/districts", "POST /admin/sdui/preview")
 	add("sdui.manage",
 		"POST /admin/sdui/layouts/reset",
 		"POST /admin/sdui/layouts/publish", "POST /admin/sdui/layouts/rollback",
