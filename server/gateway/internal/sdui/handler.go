@@ -133,8 +133,9 @@ func (h *Handler) mart(w http.ResponseWriter, r *http.Request) {
 	h.writeFeed(w, r, "mart", locale, sections, version, geo)
 }
 
-// food serves only the Food rails (foodHero/foodSpecials/mostRatedVenues), so the Food screen gets
-// a small payload and its own ETag instead of downloading the whole Home feed.
+// food serves every section published in the Food document, in the Studio's own order (the shipped
+// foodHero/foodSpecials/mostRatedVenues layout is only the fallback when nothing is published), so
+// the Food screen gets its own payload and ETag instead of downloading the whole Home feed.
 func (h *Handler) food(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
 	geo := geoOf(r)

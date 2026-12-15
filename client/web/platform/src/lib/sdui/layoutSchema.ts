@@ -299,7 +299,17 @@ export const SDUI_ROUTE_PRESETS = [
   { value: "faazio://deals", label: "Deals" },
 ] as const;
 
-const SDUI_ROUTE_RE = /^faazio:\/\/[a-z0-9][a-z0-9\-/]*(?:\?[^\s]*)?$/i;
+/**
+ * The deep-link shapes the CTA may carry:
+ *  - `faazio://<vertical>` — the vertical's own screen;
+ *  - `faazio://<vertical>/category/<id>` — a category or sub-category vertical list;
+ *  - `faazio://<vertical>/stores` — the vertical's venue list;
+ *  - `faazio://deals/section/<sectionId>` — the full list of a metric-only rail.
+ * Any other `faazio://<app>/<path>` route an older document already carries stays valid so it
+ * round-trips through publish instead of being rejected.
+ */
+const SDUI_ROUTE_RE =
+  /^faazio:\/\/[a-z0-9][a-z0-9-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*(?:\?[^\s]*)?$/i;
 
 /** True for a route the mobile resolver understands (`faazio://<app>[/<path>]`). */
 export function isValidSduiRoute(route: string): boolean {
@@ -358,8 +368,10 @@ export const sduiSectionSchema = z.object({
   maxDistanceKm: z.number().min(0).max(100).optional(),
   // Inline sponsored ads inside this rail (0208). Absent = ON; the engine owns the count.
   inlineAds: z.boolean().optional(),
-  // Explicit "View all >" label and its deep link. The category a CTA drills into is the section's
-  // own taxonomyCategoryIds, so the CTA never names a second, unread category id.
+  // Explicit "View all >" label and its deep link. The destination is auto-derived from the
+  // section's own taxonomyCategoryIds / kind / sort (see `deriveAutoSeeAllRoute` in
+  // lib/sdui/studio.ts); the route stays stored so an older document and a manual override
+  // round-trip unchanged.
   seeAllLabel: z.string().max(40).optional(),
   seeAllRoute: z
     .string()

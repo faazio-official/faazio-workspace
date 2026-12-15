@@ -12,6 +12,8 @@ export { default as RemoteImage } from './RemoteImage';
 export { default as LoadingSkeleton } from './LoadingSkeleton';
 export { default as FoodHeader } from './FoodHeader';
 export { default as FoodSectionHeader } from './FoodSectionHeader';
+export { default as FoodSduiDishRail } from './FoodSduiDishRail';
+export { default as FoodSduiStoreRail } from './FoodSduiStoreRail';
 export { default as NearbyRestaurantRow } from './NearbyRestaurantRow';
 export { default as MindGridRail } from './MindGridRail';
 export { default as SnacksRail } from './SnacksRail';

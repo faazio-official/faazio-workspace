@@ -894,6 +894,7 @@ export default function SuperSduiStudio() {
             leaves={leaves}
             productOptions={productOptions}
             storeOptions={storeOptions}
+            vertical={screen}
             onPatch={(patch) => {
               if (!selected) return;
               patchSection(selected.id, patch);

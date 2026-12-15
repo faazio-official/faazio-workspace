@@ -8,6 +8,9 @@ import { neutral, parentRamp } from '@/theme/brandTokens';
 
 interface FoodSectionHeaderProps {
   title: string;
+  subtitle?: string;
+  /** Trailing action copy; defaults to "See all". */
+  actionLabel?: string;
   onSeeAll?: () => void;
 }
 
@@ -15,21 +18,33 @@ interface FoodSectionHeaderProps {
  * Compact section header — ink title (~15) on the left, Faazio Blue
  * "See all >" on the right.
  */
-const FoodSectionHeader = memo(function FoodSectionHeader({ title, onSeeAll }: FoodSectionHeaderProps) {
+const FoodSectionHeader = memo(function FoodSectionHeader({
+  title,
+  subtitle,
+  actionLabel = 'See all',
+  onSeeAll,
+}: FoodSectionHeaderProps) {
   return (
     <View style={styles.row}>
-      <AppText style={styles.title} numberOfLines={1}>
-        {title}
-      </AppText>
+      <View style={styles.titleGroup}>
+        <AppText style={styles.title} numberOfLines={1}>
+          {title}
+        </AppText>
+        {subtitle ? (
+          <AppText style={styles.subtitle} numberOfLines={1}>
+            {subtitle}
+          </AppText>
+        ) : null}
+      </View>
       {onSeeAll ? (
         <TouchableOpacity
           onPress={onSeeAll}
           style={styles.seeAllBtn}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 8 }}
           accessibilityRole="button"
-          accessibilityLabel={`${title}, see all`}
+          accessibilityLabel={`${title}, ${actionLabel}`}
         >
-          <AppText style={styles.seeAllText}>See all</AppText>
+          <AppText style={styles.seeAllText}>{actionLabel}</AppText>
           <ChevronRight size={ms(14)} color={parentRamp.base} strokeWidth={2.6} />
         </TouchableOpacity>
       ) : null}
@@ -53,6 +68,17 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: neutral.ink,
     flexShrink: 1,
+  },
+  titleGroup: {
+    flex: 1,
+    flexShrink: 1,
+    paddingRight: hs(8),
+  },
+  subtitle: {
+    fontSize: ms(11),
+    fontWeight: '500',
+    color: neutral.inkMuted,
+    marginTop: 1,
   },
   seeAllBtn: {
     flexDirection: 'row',

@@ -15,7 +15,11 @@ import { SPACE } from '@/theme/spacing';
 import { foodTheme } from '../constants/theme';
 import AppText from '@/components/AppText';
 import { useRestaurantFeed } from '../hooks/useRestaurantFeed';
-import { storeToRestaurant } from '../services/restaurantFeedService';
+import {
+  sectionDishes,
+  storeToRestaurant,
+  type FoodFeedSection,
+} from '../services/restaurantFeedService';
 import type { FoodStackParamList, RootStackParamList } from '@/navigation/types';
 import type { FoodRestaurant, SpecialDish, FoodType } from '../types';
 import { dishToProduct } from '@data/food/specials';
@@ -26,8 +30,8 @@ import FoodHeader from '../components/FoodHeader';
 import FoodDietBar from '../components/FoodDietBar';
 import FoodCategoryRail from '../components/FoodCategoryRail';
 import CuisinePillRail from '../components/CuisinePillRail';
-import SectionHeader from '../components/SectionHeader';
-import MenuItemRow from '../components/MenuItemRow';
+import FoodSduiDishRail from '../components/FoodSduiDishRail';
+import FoodSduiStoreRail from '../components/FoodSduiStoreRail';
 import FoodSectionHeader from '../components/FoodSectionHeader';
 import MindGridRail from '../components/MindGridRail';
 import RestaurantGrid from '../components/RestaurantGrid';
@@ -49,14 +53,21 @@ import { driveNavBarFromDelta } from '@/hooks/useAutoHideNavBar';
 import { useServiceabilityStore } from '@/state/serviceabilityStore';
 import { useVerticalGate } from '@/hooks/useVerticalGate';
 import { VerticalUnavailablePage } from '@/components/shared/VerticalUnavailablePage';
+import {
+  openSeeAll,
+  resolveSeeAllDestination,
+  seeAllLabelFor,
+  shouldShowSeeAll,
+  type SeeAllHandlers,
+} from '@/features/home/sections/seeAll';
 
 type Props = NativeStackScreenProps<FoodStackParamList, 'FoodHome'>;
 
 /**
  * Food-first sub-app home. Single scroll surface: the pre-grid sections
- * (FoodHeader, the SDUI hero, the category rail, Today's Special,
- * "What's on your mind?") render as the RestaurantGrid's list header, and the
- * "Restaurants" grid is the body — no nested vertical lists.
+ * (FoodHeader, the SDUI hero, the category rail, the horizontal SDUI dish / venue
+ * rails with their "View all" CTA, "What's on your mind?") render as the RestaurantGrid's
+ * list header, and the "Restaurants" grid is the body — no nested vertical lists.
  */
 export function FoodHomeScreen({ navigation }: Props) {
   const { feed, error, reload, refreshing, refresh } = useRestaurantFeed();
@@ -187,11 +198,6 @@ export function FoodHomeScreen({ navigation }: Props) {
     (dish: SpecialDish) => void updateQuantity(dish.id, -1),
     [updateQuantity],
   );
-  // The row owns its cart line, so adding a dish repaints that row only instead of every rail.
-  const cartQuantity = useCallback((id: string) => {
-    const line = useCartStore.getState().cart.find((entry) => entry.id === id);
-    return line?.quantity ?? 0;
-  }, []);
 
   const openMindSearch = useCallback((item: FoodType) => openSearch(item.name), [openSearch]);
 
@@ -229,10 +235,111 @@ export function FoodHomeScreen({ navigation }: Props) {
 
   const goBack = useCallback(() => navigation.goBack(), [navigation]);
 
+  // The shared "View all" navigators: the Food stack owns the category drill-in, the root stack owns
+  // the cross-app destinations (category drill-in, deals list, other sub-apps).
+  const rootNavigation = navigation.getParent<NativeStackNavigationProp<RootStackParamList>>();
+  const seeAllHandlers = useMemo<SeeAllHandlers>(
+    () => ({
+      onLaunchSubApp: (app) => {
+        if (app === 'FOOD') return;
+        rootNavigation?.navigate('SubApp', { subAppId: app });
+      },
+      onOpenDeals: (params) => rootNavigation?.navigate('DealsLanding', params),
+      onOpenFoodCategory: (categoryId, title) =>
+        navigation.navigate('FoodCategoryDrillIn', { categoryId, title }),
+      onOpenCategoryDrillIn: (app, categoryId, title) =>
+        rootNavigation?.navigate('CategoryDrillIn', { tabId: categoryId, title, app }),
+      onOpenSectionList: (list) =>
+        rootNavigation?.navigate('DealsLanding', {
+          mode: 'martDeals',
+          productIds: list.productIds,
+          dishIds: list.dishIds,
+          sectionId: list.sectionId,
+          title: list.title,
+          vertical: list.vertical,
+        }),
+    }),
+    [navigation, rootNavigation],
+  );
+
+  /** One published Food section as a horizontal rail: dish / product rails as dish cards, store
+   *  rails as restaurant cards. Hero and unknown kinds are drawn elsewhere / skipped. */
+  const renderFoodRail = useCallback(
+    (section: FoodFeedSection): ReactNode => {
+      const kind = section.kind ?? '';
+      if (kind === 'storeRail') {
+        const stores = (section.stores ?? []).filter((store) =>
+          venueMatches(dietFilter, storeToRestaurant(store)),
+        );
+        if (stores.length === 0) return null;
+        const onSeeAll = shouldShowSeeAll(section, stores.length)
+          ? () => openSeeAll(resolveSeeAllDestination(section, 'FOOD'), seeAllHandlers)
+          : undefined;
+        return (
+          <FoodSduiStoreRail
+            key={section.id}
+            title={section.title || 'Restaurants'}
+            subtitle={section.subtitle}
+            stores={stores}
+            actionLabel={seeAllLabelFor(section)}
+            onSeeAll={onSeeAll}
+            onStorePress={(store) => openRestaurant(storeToRestaurant(store))}
+          />
+        );
+      }
+      if (kind === 'dishRail' || kind === 'productRail' || section.id === 'foodSpecials') {
+        const dishes = sectionDishes(section).filter(
+          (dish) => dishMatches(dietFilter, dish) && dishMatchesQuery(dish, searchQuery),
+        );
+        if (dishes.length === 0) return null;
+        const onSeeAll = shouldShowSeeAll(section, dishes.length)
+          ? () => openSeeAll(resolveSeeAllDestination(section, 'FOOD'), seeAllHandlers)
+          : undefined;
+        return (
+          <FoodSduiDishRail
+            key={section.id}
+            title={section.title || (searching ? 'Dishes' : "Today's Special Near You")}
+            subtitle={section.subtitle}
+            dishes={dishes}
+            actionLabel={seeAllLabelFor(section)}
+            onSeeAll={onSeeAll}
+            onDishPress={openDishProduct}
+            onAdd={addDishAndOpen}
+            onIncrement={incrementDish}
+            onDecrement={decrementDish}
+          />
+        );
+      }
+      return null;
+    },
+    [
+      dietFilter,
+      searchQuery,
+      searching,
+      seeAllHandlers,
+      openRestaurant,
+      openDishProduct,
+      addDishAndOpen,
+      incrementDish,
+      decrementDish,
+    ],
+  );
+
   const renderTopSections = useCallback((): ReactNode => {
     if (!feed) return null;
     const specials = visibleSpecials;
     const mind = feed.topFoods.filter((f) => venueMatches(dietFilter, f));
+    // Every published dish / product / venue rail, in the Studio's document order.
+    const foodRails = feed.sections.filter((section) => {
+      const kind = section.kind ?? '';
+      return (
+        kind === 'dishRail' ||
+        kind === 'productRail' ||
+        kind === 'storeRail' ||
+        section.id === 'foodSpecials'
+      );
+    });
+    const railNodes = foodRails.map(renderFoodRail).filter((node) => node !== null);
     // Published promo for this screen: the header drops its foot gap so the poster meets it flush.
     const hasHero = sdui.layout
       ? selectHeroWidget(sdui.layout.widgets, Date.now() + sdui.clockOffset) !== null
@@ -277,29 +384,19 @@ export function FoodHomeScreen({ navigation }: Props) {
         <View style={styles.categoryRailWrap}>
           <FoodCategoryRail />
         </View>
-        {!searching || specials.length > 0 ? (
+        {foodRails.length > 0 ? (
+          <Animated.View entering={FadeInDown.duration(360)}>
+            {railNodes}
+            {railNodes.length === 0 && specials.length === 0 && feed.specials.length > 0 && !searching ? (
+              <DietEmptyNote />
+            ) : null}
+          </Animated.View>
+        ) : (
           <Animated.View entering={FadeInDown.duration(360)}>
             <View style={styles.sectionHeaderWrap}>
-              <SectionHeader title={searching ? 'Dishes' : "Today's Special Near You"} />
+              <FoodSectionHeader title={searching ? 'Dishes' : "Today's Special Near You"} />
             </View>
-            {specials.length > 0 ? (
-              // The same wide dish row the restaurant page draws: veg mark, name, restaurant,
-              // description and price on the left, a square photo with the Add (or "Sold out")
-              // on the right. One card, so Food Home and the menu never teach two designs.
-              <View style={styles.dishList}>
-                {specials.slice(0, 6).map((dish) => (
-                  <MenuItemRow
-                    key={dish.id}
-                    dish={dish}
-                    quantity={cartQuantity(dish.id)}
-                    onPress={() => openDishProduct(dish)}
-                    onAdd={() => addDishAndOpen(dish)}
-                    onIncrement={() => incrementDish(dish)}
-                    onDecrement={() => decrementDish(dish)}
-                  />
-                ))}
-              </View>
-            ) : feed.specials.length === 0 ? (
+            {feed.specials.length === 0 ? (
               feed.feedAuthoritative ? (
                 <View style={styles.sectionEmpty}>
                   <AppText style={styles.emptySub}>No specials available right now.</AppText>
@@ -327,7 +424,7 @@ export function FoodHomeScreen({ navigation }: Props) {
               <DietEmptyNote />
             )}
           </Animated.View>
-        ) : null}
+        )}
         {mind.length > 0 ? (
           <Animated.View entering={FadeInDown.duration(380)}>
             <FoodSectionHeader title="What's on your mind?" />
@@ -348,6 +445,7 @@ export function FoodHomeScreen({ navigation }: Props) {
     goBack,
     openVenue,
     navigation,
+    renderFoodRail,
     searchQuery,
     searching,
     visibleSpecials,

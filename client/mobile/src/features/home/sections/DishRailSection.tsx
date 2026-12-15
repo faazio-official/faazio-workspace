@@ -8,7 +8,7 @@ import type { DishCard } from '@/services/api/GatewayClient';
 import { dishToProduct } from '@data/food/specials';
 import { availabilityFields } from '@/lib/availability';
 import FoodProductCard from '@/features/food/cards/FoodProductCard';
-import { SectionHeader, limitRows } from './common';
+import { SectionHeader, limitRows, sectionSeeAllHandlers } from './common';
 import type { SectionProps } from './common';
 import { seeAllHeaderProps } from './seeAll';
 
@@ -58,8 +58,12 @@ function DishRailSection({
   limit,
   seeAllLabel,
   seeAllRoute,
+  seeAllSection,
   onLaunchSubApp,
   onOpenDeals,
+  onOpenFoodCategory,
+  onOpenCategoryDrillIn,
+  onOpenSectionList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -103,7 +107,17 @@ function DishRailSection({
         title={title ?? ''}
         subtitle={subtitle}
         accent={accent}
-        {...seeAllHeaderProps(seeAllLabel, seeAllRoute, 'FOOD', { onLaunchSubApp, onOpenDeals })}
+        {...seeAllHeaderProps(
+          seeAllSection ?? { title, seeAllLabel, seeAllRoute },
+          'FOOD',
+          sectionSeeAllHandlers({
+            onLaunchSubApp,
+            onOpenDeals,
+            onOpenFoodCategory,
+            onOpenCategoryDrillIn,
+            onOpenSectionList,
+          }),
+        )}
       />
       <FlatList
         horizontal

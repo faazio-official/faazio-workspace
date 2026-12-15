@@ -34,6 +34,12 @@ import DealsOfDayRail from './components/mart-home/DealsOfDayRail';
 import LocalVendorRail from './components/mart-home/LocalVendorRail';
 import MartProductGrid from './components/mart-home/MartProductGrid';
 import { VendorProfileView } from './components/vendor';
+import {
+  openSeeAll,
+  resolveSeeAllDestination,
+  type SeeAllHandlers,
+  type SeeAllSection,
+} from '@/features/home/sections/seeAll';
 
 interface FaMartScreenProps {
   searchQuery?: string;
@@ -244,9 +250,56 @@ export function FaMartScreen({
   // Passive impressions for the published product rails (deduped per session by trackProductView).
   const handleDealView = useCallback((deal: MartDeal) => trackProductView(deal.id), []);
 
-  /** The rail's full list: the server list page, seeded with the rail's own row order. */
+  /** The rail's full list: the shared auto-wired destination, else the server list page seeded
+   *  with the rail's own row order. */
+  const seeAllHandlers = useMemo<SeeAllHandlers>(
+    () => ({
+      onLaunchSubApp: (app) => {
+        if (app === 'FOOD') navigation.navigate('FoodApp');
+        else navigation.navigate('SubApp', { subAppId: app });
+      },
+      onOpenDeals: (params) => navigation.navigate('DealsLanding', params),
+      onOpenFoodCategory: (categoryId, title) =>
+        navigation.navigate('FoodApp', {
+          screen: 'FoodCategoryDrillIn',
+          params: { categoryId, title },
+        }),
+      onOpenCategoryDrillIn: (app, categoryId, title) =>
+        navigation.navigate('CategoryDrillIn', { tabId: categoryId, title, app }),
+      onOpenSectionList: (list) => {
+        const params = {
+          mode: 'martDeals' as const,
+          productIds: list.productIds,
+          dishIds: list.dishIds,
+          sectionId: list.sectionId,
+          title: list.title || 'Offers',
+          vertical: list.vertical,
+        };
+        if (list.productIds.length > 0) {
+          warmDeals({ mode: 'martDeals', productIds: list.productIds });
+        }
+        navigation.navigate('DealsLanding', params);
+      },
+    }),
+    [navigation],
+  );
+
   const handleSectionViewAll = useCallback(
     (section: MartFeedSection) => {
+      const seeAllSection: SeeAllSection = {
+        id: section.id,
+        kind: section.kind,
+        title: section.title,
+        seeAllLabel: section.seeAllLabel,
+        seeAllRoute: section.seeAllRoute,
+        taxonomyCategoryIds: section.taxonomyCategoryIds,
+        products: section.deals.map((deal) => ({ id: deal.id })),
+      };
+      const destination = resolveSeeAllDestination(seeAllSection, 'MART');
+      if (destination) {
+        openSeeAll(destination, seeAllHandlers);
+        return;
+      }
       const productIds = section.deals.map((deal) => deal.id);
       if (productIds.length === 0) return;
       const params = {
@@ -257,7 +310,7 @@ export function FaMartScreen({
       warmDeals(params);
       navigation.navigate('DealsLanding', params);
     },
-    [navigation],
+    [navigation, seeAllHandlers],
   );
 
   const handleAddProduct = useCallback(

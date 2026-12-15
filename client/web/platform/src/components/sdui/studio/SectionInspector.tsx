@@ -9,8 +9,8 @@
 // sub-category picker. A hero owns a slide manager; an ad plane owns a slide cap.
 //
 // Every control here has a reader on the phone or in the gateway compile pass. A knob the app never
-// reads (a Tamil headline, a slide coupon, a "View all" target category, a shadow categoryId) is not
-// drawn: the admin would publish it and see nothing change.
+// reads is not drawn. The "View all" destination is derived from the section's own category,
+// sub-category or metric (`lib/sdui/studio.ts` `deriveAutoSeeAllRoute`) instead of a typed route.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
@@ -33,6 +33,9 @@ import {
   type DataSourceMode,
   KIND_LABELS,
   SORT_MODES,
+  type StudioScreen,
+  deriveAutoSeeAllRoute,
+  describeAutoSeeAllRoute,
   gridColumns,
   isAdPlane,
   isDataDriven,
@@ -62,7 +65,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { SDUI_ROUTE_PRESETS, isValidSduiRoute, validateSection } from "@/lib/sdui/layoutSchema";
+import { isValidSduiRoute, validateSection } from "@/lib/sdui/layoutSchema";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -70,6 +73,8 @@ interface Props {
   leaves: CategoryRow[];
   productOptions: ProductPickerOption[];
   storeOptions: StorePickerOption[];
+  /** The Studio screen being edited, so "View all" auto-wiring names the surface's vertical. */
+  vertical?: StudioScreen | undefined;
   onPatch: (patch: Partial<SduiSection>) => void;
   onRemoveLeaf: (leafId: string) => void;
   onAddLeaf: (leafId: string) => void;
@@ -102,6 +107,7 @@ export function SectionInspector({
   leaves,
   productOptions,
   storeOptions,
+  vertical,
   onPatch,
   onRemoveLeaf,
   onAddLeaf,
@@ -112,8 +118,9 @@ export function SectionInspector({
   const [cropSource, setCropSource] = useState<{ file: File; url: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  /** Custom-route mode for the CTA: "preset" follows the select, "custom" reveals the free-text field. */
-  const [routeMode, setRouteMode] = useState<"preset" | "custom">("preset");
+  /** Manual CTA destination override, collapsed behind "Override route (advanced)". */
+  const [routeOverride, setRouteOverride] = useState(false);
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const [routeDraft, setRouteDraft] = useState("");
   const [jsonDraft, setJsonDraft] = useState("");
   const [jsonEditing, setJsonEditing] = useState(false);
@@ -122,7 +129,8 @@ export function SectionInspector({
   // Selecting another section drops the per-section edit state, so a custom route or a half-typed
   // JSON body never leaks from the previous section.
   useEffect(() => {
-    setRouteMode("preset");
+    setRouteOverride(false);
+    setOverrideOpen(false);
     setRouteDraft("");
     setJsonEditing(false);
     setJsonIssues([]);
@@ -218,11 +226,9 @@ export function SectionInspector({
     );
   }
 
-  /** The preset the current route matches, or null when it is a custom `faazio://` route. */
-  const routePreset = SDUI_ROUTE_PRESETS.find((preset) => preset.value === section.seeAllRoute)?.value;
   const routeError =
     routeDraft && !isValidSduiRoute(routeDraft)
-      ? "Must be a faazio:// deep link, for example faazio://mart"
+      ? "Must be a faazio:// deep link, for example faazio://food/category/sub_v3_biryani"
       : "";
   const sectionJson = `${JSON.stringify(section, null, 2)}\n`;
 
@@ -247,6 +253,61 @@ export function SectionInspector({
   const rootOptions = unpicked.filter((row) => !row.parentId).slice(0, 40);
   const leafOptions = unpicked.filter((row) => Boolean(row.parentId)).slice(0, 60);
 
+  // "View all" auto-wiring: the destination follows the section's own vertical, picked category /
+  // sub-category and metric, so the admin never types a raw route. A stored route that differs (an
+  // older document, or a manual override) keeps its own destination until reset to auto.
+  const studioScreen: StudioScreen = vertical ?? screenOf(section);
+  const autoRoute = deriveAutoSeeAllRoute(studioScreen, section);
+  const storedRoute = section.seeAllRoute?.trim() ?? "";
+  const linkedAuto = storedRoute === "" || storedRoute === autoRoute;
+  const effectiveRoute = storedRoute || autoRoute;
+  const firstCategoryId = section.taxonomyCategoryIds?.[0];
+  const firstCategoryRow = firstCategoryId
+    ? taxonomyRows.find((row) => row.id === firstCategoryId)
+    : undefined;
+  const autoDestination = describeAutoSeeAllRoute(
+    studioScreen,
+    section,
+    firstCategoryRow ? categoryLabel(firstCategoryRow) : firstCategoryId,
+  );
+
+  /** Patch, re-deriving the CTA route whenever a source that decides it changes. */
+  const patchWithSeeAll = (patch: Partial<SduiSection>) => {
+    const touchesDestination =
+      "taxonomyCategoryIds" in patch || "sort" in patch || "fillMode" in patch;
+    if (!section.seeAllLabel || routeOverride || !touchesDestination) {
+      onPatch(patch);
+      return;
+    }
+    const next = { ...section, ...patch };
+    onPatch({ ...patch, seeAllRoute: deriveAutoSeeAllRoute(studioScreen, next) });
+  };
+
+  const addLeaf = (leafId: string) => {
+    if (pickedLeaves.includes(leafId)) return;
+    const nextIds = [...pickedLeaves, leafId];
+    if (section.seeAllLabel && !routeOverride) {
+      onPatch({
+        taxonomyCategoryIds: nextIds,
+        seeAllRoute: deriveAutoSeeAllRoute(studioScreen, { ...section, taxonomyCategoryIds: nextIds }),
+      });
+      return;
+    }
+    onAddLeaf(leafId);
+  };
+
+  const removeLeaf = (leafId: string) => {
+    const nextIds = pickedLeaves.filter((value) => value !== leafId);
+    if (section.seeAllLabel && !routeOverride) {
+      onPatch({
+        taxonomyCategoryIds: nextIds,
+        seeAllRoute: deriveAutoSeeAllRoute(studioScreen, { ...section, taxonomyCategoryIds: nextIds }),
+      });
+      return;
+    }
+    onRemoveLeaf(leafId);
+  };
+
   /** One picker group: a heading plus the matching taxonomy rows. */
   const categoryGroup = (label: string, rows: CategoryRow[]) => (
     <div className="space-y-1">
@@ -262,7 +323,7 @@ export function SectionInspector({
               key={row.id}
               type="button"
               className="flex w-full items-center justify-between px-2 py-1 text-left text-xs hover:bg-muted"
-              onClick={() => onAddLeaf(row.id)}
+              onClick={() => addLeaf(row.id)}
             >
               <span className="truncate">{row.parentId ? categoryLabel(row) : row.name}</span>
               <Plus className="h-3 w-3 shrink-0" />
@@ -560,7 +621,9 @@ export function SectionInspector({
                 <Label>Data source</Label>
                 <Select
                   value={mode}
-                  onValueChange={(value) => onPatch(withMode(section, value as DataSourceMode))}
+                  onValueChange={(value) =>
+                    patchWithSeeAll(withMode(section, value as DataSourceMode))
+                  }
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -598,7 +661,7 @@ export function SectionInspector({
                           <button
                             type="button"
                             aria-label={`Remove ${leafId}`}
-                            onClick={() => onRemoveLeaf(leafId)}
+                            onClick={() => removeLeaf(leafId)}
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -658,7 +721,7 @@ export function SectionInspector({
                 <Select
                   value={section.sort ?? "newest"}
                   onValueChange={(value) =>
-                    onPatch({ sort: value as SduiSection["sort"] })
+                    patchWithSeeAll({ sort: value as SduiSection["sort"] })
                   }
                 >
                   <SelectTrigger id="studio-sort">
@@ -738,13 +801,21 @@ export function SectionInspector({
                   <Switch
                     id="studio-see-all"
                     checked={Boolean(section.seeAllLabel)}
-                    onCheckedChange={(on) =>
-                      onPatch(
-                        on
-                          ? { seeAllLabel: "View all", seeAllRoute: section.seeAllRoute ?? "" }
-                          : { seeAllLabel: "", seeAllRoute: "" },
-                      )
-                    }
+                    onCheckedChange={(on) => {
+                      if (!on) {
+                        setRouteOverride(false);
+                        setOverrideOpen(false);
+                        setRouteDraft("");
+                        onPatch({ seeAllLabel: "", seeAllRoute: "" });
+                        return;
+                      }
+                      const next = { ...section, seeAllLabel: "View all" };
+                      setRouteOverride(false);
+                      onPatch({
+                        seeAllLabel: "View all",
+                        seeAllRoute: deriveAutoSeeAllRoute(studioScreen, next),
+                      });
+                    }}
                   />
                 </div>
                 {section.seeAllLabel ? (
@@ -756,37 +827,36 @@ export function SectionInspector({
                       maxLength={40}
                       onChange={(event) => onPatch({ seeAllLabel: event.target.value })}
                     />
-                    <Select
-                      value={routePreset ?? "custom"}
-                      onValueChange={(value) => {
-                        if (value === "custom") {
-                          setRouteDraft(section.seeAllRoute ?? "");
-                          setRouteMode("custom");
-                          return;
-                        }
-                        setRouteMode("preset");
-                        setRouteDraft("");
-                        onPatch({ seeAllRoute: value });
+                    <div className="rounded-md bg-muted px-3 py-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Auto-linked destination
+                      </p>
+                      <p className="mt-0.5 text-xs font-medium">
+                        {linkedAuto ? autoDestination : "Custom destination"}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                        {effectiveRoute}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="self-start text-xs font-medium text-muted-foreground underline-offset-2 hover:underline"
+                      onClick={() => {
+                        setOverrideOpen((open) => {
+                          const nextOpen = !open;
+                          if (nextOpen) setRouteDraft(effectiveRoute);
+                          return nextOpen;
+                        });
                       }}
                     >
-                      <SelectTrigger aria-label="See all destination">
-                        <SelectValue placeholder="Choose a destination" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SDUI_ROUTE_PRESETS.map((preset) => (
-                          <SelectItem key={preset.value} value={preset.value}>
-                            {preset.label} — {preset.value}
-                          </SelectItem>
-                        ))}
-                        <SelectItem value="custom">Custom faazio:// route…</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    {routeMode === "custom" || !routePreset ? (
+                      {overrideOpen ? "Hide override route" : "Override route (advanced)"}
+                    </button>
+                    {overrideOpen ? (
                       <>
                         <Input
                           value={routeDraft}
                           aria-label="See all route"
-                          placeholder="faazio://mart/category/..."
+                          placeholder="faazio://food/category/sub_v3_biryani"
                           className={cn(
                             "font-mono text-xs",
                             routeDraft && routeError ? "border-destructive" : "",
@@ -797,6 +867,7 @@ export function SectionInspector({
                             setRouteDraft(next);
                             // Only a valid deep link reaches the draft, so an invalid route cannot publish.
                             if (next === "" || isValidSduiRoute(next)) {
+                              setRouteOverride(next !== "" && next !== autoRoute);
                               onPatch({ seeAllRoute: next });
                             }
                           }}
@@ -804,12 +875,25 @@ export function SectionInspector({
                         {routeDraft && routeError ? (
                           <p className="text-xs text-destructive">{routeError}</p>
                         ) : null}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setRouteOverride(false);
+                            setRouteDraft(autoRoute);
+                            onPatch({ seeAllRoute: autoRoute });
+                          }}
+                        >
+                          Use auto-linked destination
+                        </Button>
                       </>
                     ) : null}
                   </div>
                 ) : null}
                 <p className="text-xs text-muted-foreground">
-                  The app draws this CTA in <code>SectionHeader</code> and opens the route on tap.
+                  The destination is derived from the section&apos;s category, sub-category or metric.
+                  The app draws this CTA in <code>SectionHeader</code> and opens the full list on tap.
                 </p>
               </div>
             </>

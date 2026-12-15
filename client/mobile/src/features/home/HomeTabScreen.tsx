@@ -41,6 +41,7 @@ import {
   expandedHeaderH,
 } from '@/features/home/hubHeader';
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
+import type { SeeAllSectionList } from '@/features/home/sections/seeAll';
 import type { SubAppId } from '@/state/uiStore';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
@@ -260,6 +261,37 @@ export function HomeTabScreen({ navigation }: Props) {
     (params: { mode: 'campaign' | 'discounts'; campaignId?: string; storeId?: string }) => {
       navigation.navigate('DealsLanding', params);
     },
+    [navigation],
+  );
+
+  /** A rail CTA bound to a Food category / sub-category opens the Food vertical list. */
+  const handleOpenFoodCategory = useCallback(
+    (categoryId: string, title: string) =>
+      navigation.navigate('FoodApp', {
+        screen: 'FoodCategoryDrillIn',
+        params: { categoryId, title },
+      }),
+    [navigation],
+  );
+
+  /** A Mart / Pharma rail CTA bound to a category opens the root category vertical list. */
+  const handleOpenCategoryDrillIn = useCallback(
+    (app: 'FA_MART' | 'PHARMA', categoryId: string, title: string) =>
+      navigation.navigate('CategoryDrillIn', { tabId: categoryId, title, app }),
+    [navigation],
+  );
+
+  /** A metric-only rail's CTA opens the full row list on the deals landing page. */
+  const handleOpenSectionList = useCallback(
+    (list: SeeAllSectionList) =>
+      navigation.navigate('DealsLanding', {
+        mode: 'martDeals',
+        productIds: list.productIds,
+        dishIds: list.dishIds,
+        sectionId: list.sectionId,
+        title: list.title,
+        vertical: list.vertical,
+      }),
     [navigation],
   );
 
@@ -521,6 +553,9 @@ export function HomeTabScreen({ navigation }: Props) {
           onStoreClick={handleStoreClick}
           onAddOpenStore={handleAddOpenStore}
           onOpenDeals={handleOpenDeals}
+          onOpenFoodCategory={handleOpenFoodCategory}
+          onOpenCategoryDrillIn={handleOpenCategoryDrillIn}
+          onOpenSectionList={handleOpenSectionList}
           onOpenYou={handleOpenYou}
           onCoupon={handleCoupon}
           scrollY={scrollY}
