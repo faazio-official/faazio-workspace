@@ -111,7 +111,7 @@ describe("publishSduiLayout", () => {
       baseVersionNum: 4,
     });
 
-    expect(sentBody().base_version_num).toBe(4);
+    expect(sentBody()["base_version_num"]).toBe(4);
   });
 
   it("sends base 0 for a first publish, so a lost race is refused rather than overwritten", async () => {
@@ -131,7 +131,7 @@ describe("publishSduiLayout", () => {
       baseVersionNum: 0,
     });
 
-    expect(sentBody().base_version_num).toBe(0);
+    expect(sentBody()["base_version_num"]).toBe(0);
   });
 
   it("omits the precondition only when the caller has no base at all", async () => {
@@ -166,6 +166,6 @@ describe("publishSduiLayout", () => {
       baseVersionNum: 4,
     });
 
-    expect(sentBody().payload).toMatchObject({ sections: stored.sections });
+    expect(sentBody()["payload"]).toMatchObject({ sections: stored.sections });
   });
 });
