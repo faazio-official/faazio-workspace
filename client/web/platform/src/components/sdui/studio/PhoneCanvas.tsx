@@ -75,7 +75,7 @@ export function PhoneCanvas({
 
   return (
     <div
-      className="mx-auto flex h-full w-[375px] flex-col overflow-hidden rounded-2xl border bg-background shadow-sm"
+      className="mx-auto flex h-full w-[375px] flex-col overflow-hidden rounded-2xl border bg-background"
       aria-label="Phone preview"
     >
       {/* Header: exactly the surface, search bar and sector tiles the app paints. */}
@@ -185,7 +185,7 @@ export function PhoneCanvas({
                 {/* Row controls stay out of the way: they appear on hover or when selected. */}
                 <div
                   className={cn(
-                    "absolute right-1 top-0 z-10 flex items-center gap-0.5 rounded-md border bg-background/95 px-0.5 shadow-sm transition",
+                    "absolute right-1 top-0 z-10 flex items-center gap-0.5 rounded-md border bg-background/95 px-0.5 transition",
                     selected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
                   )}
                 >

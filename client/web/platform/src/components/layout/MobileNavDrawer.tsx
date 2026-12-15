@@ -108,7 +108,7 @@ export function MobileNavDrawer({
           <m.div
             ref={panelRef}
             id="mobile-nav-drawer"
-            className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col border-r border-sidebar-border bg-sidebar shadow-xl"
+            className="absolute inset-y-0 left-0 flex w-72 max-w-[85%] flex-col border-r border-sidebar-border bg-sidebar"
             onKeyDown={onPanelKeyDown}
             initial={{ x: "-100%" }}
             animate={{ x: 0 }}

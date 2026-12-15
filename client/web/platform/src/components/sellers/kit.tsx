@@ -47,7 +47,7 @@ export function Toggle({
     >
       <span
         className={cn(
-          "absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-card shadow transition-transform duration-[var(--motion-press)] ease-entrance group-active:scale-110",
+          "absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-card transition-transform duration-[var(--motion-press)] ease-entrance group-active:scale-110",
           checked ? "translate-x-[18px]" : "translate-x-0",
         )}
       />
@@ -392,7 +392,7 @@ export function Card({
     <div
       onClick={onClick}
       className={cn(
-        "rounded-2xl border border-border bg-card p-4 shadow-sm",
+        "rounded-2xl border border-border bg-card p-4",
         onClick && "cursor-pointer",
         className,
       )}

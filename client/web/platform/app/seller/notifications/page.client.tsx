@@ -144,7 +144,7 @@ function Notifications() {
           text="You're all caught up — no new notifications"
         />
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
           {items.map((n) => {
             const href = routeFor(n.kind, n.data);
             const unreadRow = !n.readAt;

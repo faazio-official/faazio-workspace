@@ -87,7 +87,7 @@ export function ImageUploader({
                 type="button"
                 title="Remove photo"
                 aria-label="Remove photo"
-                className="rounded bg-card/95 p-1 text-destructive shadow-sm"
+                className="rounded bg-card/95 p-1 text-destructive"
                 onClick={() => onChange(null)}
               >
                 <Trash2 className="size-3.5" />

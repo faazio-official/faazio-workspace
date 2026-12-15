@@ -119,9 +119,6 @@
    * on-screen movement eases in and out. Durations live in `:root` below. */
   --ease-entrance: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
-
-  --shadow-card: 0 1px 2px oklch(0.19 0.04 265 / 0.04);
-  --shadow-lift: 0 8px 24px oklch(0.19 0.04 265 / 0.07);
 }
 
 /* ── Light theme ─────────────────────────────────────────────────────────── */
@@ -219,38 +216,27 @@
   --promo-from: oklch(0.94 0.025 20);
   --promo-to: oklch(0.96 0.018 40);
 
-  /* Three-layer depth (ambient + contact + top edge highlight). */
-  --edge-highlight: oklch(1 0 0 / 0.7);
-  --shadow-depth-1:
-    0 1px 2px oklch(0.19 0.04 265 / 0.05),
-    0 4px 12px oklch(0.19 0.04 265 / 0.05),
-    inset 0 1px 0 var(--edge-highlight);
-  --shadow-depth-2:
-    0 2px 4px oklch(0.19 0.04 265 / 0.06),
-    0 10px 24px oklch(0.19 0.04 265 / 0.07),
-    inset 0 1px 0 var(--edge-highlight);
-  --shadow-depth-3:
-    0 2px 6px oklch(0.19 0.04 265 / 0.07),
-    0 18px 48px oklch(0.19 0.04 265 / 0.13),
-    inset 0 1px 0 var(--edge-highlight);
+  /* No shadows in either theme: elevation is expressed by surface steps and hairlines. */
 }
 
 /* ── Dark theme ──────────────────────────────────────────────────────────── */
 .dark {
   color-scheme: dark;
 
-  /* The statement paper at night: warm kraft rather than a lit white card, same ink role. */
-  --statement: #241e19;
-  --statement-foreground: #f5ede2;
-  --statement-muted: #b3a696;
-  --statement-rule: #3d342c;
+  /* The statement paper at night: neutral dark grey, same ink role. */
+  --statement: #1c1c1c;
+  --statement-foreground: #f5f5f5;
+  --statement-muted: #a8a8a8;
+  --statement-rule: #333333;
 
-  --background: oklch(0.19 0.014 265);
+  /* Pitch-black canvas with a pure-grey elevation ramp (no hue in surfaces):
+   * ink 0.08 < sidebar 0.10 < muted/secondary 0.13 < card 0.17 < popover 0.21. */
+  --background: oklch(0 0 0);
   --foreground: oklch(0.96 0.004 250);
-  --card: oklch(0.232 0.016 265);
+  --card: oklch(0.17 0 0);
   --card-foreground: oklch(0.96 0.004 250);
   /* L3 floating modal/dropdown, strictly lighter than the L2 muted/secondary. */
-  --popover: oklch(0.305 0.017 265);
+  --popover: oklch(0.21 0 0);
   --popover-foreground: oklch(0.96 0.004 250);
 
   /* On dark, the Faazio Blue anchor (#1627E9) lifts so it still clears 4.5:1 as
@@ -259,11 +245,11 @@
   --primary-foreground: oklch(0.18 0.02 265);
   --interactive: oklch(0.78 0.13 266);
 
-  --secondary: oklch(0.272 0.015 265);
+  --secondary: oklch(0.13 0 0);
   --secondary-foreground: oklch(0.96 0.004 250);
-  --muted: oklch(0.262 0.015 265);
+  --muted: oklch(0.13 0 0);
   --muted-foreground: oklch(0.72 0.02 258);
-  --accent: oklch(0.302 0.028 262);
+  --accent: oklch(0.2 0 0);
   --accent-foreground: oklch(0.93 0.03 258);
 
   --destructive: oklch(0.68 0.19 25);
@@ -276,18 +262,18 @@
   --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 16%);
   --ring: oklch(0.72 0.16 266);
-  --overlay: oklch(0.1 0.012 265 / 0.68);
+  --overlay: oklch(0 0 0 / 0.72);
   --focus-on-ink: oklch(0.9 0.02 250);
 
-  /* Sidebar recedes one step below the content surface. */
-  --sidebar: oklch(0.158 0.013 265);
+  /* Sidebar sits one grey step below the recessed fills, on the black canvas. */
+  --sidebar: oklch(0.1 0 0);
   --sidebar-foreground: oklch(0.95 0.004 250);
   --sidebar-muted: oklch(0.7 0.02 258);
   --sidebar-border: oklch(1 0 0 / 8%);
-  --sidebar-active: oklch(0.272 0.03 262);
+  --sidebar-active: oklch(0.17 0 0);
   --sidebar-active-foreground: oklch(0.97 0.01 258);
 
-  --ink: oklch(0.14 0.012 265);
+  --ink: oklch(0.08 0 0);
   --ink-foreground: oklch(0.95 0.005 250);
   --ink-muted: oklch(0.7 0.02 258);
   --ink-border: oklch(1 0 0 / 10%);
@@ -311,29 +297,14 @@
   --info-soft: color-mix(in oklab, var(--info) 20%, var(--card));
   --success-soft: color-mix(in oklab, var(--success) 20%, var(--card));
   --warning-soft: color-mix(in oklab, var(--warning) 22%, var(--card));
-  --nav: oklch(0.27 0.02 258);
-  --nav-foreground: oklch(0.62 0.015 258);
+  --nav: oklch(0.2 0 0);
+  --nav-foreground: oklch(0.65 0 0);
   /* Promotional banners are a tinted surface with a border, not a competing
    * full-bleed accent gradient: quiet tints stay inside the 10% accent budget. */
   --promo-from: oklch(0.94 0.03 20);
   --promo-to: oklch(0.96 0.02 40);
 
   /* Depth on dark comes from surface steps and hairlines, not shadows. */
-  --edge-highlight: oklch(1 0 0 / 0.08);
-  --shadow-card: 0 1px 2px oklch(0 0 0 / 0.3);
-  --shadow-lift: 0 8px 24px oklch(0 0 0 / 0.4);
-  --shadow-depth-1:
-    0 1px 2px oklch(0 0 0 / 0.4),
-    0 6px 16px oklch(0 0 0 / 0.3),
-    inset 0 1px 0 var(--edge-highlight);
-  --shadow-depth-2:
-    0 2px 4px oklch(0 0 0 / 0.45),
-    0 12px 28px oklch(0 0 0 / 0.4),
-    inset 0 1px 0 var(--edge-highlight);
-  --shadow-depth-3:
-    0 4px 10px oklch(0 0 0 / 0.5),
-    0 24px 60px oklch(0 0 0 / 0.5),
-    inset 0 1px 0 var(--edge-highlight);
 }
 
 @layer base {
@@ -412,26 +383,12 @@
   font-feature-settings: "tnum";
 }
 
-/* Three-layer elevation utilities. Values live in `:root` / `.dark`, so the
- * same class steps with the theme instead of baking a light-only shadow. */
-@utility depth-1 {
-  box-shadow: var(--shadow-depth-1);
-}
-
-@utility depth-2 {
-  box-shadow: var(--shadow-depth-2);
-}
-
-@utility depth-3 {
-  box-shadow: var(--shadow-depth-3);
-}
-
+/* Elevation on every surface comes from its background step and hairline border. */
 @utility surface {
   background-color: var(--color-card);
   border: 1px solid var(--color-border);
   /* 16px outer shell: a 16px padded card nests an 8px inner radius cleanly. */
   border-radius: 16px;
-  box-shadow: var(--shadow-depth-1);
 }
 
 /* Standalone wordmark scale for 14px (h-14) header/sidebar chrome (the console

@@ -266,7 +266,7 @@ export function SectionInspector({
                     className={cn(
                       "rounded px-2 py-1 text-xs font-medium transition",
                       columns === count
-                        ? "bg-background shadow-sm"
+                        ? "bg-background"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                     onClick={() =>

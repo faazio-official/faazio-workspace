@@ -123,7 +123,7 @@ function SellerAds() {
                 onClick={() => setTab(key)}
                 className={cn(
                   "rounded-lg px-3 py-1.5 text-[11px] font-semibold capitalize transition-colors",
-                  tab === key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+                  tab === key ? "bg-card text-foreground" : "text-muted-foreground",
                 )}
               >
                 {key}
@@ -407,7 +407,7 @@ function CampaignDrawer({
               onClick={() => setLaunchNow(option.key)}
               className={cn(
                 "rounded-lg px-2 py-1.5 text-[11px] font-semibold",
-                launchNow === option.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+                launchNow === option.key ? "bg-card text-foreground" : "text-muted-foreground",
               )}
             >
               {option.label}

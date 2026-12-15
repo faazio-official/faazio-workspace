@@ -44,7 +44,6 @@ function tooltipStyle() {
       background: "var(--color-card)",
       fontSize: 12,
       fontFamily: "var(--font-mono)",
-      boxShadow: "var(--shadow-card)",
     },
     labelStyle: { color: "var(--color-muted-foreground)" },
   };

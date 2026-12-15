@@ -63,7 +63,7 @@ export function resolveTheme(preference: ThemePreference): ResolvedTheme {
  */
 const THEME_COLOR: Record<ResolvedTheme, string> = {
   light: "#f6f8fb",
-  dark: "#1b1e26",
+  dark: "#000000",
 };
 
 function syncThemeColor(resolved: ResolvedTheme): void {
@@ -85,4 +85,4 @@ export function applyTheme(resolved: ResolvedTheme): void {
  * dangerouslySetInnerHTML in <head> and run before the first paint.
  * Mirrors readThemePreference/resolveTheme/applyTheme exactly.
  */
-export const themeInitScript = `(function(){try{var p=localStorage.getItem("${THEME_STORAGE_KEY}");if(p!=="auto"&&p!=="light"&&p!=="dark")p="auto";var d=p==="dark"||(p==="auto"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);var m=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<m.length;i++){m[i].setAttribute("content",d?"#1b1e26":"#f6f8fb");}}catch(e){}})();`;
+export const themeInitScript = `(function(){try{var p=localStorage.getItem("${THEME_STORAGE_KEY}");if(p!=="auto"&&p!=="light"&&p!=="dark")p="auto";var d=p==="dark"||(p==="auto"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);var m=document.querySelectorAll('meta[name="theme-color"]');for(var i=0;i<m.length;i++){m[i].setAttribute("content",d?"#000000":"#f6f8fb");}}catch(e){}})();`;

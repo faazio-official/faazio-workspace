@@ -483,10 +483,10 @@ lucide, 16 or 18px, stroke 1.5, muted or secondary text colour, 8–10px gap to
 the label.
 
 ### Depth
-- Dark: surface steps + hairline. An active row may carry
-  `inset 0 1px 0 rgba(255,255,255,0.12)`.
-- Light: `0 1px 2px rgba(0,0,0,0.05)` small, `0 8px 24px rgba(0,0,0,0.06)`
-  floating.
+- No shadows in either theme. Elevation comes from grey surface steps and
+  hairline borders: on dark, a pitch-black canvas with pure-grey steps
+  (ink < sidebar < muted/secondary < card < popover); on light, the existing
+  light ramp with hairlines.
 
 ### Semantic colour
 Positive `#4cc38a` dark / `#16a34a` light. Negative `#e5484d` dark / `#dc2626`
@@ -525,7 +525,7 @@ Current token families — use these, do not invent parallels:
 shell with `--ink-*` is what produced the black-sidebar / white-content split —
 never do it.
 
-Utilities already defined: `surface` (card + hairline + radius + shadow), `num`
+Utilities already defined: `surface` (card + hairline + radius), `num`
 (mono + tabular), `focus-ringed` (light surfaces), `focus-ring-ink` (dark
 surfaces), `brand-wordmark`.
 

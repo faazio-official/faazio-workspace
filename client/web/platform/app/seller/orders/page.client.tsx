@@ -81,7 +81,7 @@ function OrderCard({
 }) {
   const next = NEXT[o.status];
   return (
-    <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+    <div className="overflow-hidden rounded-2xl border border-border bg-card">
       <Link href={`/seller/orders/${encodeURIComponent(o.orderId)}`} className="block p-4">
         <span className="shrink-0">
           <SectorBadge sector={o.sector} />
@@ -270,7 +270,7 @@ function SellerOrders() {
         <div
           className={cn(
             "flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2",
-            lifted && "fixed inset-x-4 z-40 shadow-lg",
+            lifted && "fixed inset-x-4 z-40",
           )}
           style={liftStyle}
         >
@@ -318,7 +318,7 @@ function SellerOrders() {
                 <Link
                   key={o.orderId}
                   href={`/seller/orders/${encodeURIComponent(o.orderId)}`}
-                  className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3 text-sm shadow-sm"
+                  className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3 text-sm"
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">#{o.orderId}</span>

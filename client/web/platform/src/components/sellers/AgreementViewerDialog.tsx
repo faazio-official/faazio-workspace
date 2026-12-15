@@ -62,7 +62,7 @@ export function AgreementViewerDialog({
         role="dialog"
         aria-modal="true"
         aria-label={document.title}
-        className="relative flex max-h-[88vh] w-full flex-col rounded-t-2xl border border-border bg-card shadow-xl sm:max-w-2xl sm:rounded-2xl"
+        className="relative flex max-h-[88vh] w-full flex-col rounded-t-2xl border border-border bg-card sm:max-w-2xl sm:rounded-2xl"
       >
         <div className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
           <div className="min-w-0">
@@ -107,7 +107,7 @@ export function AgreementViewerDialog({
                 // even when the browser does not deliver the final scroll event.
                 window.setTimeout(() => setReachedBottom(true), 400);
               }}
-              className="absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold shadow-md"
+              className="absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold"
             >
               Scroll to bottom <ArrowDown className="h-3.5 w-3.5" />
             </button>

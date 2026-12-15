@@ -362,7 +362,7 @@ function LoginPage() {
       <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
         <div className="relative w-full max-w-[420px]">
           <div role="status" aria-live="polite">
-            <div className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 shadow-lift sm:p-7">
+            <div className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 sm:p-7">
               <FaazioWordmark className="h-[22px] w-auto text-primary" />
               <span className="sr-only">Restoring your session...</span>
               <div className="space-y-1.5" aria-hidden="true">
@@ -405,7 +405,7 @@ function LoginPage() {
 
       <div className="relative w-full max-w-[420px]">
         <form
-          className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 shadow-lift sm:p-7"
+          className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 sm:p-7"
           onSubmit={(event) => {
             event.preventDefault();
             void submit(email, password);

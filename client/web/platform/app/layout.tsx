@@ -41,7 +41,7 @@ export const viewport: Viewport = {
   // the one that matches the OS, and the resolved theme class overrides it.
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f6f8fb" },
-    { media: "(prefers-color-scheme: dark)", color: "#1b1e26" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
   ],
 };
 

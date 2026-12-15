@@ -29,7 +29,7 @@ export function SidebarNavLink({
       className={cn(
         "focus-ringed group mb-1 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-[14px] transition-colors",
         active
-          ? "border-sidebar-border bg-sidebar-active font-medium text-sidebar-foreground shadow-sm"
+          ? "border-sidebar-border bg-sidebar-active font-medium text-sidebar-foreground"
           : "border-transparent text-sidebar-muted hover:bg-sidebar-active/60 hover:text-sidebar-foreground",
         collapsed ? "justify-center px-2" : null,
         className,

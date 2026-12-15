@@ -65,7 +65,7 @@ export function ThemeSegmentedControl({ className }: { className?: string }) {
             {active ? (
               <m.span
                 layoutId="theme-segment-active"
-                className="absolute inset-0 rounded-md bg-card shadow-[0_1px_2px_oklch(0_0_0/0.08)]"
+                className="absolute inset-0 rounded-md bg-card"
                 transition={{ duration: DURATION.move, ease: EASE.move }}
               />
             ) : null}

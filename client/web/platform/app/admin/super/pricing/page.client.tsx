@@ -351,7 +351,7 @@ export default function OrderPricingPage() {
         </section>
 
         <aside className="xl:sticky xl:top-4 xl:self-start">
-          <div className="mx-auto w-full max-w-[340px] rounded-[26px] border border-border bg-card p-3 shadow-sm">
+          <div className="mx-auto w-full max-w-[340px] rounded-[26px] border border-border bg-card p-3">
             <div className="mb-2 flex items-center justify-between px-2">
               <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                 Bill as the customer reads it

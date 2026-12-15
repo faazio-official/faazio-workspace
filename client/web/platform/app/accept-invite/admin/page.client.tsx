@@ -65,7 +65,7 @@ export default function AcceptDistrictAdminInvitePage() {
         className="pointer-events-none absolute -right-32 -top-40 size-[420px] rounded-full border-[36px] border-primary/[0.06] sm:-right-24 sm:-top-32"
       />
       <div className="relative w-full max-w-[420px]">
-        <div className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 shadow-lift sm:p-7">
+        <div className="space-y-4 rounded-[28px] border border-border/60 bg-card p-6 sm:p-7">
           <div>
             <FaazioWordmark className="h-[22px] w-auto text-primary" />
             <h1 className="mt-4 text-[26px] font-semibold leading-tight tracking-tight text-foreground">

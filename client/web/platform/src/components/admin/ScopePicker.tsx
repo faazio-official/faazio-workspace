@@ -77,7 +77,7 @@ export function ScopePicker({ districts, value, onChange, emptyLabel, disabled }
           disabled={disabled}
         />
         {matches.length > 0 && (
-          <ul className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover shadow-md">
+          <ul className="absolute z-20 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover">
             {matches.map((d) => (
               <li key={d.districtCode}>
                 <button

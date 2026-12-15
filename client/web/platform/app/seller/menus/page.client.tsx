@@ -1066,7 +1066,7 @@ function SellerMenus() {
                         {sub.items.map((m) => (
                           <div
                             key={`${m.venueId}:${m.dishId}`}
-                            className="rounded-2xl border border-border bg-card p-3 shadow-sm"
+                            className="rounded-2xl border border-border bg-card p-3"
                           >
                             <div className="flex items-start gap-3">
                               {m.imageKey && resolveImage(m.imageKey) ? (
@@ -1746,7 +1746,7 @@ function SellerMenus() {
           type="button"
           onClick={() => setJumpOpen(true)}
           aria-label="Jump to a menu category"
-          className="fixed right-4 bottom-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+0.75rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-1.5 rounded-full bg-foreground px-3.5 py-2.5 text-xs font-semibold text-background shadow-lg md:right-8 md:bottom-6"
+          className="fixed right-4 bottom-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+0.75rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-1.5 rounded-full bg-foreground px-3.5 py-2.5 text-xs font-semibold text-background md:right-8 md:bottom-6"
         >
           <ListFilter className="h-4 w-4" />
           Menu

@@ -192,7 +192,7 @@ export function SellerBottomNav({
         className,
       )}
     >
-      <div className="flex h-[var(--seller-nav-h)] items-center justify-around gap-1 rounded-full bg-nav p-1 shadow-lg">
+      <div className="flex h-[var(--seller-nav-h)] items-center justify-around gap-1 rounded-full bg-nav p-1">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = current?.key === tab.key;

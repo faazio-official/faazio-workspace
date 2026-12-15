@@ -86,7 +86,7 @@ function ClockPicker({
             className={cn(
               "rounded-md px-2.5 py-1.5 text-[11px] font-bold transition-colors",
               parts.meridiem === meridiem
-                ? "bg-primary text-primary-foreground shadow-sm"
+                ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >

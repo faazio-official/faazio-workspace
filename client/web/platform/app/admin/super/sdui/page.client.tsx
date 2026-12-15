@@ -791,7 +791,7 @@ export default function SuperSduiStudio() {
               className={cn(
                 "rounded px-3 py-1.5 text-sm transition",
                 screen === entry.key
-                  ? "bg-background font-medium shadow-sm"
+                  ? "bg-background font-medium"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
