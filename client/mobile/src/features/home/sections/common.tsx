@@ -29,6 +29,8 @@ export interface SectionProps {
   onOpenCategoryDrillIn?: (app: 'FA_MART' | 'PHARMA', categoryId: string, title: string) => void;
   /** Open the full row list of a metric-only section. */
   onOpenSectionList?: (list: import('@/lib/sduiSeeAll').SeeAllSectionList) => void;
+  /** Open the venue list of a store rail. */
+  onOpenStoreList?: (list: import('@/lib/sduiSeeAll').SeeAllStoreList) => void;
   /** A promo hero that carries a coupon hands its code to the cart (the only surface that settles one). */
   onCoupon?: (code: string) => void;
   /** Server-owned campaign definitions for this section (Home "Deals of the day"); fixture fallback. */
@@ -68,6 +70,7 @@ export function sectionSeeAllHandlers(props: SectionProps): SeeAllHandlers {
     onOpenFoodCategory: props.onOpenFoodCategory,
     onOpenCategoryDrillIn: props.onOpenCategoryDrillIn,
     onOpenSectionList: props.onOpenSectionList,
+    onOpenStoreList: props.onOpenStoreList,
   };
 }
 

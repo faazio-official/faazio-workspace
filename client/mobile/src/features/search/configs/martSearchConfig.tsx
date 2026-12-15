@@ -43,10 +43,16 @@ const predicate = (p: Product, query: string, _chipIds: string[], activeFacets: 
 
 export interface MartSearchConfigOptions {
   onProductPress?: (product: Product) => void;
+  /**
+   * 25 km service radius: true when the product's selling store is inside it. Threaded in from the
+   * screen's store-distance map; absent → nothing is hidden.
+   */
+  withinRadius?: (storeId: string | undefined) => boolean;
 }
 
 export function createMartSearchConfig({
   onProductPress,
+  withinRadius,
 }: MartSearchConfigOptions = {}): SearchScreenConfig {
   return {
     searchPlaceholder: 'Search products in Mart…',
@@ -71,6 +77,9 @@ export function createMartSearchConfig({
         key: 'products',
         data: martProducts,
         predicate,
+        ...(withinRadius
+          ? { withinRadius: (item: Product) => withinRadius(item.storeId) }
+          : {}),
         renderCard: (item) => (
           <SearchMartProductCard product={item as Product} onPress={onProductPress} />
         ),

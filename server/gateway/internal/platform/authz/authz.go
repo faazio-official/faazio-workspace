@@ -43,8 +43,9 @@ func build() map[string]string {
 		}
 	}
 
-	add("appConfig.read", "GET /admin/app-config")
-	add("appConfig.manage", "PUT /admin/app-config/{key}", "DELETE /admin/app-config/{key}")
+	add("appConfig.read", "GET /admin/app-config", "GET /admin/legal")
+	add("appConfig.manage", "PUT /admin/app-config/{key}", "DELETE /admin/app-config/{key}",
+		"PUT /admin/legal/{slug}")
 
 	add("districts.read", "GET /admin/districts", "GET /admin/districts/trash")
 	add("districts.manage",

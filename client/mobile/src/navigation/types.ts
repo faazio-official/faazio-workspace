@@ -154,21 +154,25 @@ export type RootStackParamList = {
   /** One seller application review with KYC verification + activation. Role-gated in-screen. */
   SellerRequestDetail: { sellerId: string };
   /**
-   * Deals landing page — one page, four entry modes:
+   * Deals landing page — one page, five entry modes:
    * - `campaign`: a brand campaign's products (from the Home "Deals of the day" carousel).
    * - `discounts`: a vendor's discounted products (from the Mart vendor profile "View All").
    * - `martDeals` / `martEssentials`: a rail's full row list (from the rail "View All"), supplied as
    *   `productIds` resolved through the catalog — and, for a Food rail, `dishIds` resolved from the
    *   Food SDUI section (`sectionId`) and drawn as the vertical menu rows.
+   * - `storeList`: a store rail's venues as a vertical list (its own "View All"), supplied as
+   *   `storeIds`.
    */
   DealsLanding: {
-    mode: 'campaign' | 'discounts' | 'martDeals' | 'martEssentials';
+    mode: 'campaign' | 'discounts' | 'martDeals' | 'martEssentials' | 'storeList';
     campaignId?: string;
     storeId?: string;
     /** Explicit catalog id list for the `martDeals` / `martEssentials` modes. */
     productIds?: string[];
     /** Explicit `directory.menus` dish id list for a Food rail's full list. */
     dishIds?: string[];
+    /** Explicit store id list for the `storeList` mode (a store rail's full venue list). */
+    storeIds?: string[];
     /** The SDUI section the list came from (Food dish list resolution). */
     sectionId?: string;
     /** The vertical the rail belongs to; `FOOD` draws the vertical dish rows. */

@@ -84,6 +84,11 @@ export interface SearchModeConfig<TItem> {
    * sorts (price, popularity, …) are never overridden.
    */
   distanceOf?: (item: TItem, origin: LatLng) => number | undefined;
+  /**
+   * Optional 25 km service-radius gate: returns false to drop an item whose selling
+   * store is outside the radius. Absent → every item stays (unknown distance never hides).
+   */
+  withinRadius?: (item: TItem) => boolean;
   /** Empty-state content rendered when the filtered list is empty. */
   empty?: ReactElement;
   /**

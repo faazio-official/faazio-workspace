@@ -28,6 +28,7 @@ import { quickReorderToProduct } from './services/pharmaService';
 
 import { gateway, type ProductView } from '@/services/api/GatewayClient';
 import { effectivePrice, useActiveDiscounts, withActiveDiscounts } from '@/services/pricing';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import QuickReorderRail from './components/pharma-home/QuickReorderRail';
 import TopOffersRail from './components/pharma-home/TopOffersRail';
 import PopularMedicinesRail from './components/pharma-home/PopularMedicinesRail';
@@ -137,6 +138,21 @@ export function PharmaScreen({
   const handleOpenYou = useCallback(() => navigation.navigate('You'), [navigation]);
   const { feed, refreshing, refresh } = usePharmaFeed();
   const { stores, source: storesSource } = usePharmaStores();
+  // 25 km service radius: a searched medicine sold by a pharmacy beyond it never lists here.
+  const storeDistances = useStoreDistanceMap('PHARMA');
+  // A rail's "View all" opens its full list page (the rail's own rows), never a dead control.
+  const openRailList = useCallback(
+    (productIds: string[], title: string) => {
+      if (productIds.length === 0) return;
+      navigation.navigate('DealsLanding', {
+        mode: 'martDeals',
+        productIds,
+        title,
+        vertical: 'PHARMA',
+      });
+    },
+    [navigation],
+  );
   // Hide the Pharma sub-app bottom nav while its feeds scroll, mirroring the hub header.
   const refreshGate = usePullToRefreshGate();
   const onNavScroll = useNavBarScrollHandler();
@@ -257,7 +273,9 @@ export function PharmaScreen({
     };
   }, [homeSearchNormalized, searchQuery]);
 
-  const searchedProducts = homeSearchNormalized ? searchResults : [];
+  const searchedProducts = homeSearchNormalized
+    ? searchResults.filter((p) => storeDistances.isWithinRadius(p.storeId))
+    : [];
 
   const filteredCategoryProducts = useMemo(() => {
     const q = categorySearchQuery.trim().toLowerCase();
@@ -421,11 +439,29 @@ export function PharmaScreen({
           onAdd={handleFeedAdd}
           onIncrement={(item) => void updateCartQuantity?.(item.id, 1)}
           onDecrement={(item) => void updateCartQuantity?.(item.id, -1)}
+          onViewAll={
+            feed.popularMedicines.length > 0
+              ? () =>
+                  openRailList(
+                    feed.popularMedicines.map((item) => item.id),
+                    'Popular Medicines',
+                  )
+              : undefined
+          }
         />
         <CoinsPromoBanners onOpenYou={handleOpenYou} />
         <HealthEssentialsRail
           items={feed.healthEssentials}
           onPress={handleHealthEssentialPress}
+          onViewAll={
+            feed.healthEssentials.length > 0
+              ? () =>
+                  openRailList(
+                    feed.healthEssentials.map((item) => item.id),
+                    'Health Essentials',
+                  )
+              : undefined
+          }
         />
         {feed.featuredBrands.length > 0 ? (
           <FeaturedBrandsRail

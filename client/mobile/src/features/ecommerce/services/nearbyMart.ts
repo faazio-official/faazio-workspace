@@ -1,9 +1,14 @@
 import type { StoreRecord } from '@data/directory/stores';
 import type { StoreProfile } from '@data/types';
-import { formatDistanceKm, haversineKm, sortByDistance } from '@/utils/distance';
+import {
+  SERVICE_RADIUS_KM,
+  formatDistanceKm,
+  haversineKm,
+  sortByDistance,
+} from '@/utils/distance';
 
 /** Straight-line radius the permanent Mart rail promises (its headline names it). */
-export const NEARBY_MART_RADIUS_KM = 25;
+export const NEARBY_MART_RADIUS_KM = SERVICE_RADIUS_KM;
 
 export interface LatLngPair {
   latitude: number;

@@ -19,6 +19,7 @@ import { trackProductView } from '@/services/productViews';
 import { warmDeals } from '@/services/routePrefetch';
 import { useViewableTracking } from '@/hooks/useViewableTracking';
 import { useNavBarScrollHandler } from '@/hooks/useAutoHideNavBar';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import { useVendorProducts } from '@/features/catalog/hooks/useVendorProducts';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 
@@ -104,6 +105,9 @@ export function FaMartScreen({
 }: FaMartScreenProps) {
   const { feed, refreshing, refresh } = useMartFeed();
   const nearby = useNearbyMartStores();
+  // 25 km service radius for this surface: search results and the published store rails hide shops
+  // outside it; one directory read serves both.
+  const storeDistances = useStoreDistanceMap('MART');
   const grid = useGridMetrics(MART_GRID_COLUMNS);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   /**
@@ -195,6 +199,13 @@ export function FaMartScreen({
   // still emit their own `view`.
   const { onViewableItemsChanged, viewabilityConfig } = useViewableTracking<Product>((p) =>
     trackProductView(p.id),
+  );
+
+  // Search results from stores beyond the 25 km service radius never list (an unknown store id or
+  // an unanswered directory read stays visible — the radius never blanks the page).
+  const visibleSearchResults = useMemo(
+    () => searchResults.filter((row) => storeDistances.isWithinRadius(row.storeId)),
+    [searchResults, storeDistances],
   );
 
   // The feed's single batch covers every published rail. One set keeps the overlay read short: the
@@ -366,15 +377,21 @@ export function FaMartScreen({
             onItemView={handleDealView}
           />
         );
-      case 'storeRail':
+      case 'storeRail': {
+        // 25 km service radius: a Mart store rail never lists a shop beyond it.
+        const nearbyStores = section.stores.filter((store) =>
+          storeDistances.isWithinRadius(store.id),
+        );
+        if (nearbyStores.length === 0) return null;
         return (
           <LocalVendorRail
             title={section.title || 'Mart Vendors'}
-            vendors={section.stores}
+            vendors={nearbyStores}
             onVendorPress={handleVendorPress}
             onViewAll={seeAll}
           />
         );
+      }
       case 'geoRail':
         // The gateway already filtered these rows to the section's `maxDistanceKm`, so the geo rail
         // is the same product rail the authored copy describes.
@@ -470,7 +487,7 @@ export function FaMartScreen({
     return (
       <View style={styles.drillContainer}>
         <FlatList
-          data={searchResults}
+          data={visibleSearchResults}
           keyExtractor={(item) => item.id}
           numColumns={MART_GRID_COLUMNS}
           contentContainerStyle={[

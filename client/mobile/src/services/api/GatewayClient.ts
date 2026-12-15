@@ -885,6 +885,17 @@ export interface GeoState {
   kind?: string;
 }
 
+/** One legal document from `GET /public/legal/{slug}` (0232). */
+export interface PublicLegalDocument {
+  slug: string;
+  audience: 'SELLER' | 'CUSTOMER' | 'ALL';
+  title: string;
+  summary: string;
+  bodyMd: string;
+  version: number;
+  updatedAt: string;
+}
+
 /** One active contract tier / rate card from `GET /sellers/contract-tiers` (server-owned). */
 export interface ContractTier {
   tierCode: string;
@@ -2706,6 +2717,16 @@ export class GatewayClient {
   async listContractTiers(): Promise<ContractTier[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<ContractTier[]>('/sellers/contract-tiers');
+  }
+
+  /**
+   * The live text of one legal document (`GET /public/legal/{slug}`, migration 0232). Super Admin
+   * edits these in the portal, so the contract sheet shows the current version instead of a copy
+   * baked into the app; a caller that cannot reach the gateway keeps its own summary.
+   */
+  async getPublicLegal(slug: string): Promise<PublicLegalDocument> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<PublicLegalDocument>(`/public/legal/${encodeURIComponent(slug)}`);
   }
 
   /** One seller with payout account, KYC documents and manual verification log. */

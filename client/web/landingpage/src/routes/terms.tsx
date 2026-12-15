@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
   LEGAL_EFFECTIVE_DATE,
+  LiveLegalSections,
   PolicyList,
   type PolicySection,
   legalLinkClass,
@@ -370,6 +371,7 @@ function TermsAndConditions() {
           <div className="page-width">
             <div className="content-block">
               <h2 className="sr-only">Terms and conditions details</h2>
+              <LiveLegalSections slug="CUSTOMER_TERMS">
               <Accordion type="multiple" defaultValue={termsSections.map((section) => section.id)}>
                 {termsSections.map((section) => (
                   <AccordionItem
@@ -385,6 +387,7 @@ function TermsAndConditions() {
                   </AccordionItem>
                 ))}
               </Accordion>
+              </LiveLegalSections>
             </div>
           </div>
         </section>

@@ -151,6 +151,22 @@ export interface ContractTier {
   rateCardVersion: string;
 }
 
+/** One versioned legal document from `GET /public/legal/{slug}` (0232). */
+export interface PublicLegalDocument {
+  slug: string;
+  audience: "SELLER" | "CUSTOMER" | "ALL";
+  title: string;
+  summary: string;
+  bodyMd: string;
+  version: number;
+  updatedAt: string;
+}
+
+/** The live text Super Admin manages at /admin/super/legal. */
+export function fetchPublicLegal(slug: string): Promise<PublicLegalDocument> {
+  return request<PublicLegalDocument>(`/public/legal/${encodeURIComponent(slug)}`);
+}
+
 export interface UploadedDocument {
   key: string;
   assetId: string;

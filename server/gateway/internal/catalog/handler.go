@@ -33,6 +33,9 @@ type Handler struct {
 	audit    contracts.AuditWriter
 	media    contracts.MediaReader
 	notifier contracts.Notifier
+	// readiness computes the seller's "Set up your shop" state (0232). When set, a seller whose shop
+	// is not set up cannot create a product — the gate is the server's, not the form's.
+	readiness contracts.SellerReadinessReader
 }
 
 // NewHandler builds the catalog HTTP handler. media (optional) resolves a linked image asset id to its
@@ -40,6 +43,39 @@ type Handler struct {
 // notifier (optional) tells the seller portal when a listing is approved or rejected.
 func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, media contracts.MediaReader, notifier contracts.Notifier) *Handler {
 	return &Handler{repo: repo, cache: c, audit: audit, media: media, notifier: notifier}
+}
+
+// WithReadiness wires the seller setup-readiness reader the product creation gate consults.
+func (h *Handler) WithReadiness(r contracts.SellerReadinessReader) *Handler {
+	h.readiness = r
+	return h
+}
+
+// requireSetupComplete refuses a seller's product write while "Set up your shop" is incomplete
+// (0232): a missing GSTIN or licence, an unverified phone or an unsigned agreement means the shop
+// cannot list anything yet. Admins writing on a seller's behalf are never gated (they are the
+// reviewers). It answers 403 setup_incomplete with the readiness payload so the client can point at
+// the exact missing step, and returns false when the handler must stop.
+func (h *Handler) requireSetupComplete(w http.ResponseWriter, r *http.Request, sellerID string) bool {
+	if h.readiness == nil || sellerID == "" || auth.Role(r.Context()) != auth.RoleSeller {
+		return true
+	}
+	readiness, err := h.readiness.Readiness(r.Context(), sellerID)
+	if err != nil {
+		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
+		return false
+	}
+	if readiness.SetupComplete {
+		return true
+	}
+	const message = "complete your shop setup before adding products"
+	httpx.JSON(w, http.StatusForbidden, map[string]any{
+		"error":     map[string]string{"code": "setup_incomplete", "message": message},
+		"code":      "setup_incomplete",
+		"message":   message,
+		"readiness": readiness,
+	})
+	return false
 }
 
 // Register mounts the catalog endpoints onto the shared router.
@@ -953,6 +989,10 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 	sellerID, district, scopeOK := managementScope(r)
 	if !scopeOK {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
+		return
+	}
+	// 0232: hard gate — an incomplete shop cannot create a product, whatever the form allowed.
+	if !h.requireSetupComplete(w, r, sellerID) {
 		return
 	}
 	// A portal upload stores an `r2:<key>` reference in imageUrl; treat it as the media key so the

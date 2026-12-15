@@ -1,12 +1,12 @@
-import React from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { FileText } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import Checkbox from '@/components/shared/Checkbox';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { neutral, parentRamp } from '@/theme/brandTokens';
 import { hs, ms, vs } from '@/utils/responsive';
-import type { ContractTier } from '@/services/api/GatewayClient';
+import { gateway, type ContractTier } from '@/services/api/GatewayClient';
 
 export type AgreementKind = 'terms' | 'partner' | 'ip';
 
@@ -111,6 +111,13 @@ export function ClickwrapRow({
   );
 }
 
+/** The legal document slug each agreement sheet reads its live text from (migration 0232). */
+const AGREEMENT_SLUG: Record<AgreementKind, string> = {
+  terms: 'SELLER_TERMS',
+  partner: 'PARTNER_AGREEMENT',
+  ip: 'IP_LICENSE',
+};
+
 /** Bottom-sheet summary for one agreement. Concise bullets, not long paragraphs. */
 export function TermsViewer({
   kind,
@@ -122,20 +129,45 @@ export function TermsViewer({
   onClose: () => void;
 }) {
   const copy = kind ? AGREEMENT_COPY[kind] : null;
+  // The binding text is the versioned row Super Admin edits in the portal. The bullets stay as the
+  // offline fallback: an unreachable gateway or an older server leaves the summary on screen.
+  const [live, setLive] = useState<{ title: string; bodyMd: string; version: number } | null>(null);
+  useEffect(() => {
+    if (!kind || !visible) return;
+    let cancelled = false;
+    gateway
+      .getPublicLegal(AGREEMENT_SLUG[kind])
+      .then((doc) => {
+        if (!cancelled) setLive({ title: doc.title, bodyMd: doc.bodyMd, version: doc.version });
+      })
+      .catch(() => {
+        if (!cancelled) setLive(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, visible]);
   return (
     <SlideUpSheet visible={visible} onRequestClose={onClose}>
       <View style={styles.sheet}>
         <View style={styles.sheetIcon}>
           <FileText size={ms(20)} color={parentRamp.base} strokeWidth={2.2} />
         </View>
-        <AppText style={styles.sheetTitle}>{copy?.title ?? ''}</AppText>
+        <AppText style={styles.sheetTitle}>{live?.title ?? copy?.title ?? ''}</AppText>
         <AppText style={styles.sheetIntro}>{copy?.intro ?? ''}</AppText>
-        {(copy?.points ?? []).map((point) => (
-          <View key={point} style={styles.point}>
-            <View style={styles.dot} />
-            <AppText style={styles.pointText}>{point}</AppText>
-          </View>
-        ))}
+        {live ? (
+          <ScrollView style={styles.liveBody} nestedScrollEnabled>
+            <AppText style={styles.pointText}>{live.bodyMd}</AppText>
+            <AppText style={styles.liveVersion}>Version v{live.version}</AppText>
+          </ScrollView>
+        ) : (
+          (copy?.points ?? []).map((point) => (
+            <View key={point} style={styles.point}>
+              <View style={styles.dot} />
+              <AppText style={styles.pointText}>{point}</AppText>
+            </View>
+          ))
+        )}
         <TouchableOpacity style={styles.doneBtn} onPress={onClose} activeOpacity={0.85}>
           <AppText style={styles.doneText}>Done</AppText>
         </TouchableOpacity>
@@ -198,6 +230,8 @@ const styles = StyleSheet.create({
     marginTop: vs(6),
   },
   pointText: { flex: 1, fontSize: ms(13), lineHeight: ms(20), color: neutral.ink },
+  liveBody: { marginTop: vs(10), maxHeight: vs(280) },
+  liveVersion: { marginTop: vs(8), fontSize: ms(11), color: neutral.inkSubtle },
   doneBtn: {
     marginTop: vs(20),
     minHeight: Math.max(46, vs(46)),

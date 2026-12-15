@@ -23,6 +23,7 @@ export interface SeeAllSection {
   taxonomyCategoryIds?: string[] | undefined;
   products?: { id: string }[] | undefined;
   dishes?: DishCard[] | undefined;
+  stores?: { id: string }[] | undefined;
 }
 
 /** The surface the CTA was tapped on; `HOME` derives the vertical from the section itself. */
@@ -37,12 +38,20 @@ export interface SeeAllSectionList {
   dishIds: string[];
 }
 
+/** The venue list a store rail's "View all" opens (its own shops, outside the sub-app homes). */
+export interface SeeAllStoreList {
+  vertical: 'MART' | 'FOOD' | 'PHARMA';
+  title: string;
+  storeIds: string[];
+}
+
 export type SeeAllDestination =
   | { kind: 'subApp'; app: SubAppId }
   | { kind: 'deals' }
   | { kind: 'foodCategory'; categoryId: string; title: string }
   | { kind: 'categoryDrillIn'; app: 'FA_MART' | 'PHARMA'; categoryId: string; title: string }
-  | ({ kind: 'sectionList' } & SeeAllSectionList);
+  | ({ kind: 'sectionList' } & SeeAllSectionList)
+  | ({ kind: 'storeList' } & SeeAllStoreList);
 
 const ROUTE_RE = /^faazio:\/\/([a-z0-9][a-z0-9-]*)(?:\/([^?#]*))?(?:\?[^#]*)?$/i;
 
@@ -153,9 +162,13 @@ function isResolvableCategoryId(id: string | undefined, section: SeeAllSection):
  *    category drill-in for that app.
  *  - `faazio://deals/section/:sectionId` (a metric-only rail: discount, newest, today's specials) →
  *    the deals list carrying the section's own row ids.
- *  - Root hosts (`faazio://food`, `faazio://mart`, `faazio://pharma`, `faazio://deals`) and a
- *    `faazio://<vertical>/stores` venue list keep the historical destination — the sub-app or the
- *    deals page.
+ *  - A store rail (or `faazio://<vertical>/stores`) that carries store rows → the store-list page
+ *    seeded with those rows.
+ *  - Any other rail that carries product / dish rows → the section-list page seeded with those
+ *    rows. Opening the sub-app root instead was a no-op on the sub-app's own home, which is where
+ *    most of these rails live.
+ *  - `faazio://deals` and a row-less root host (`faazio://food`, `faazio://mart`,
+ *    `faazio://pharma`) keep the historical destination — the deals page or the sub-app.
  */
 export function resolveSeeAllDestination(
   section: SeeAllSection,
@@ -184,12 +197,6 @@ export function resolveSeeAllDestination(
   const routed = VERTICAL_HOSTS[host];
   const vertical = routed ?? sectionVertical(section, currentVertical);
 
-  // `faazio://<vertical>/stores` has no venue-list screen of its own: open the vertical's surface,
-  // exactly like the root host.
-  if (head === 'stores') {
-    return verticalTarget(vertical);
-  }
-
   const rawCategoryId =
     head === 'category' && segments[1] ? segments[1] : section.taxonomyCategoryIds?.[0]?.trim();
   const categoryId = isResolvableCategoryId(rawCategoryId, section) ? rawCategoryId : undefined;
@@ -202,8 +209,32 @@ export function resolveSeeAllDestination(
     return { kind: 'categoryDrillIn', app: 'FA_MART', categoryId, title };
   }
 
-  // A root host (or no route at all) keeps the historical destination.
   if (host === 'deals') return { kind: 'deals' };
+
+  // A store rail's CTA lists its own venues — never re-opens the sub-app whose home it sits on.
+  if (section.kind === 'storeRail' || head === 'stores') {
+    const storeIds = (section.stores ?? []).map((store) => store.id);
+    if (storeIds.length > 0) {
+      return { kind: 'storeList', vertical, title: ctaTitle(section), storeIds };
+    }
+  }
+
+  // Any other rail with rows opens its own full list, for the same reason: the sub-app root it fell
+  // through to was the screen the CTA was already on, so the tap did nothing.
+  const productIds = (section.products ?? []).map((product) => product.id);
+  const dishIds = (section.dishes ?? []).map((dish) => dish.id);
+  if (productIds.length > 0 || dishIds.length > 0) {
+    return {
+      kind: 'sectionList',
+      vertical,
+      sectionId: section.id ?? '',
+      title: ctaTitle(section),
+      productIds,
+      dishIds,
+    };
+  }
+
+  // A row-less root host (or no route at all) keeps the historical destination.
   if (routed) return verticalTarget(routed);
   if (host !== '') return null; // unknown host: caller falls back to the section's own app
   return verticalTarget(vertical);
@@ -230,6 +261,8 @@ export interface SeeAllHandlers {
   onOpenCategoryDrillIn?: ((app: 'FA_MART' | 'PHARMA', categoryId: string, title: string) => void) | undefined;
   /** Open the full row list of a metric-only section (DealsLanding). */
   onOpenSectionList?: ((list: SeeAllSectionList) => void) | undefined;
+  /** Open the venue list of a store rail (DealsLanding store-list page). */
+  onOpenStoreList?: ((list: SeeAllStoreList) => void) | undefined;
 }
 
 /** Perform a resolved CTA destination through the screen's own navigators. */
@@ -266,6 +299,13 @@ export function openSeeAll(
         title: destination.title,
         productIds: destination.productIds,
         dishIds: destination.dishIds,
+      });
+      return;
+    case 'storeList':
+      handlers.onOpenStoreList?.({
+        vertical: destination.vertical,
+        title: destination.title,
+        storeIds: destination.storeIds,
       });
       return;
   }

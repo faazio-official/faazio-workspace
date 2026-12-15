@@ -65,6 +65,7 @@ import type {
   StreakAchiever,
   InquiryStage,
   KycDocument,
+  LegalDocument,
   ShopPhoto,
 
   SellerLoginCredential,
@@ -2704,6 +2705,63 @@ export async function fetchSellerDetail(sellerId: string): Promise<SellerDetail 
   if (!remoteConfigured()) return null;
   const detail = await remote.get<SellerDetail>(`/sellers/${encodeURIComponent(sellerId)}`);
   return toCamel(detail);
+}
+
+/**
+ * "Set up your shop" (0232): prove the seller's registered phone with a Firebase phone-OTP ID token.
+ * The gateway verifies the token with its own Firebase verifier and records `otp_verified`.
+ */
+export async function verifySellerPhone(firebaseIdToken: string): Promise<SellerRecord> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const row = await remote.post<SellerRecord>("/sellers/me/verify-phone", { firebaseIdToken });
+  return toCamel<SellerRecord>(row);
+}
+
+/** Sign the active legal documents (`POST /sellers/me/sign-agreements`). Phone OTP must be verified first. */
+export async function signSellerAgreements(acceptedSlugs: string[]): Promise<SellerRecord> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const row = await remote.post<SellerRecord>("/sellers/me/sign-agreements", { acceptedSlugs });
+  return toCamel<SellerRecord>(row);
+}
+
+/** Upload one of the seller's own documents (`POST /sellers/me/kyc`) — passbook, licence, shop photo. */
+export async function uploadSellerDocument(
+  docType: KycDocument["docType"],
+  upload: { key: string; assetId: string },
+): Promise<KycDocument> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const doc = await remote.post<KycDocument>("/sellers/me/kyc", {
+    docType,
+    fileKey: upload.key,
+    assetId: upload.assetId,
+  });
+  return toCamel<KycDocument>(doc);
+}
+
+/** Public legal documents (`GET /public/legal`), optionally narrowed to one audience. */
+export async function listPublicLegal(
+  audience?: "SELLER" | "CUSTOMER" | "ALL",
+): Promise<LegalDocument[]> {
+  if (!remoteConfigured()) return [];
+  const rows = await remote.get<LegalDocument[]>("/public/legal", audience ? { query: { audience } } : undefined);
+  return toCamel<LegalDocument[]>(rows);
+}
+
+/** Super Admin: every legal document with its current version (`GET /admin/legal`). */
+export async function listAdminLegal(): Promise<LegalDocument[]> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const rows = await remote.get<LegalDocument[]>("/admin/legal");
+  return toCamel<LegalDocument[]>(rows);
+}
+
+/** Super Admin: update one legal document's title, summary and body (`PUT /admin/legal/{slug}`). */
+export async function updateAdminLegal(
+  slug: string,
+  patch: { title: string; summary: string; bodyMd: string },
+): Promise<LegalDocument> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const row = await remote.put<LegalDocument>(`/admin/legal/${encodeURIComponent(slug)}`, patch);
+  return toCamel<LegalDocument>(row);
 }
 
 /**

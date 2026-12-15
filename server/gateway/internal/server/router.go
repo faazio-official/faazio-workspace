@@ -29,6 +29,7 @@ import (
 	"github.com/faazio/server/gateway/internal/favourites"
 	"github.com/faazio/server/gateway/internal/festival"
 	"github.com/faazio/server/gateway/internal/hierarchy"
+	"github.com/faazio/server/gateway/internal/legal"
 	"github.com/faazio/server/gateway/internal/media"
 	"github.com/faazio/server/gateway/internal/notifications"
 	"github.com/faazio/server/gateway/internal/payouts"
@@ -117,6 +118,11 @@ func NewRouter(d Deps) http.Handler {
 
 	catalogRepo := catalog.New(d.Pool, mediaBase)
 	directoryRepo := directory.New(d.Pool, mediaBase)
+	// Partner control plane (0015). The seller repo is built here (rather than next to its own
+	// handler) because the catalogue and directory write gates read the account's setup readiness
+	// through it (0232): a shop that is not set up cannot create a product or a dish.
+	sellersRepo := sellers.New(d.Pool)
+	legalRepo := legal.New(d.Pool)
 	cartRepo := cartstock.New(d.Pool)
 	favouritesRepo := favourites.New(d.Pool)
 	checkoutRepo := checkout.NewWithCache(d.Pool, d.Cache)
@@ -142,7 +148,6 @@ func NewRouter(d Deps) http.Handler {
 
 	// Partner control plane (0015). adminsRepo also implements contracts.AuditWriter so every
 	// partner mutation is recorded.
-	sellersRepo := sellers.New(d.Pool)
 	adminsRepo := admins.New(d.Pool)
 	appconfigRepo := appconfig.New(d.Pool)
 	promoRepo := promo.New(d.Pool)
@@ -246,11 +251,13 @@ func NewRouter(d Deps) http.Handler {
 		WithSalesRanker(catalogRepo)
 	recoService := reco.NewService(recoRepo, catalogRepo, d.Cache)
 
-	catalog.NewHandler(catalogRepo, d.Cache, adminsRepo, mediaRepo, notificationsRepo).Register(r)
+	catalog.NewHandler(catalogRepo, d.Cache, adminsRepo, mediaRepo, notificationsRepo).
+		WithReadiness(sellersRepo).Register(r)
 	search.NewHandler(catalogRepo, d.Cache).WithDishes(directoryRepo).Register(r)
 	// English→Tamil spelling for the seller portal's live name_ta field.
 	translit.NewHandler(d.Cache).Register(r)
-	directory.NewHandler(directoryRepo, d.Cache, adminsRepo, mediaRepo).Register(r)
+	directory.NewHandler(directoryRepo, d.Cache, adminsRepo, mediaRepo).
+		WithReadiness(sellersRepo).Register(r)
 	cartstock.NewHandler(cartRepo, d.Cache).Register(r)
 	favourites.NewHandler(favouritesRepo, d.Cache).Register(r)
 	rewards.NewHandler(rewardsRepo, d.Cache, adminsRepo).Register(r)
@@ -303,13 +310,24 @@ func NewRouter(d Deps) http.Handler {
 	hierarchy.NewHandler(hierarchy.NewRepo(d.Pool, portalHasher)).Register(r)
 	// Maker–checker queue (0179): pending approvals, decision and execution.
 	approvals.NewHandler(approvalsStore).Register(r)
-	sellers.NewHandler(sellersRepo, d.Cache, adminsRepo,
+	// Versioned legal documents (0232): public reads for the landing page, the app and the seller
+	// setup screen, plus the Super Admin view/update surface (no create, no delete).
+	legal.NewHandler(legalRepo, d.Cache, adminsRepo).Register(r)
+	sellersHandler := sellers.NewHandler(sellersRepo, d.Cache, adminsRepo,
 		portal.NewSellerLoginProvisioner(portalRepo, portalHasher)).
 		WithSubUsers(portal.NewSubUserLoginProvisioner(portalRepo, portalHasher)).
 		WithAdminAudience(notificationsRepo).
 		WithPhotos(mediaRepo).
 		WithPhotoURLs(d.Signer.PublicURL).
-		WithNotifier(notificationsRepo).Register(r)
+		WithLegal(legalRepo).
+		WithNotifier(notificationsRepo)
+	// The seller's own phone OTP proof (POST /sellers/me/verify-phone) verifies a Firebase ID token
+	// with the same verifier the auth middleware uses; with no project id the route answers 503
+	// rather than trusting an unverified token.
+	if authConfig.Firebase != nil {
+		sellersHandler.WithFirebaseVerifier(authConfig.Firebase)
+	}
+	sellersHandler.Register(r)
 	promo.NewHandler(promoRepo, d.Cache, adminsRepo).Register(r)
 	// The Super Admin's per-seller ad view shows what the billed clicks are deducted from: the same
 	// net sales balance the payouts board pays.
@@ -421,6 +439,12 @@ var writeInvalidation = []struct {
 		// Portal credentials: a login, its password, its active flag, its agency grants.
 		match: []string{"/admin/portal-users", "/admin/seller-credentials"},
 		purge: []string{cache.PortalUserBoardPrefix()},
+	},
+	{
+		// Legal documents: a Super Admin update bumps the version, so every public copy (landing
+		// page, mobile app, seller setup screen) must be re-read instead of waiting for its TTL.
+		match: []string{"/admin/legal"},
+		purge: []string{cache.LegalPrefix},
 	},
 }
 

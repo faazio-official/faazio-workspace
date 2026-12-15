@@ -39,6 +39,52 @@ export function haversineKm(a: LatLng, b: LatLng): number {
 export const MAX_DISPLAY_KM = 20;
 
 /**
+ * The straight-line service radius every vertical promises: a shop or item farther than this from
+ * the shopper is outside the delivery area and never listed. Shared with the Mart nearby rail
+ * (`NEARBY_MART_RADIUS_KM`), whose headline names the same number.
+ */
+export const SERVICE_RADIUS_KM = 25;
+
+/**
+ * True when a distance is inside the service radius. An unknown distance (`undefined` / `NaN`) is
+ * treated as inside: a row whose shop has no coordinates, or a directory read that failed, must
+ * never blank a page.
+ */
+export function withinServiceRadius(
+  km: number | undefined,
+  radiusKm: number = SERVICE_RADIUS_KM,
+): boolean {
+  if (km === undefined || !Number.isFinite(km)) return true;
+  return km <= radiusKm;
+}
+
+/**
+ * Distance from a live origin to one store row. The device's own fix wins (the server's `distanceKm`
+ * was measured from the fix that read was made with, so keeping it would freeze as the shopper
+ * walks); the row's carried `distanceKm` is the fallback when either point is unknown. A `0,0`
+ * coordinate is a missing projection, never a real shop.
+ */
+export function liveDistanceKm(
+  store: { latitude?: number; longitude?: number; distanceKm?: number },
+  origin: LatLng | null,
+): number | undefined {
+  const hasGeo =
+    typeof store.latitude === 'number' &&
+    typeof store.longitude === 'number' &&
+    (store.latitude !== 0 || store.longitude !== 0);
+  if (origin && hasGeo) {
+    return haversineKm(origin, {
+      latitude: store.latitude as number,
+      longitude: store.longitude as number,
+    });
+  }
+  if (typeof store.distanceKm === 'number' && Number.isFinite(store.distanceKm)) {
+    return store.distanceKm;
+  }
+  return undefined;
+}
+
+/**
  * Short, human label: "450 m", "1.8 km". Unknown or beyond `maxKm` (defaults to
  * {@link MAX_DISPLAY_KM}) → empty string. A rail that promises a wider radius passes its own, so a
  * shop 22 km away still reads on a "25 km" list instead of losing its label.
