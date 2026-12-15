@@ -73,7 +73,8 @@ func TestSellerRoleGating(t *testing.T) {
 			`"contactEmail":"o@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"Gate Test","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"Gate Store","app":"FOOD","platformFeePct":10,`+
+			`"vendors":[{"name":"Gate Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"platformFeePct":10,`+
 			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg","fssaiAssetId":"asset_gate_fssai",`+
 			`"shopPhotoIds":["img_testgate1"]}]}`,
 		map[string]string{"X-Dev-Phone": "9876543210"})
@@ -197,7 +198,8 @@ func TestSellerCreateRejectsInvalidState(t *testing.T) {
 			`"contactEmail":"bad-state@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"Bad State","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"Bad Store","app":"FOOD","platformFeePct":10,"shopPhotoIds":["img_badstore1"]}]}`,
+			`"vendors":[{"name":"Bad Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"platformFeePct":10,"shopPhotoIds":["img_badstore1"]}]}`,
 		map[string]string{"X-Dev-Phone": "9876500001"})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid state status = %d body=%s, want 400", rec.Code, rec.Body.String())
@@ -247,7 +249,8 @@ func TestSellerCreateRequiresContractAcceptance(t *testing.T) {
 			`"ipLicenseGranted":%t,"bankName":"HDFC Bank",`+
 			`"bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"Contract Test","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"Contract Store","app":"FOOD","platformFeePct":10,"shopPhotoIds":["img_contract1"]}]}`,
+			`"vendors":[{"name":"Contract Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"platformFeePct":10,"shopPhotoIds":["img_contract1"]}]}`,
 			tier, terms, partner, ip)
 	}
 	headers := map[string]string{"X-Dev-Phone": "9876500002"}
@@ -285,7 +288,8 @@ func TestSellerCreateDuplicateEmailConflict(t *testing.T) {
 			`"contactEmail":"` + email + `","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
 			`"bankBeneficiary":"` + name + `","passbookFileKey":"kyc/gate/passbook.jpg",` +
-			`"vendors":[{"name":"` + name + ` Store","app":"FOOD","platformFeePct":10,"shopPhotoIds":["img_dupe1"]}]}`
+			`"vendors":[{"name":"` + name + ` Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"platformFeePct":10,"shopPhotoIds":["img_dupe1"]}]}`
 	}
 
 	// Two distinct accounts (X-Dev-User) sharing one contact email: the same account would instead be
@@ -310,7 +314,8 @@ func createTestSeller(t *testing.T, pool *pgxpool.Pool, h http.Handler, name str
 			`"contactEmail":"o@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"`+name+`","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"`+name+` Store","app":"FOOD","platformFeePct":10,`+
+			`"vendors":[{"name":"`+name+` Store","app":"FOOD","categoryId":"` + catChickenRootID + `",`+
+			`"platformFeePct":10,`+
 			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg","fssaiAssetId":"asset_gate_fssai",`+
 			`"shopPhotoIds":["img_testgate1"]}]}`,
 		map[string]string{"X-Dev-Phone": "9876543210"})
@@ -657,7 +662,8 @@ func TestSellerCreateSource(t *testing.T) {
 			`"contactEmail":"` + email + `","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
 			`"bankBeneficiary":"Source Test","passbookFileKey":"kyc/gate/passbook.jpg"` + field +
-			`,"vendors":[{"name":"Source Store","app":"FOOD","platformFeePct":10,"shopPhotoIds":["img_source1"]}]}`
+			`,"vendors":[{"name":"Source Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"platformFeePct":10,"shopPhotoIds":["img_source1"]}]}`
 	}
 
 	rec := do(t, h, http.MethodPost, "/sellers", body("9876500010", "mobile"),

@@ -94,6 +94,9 @@ export interface SellerDraftDetails {
   subCategoryLabels?: string[];
   /** The single leaf an older build mirrored (0211 keeps the whole set in `subCategoryIds`). */
   subCategoryId?: string;
+  /** 0229: the restaurant types a FOOD shop picked, with the labels the merchant saw. */
+  categoryIds?: string[];
+  categoryLabels?: string[];
   dietaryMode?: string;
   stateCode?: string;
   districtCode?: string;
@@ -844,6 +847,12 @@ export interface SellerApplicationVendorInput {
    * `subCategoryId` as the first element, so older reads keep their single binding.
    */
   subCategoryIds?: string[];
+  /**
+   * 0229: every restaurant type (root) a FOOD shop sells under; the gateway keeps `categoryId` as
+   * the first element, so the Food feed and older reads still see one category. Mart/Pharma send no
+   * set and keep their one `categoryId`.
+   */
+  categoryIds?: string[];
   /** 0211: a FOOD shop's diet (VEG / NON_VEG / BOTH); other verticals stay BOTH. */
   dietaryMode?: string;
   /** Server-owned split percentage; admin may edit per vendor before approval. */

@@ -132,6 +132,11 @@ type Seller struct {
 	// above (kept for the admin list's one-line summary).
 	VendorSubCategoryIDs []string `json:"vendorSubCategoryIds,omitempty"`
 	VendorDietaryMode    string   `json:"vendorDietaryMode,omitempty"`
+	// 0229: the first shop's restaurant types (a FOOD shop sells under several roots) and their
+	// names, resolved on read like the leaf names below. Empty for Mart/Pharma, whose summary keeps
+	// the one VendorCategoryName.
+	VendorCategoryIDs   []string `json:"vendorCategoryIds,omitempty"`
+	VendorCategoryNames []string `json:"vendorCategoryNames,omitempty"`
 	// LoginState is the portal-login provisioning verdict (0209): PENDING_APPROVAL until an approval
 	// runs the provisioner, then PROVISIONED, or SKIPPED/FAILED with LoginBlockReason saying why.
 	// It is what tells the credentials board that this seller still has no login to sign in with.
@@ -183,6 +188,10 @@ type VendorSeed struct {
 	// 0211: every leaf the merchant picked under SellerCategoryID. When it is non-empty the first
 	// element is written to seller_subcategory_id as well (the catalogue binding older reads use).
 	SellerSubCategoryIDs []string
+	// 0229: every restaurant type (root) a FOOD shop picked. When it is non-empty the first element
+	// is written to seller_category_id as well — the single binding the Food feed and every older read
+	// use. A Mart/Pharma shop leaves it empty and sells under SellerCategoryID alone.
+	SellerCategoryIDs []string
 	// DietaryMode is a FOOD shop's diet (VEG / NON_VEG / BOTH). Empty writes BOTH; other verticals
 	// stay BOTH.
 	DietaryMode            string
@@ -286,6 +295,11 @@ type Vendor struct {
 	// (taxonomy.categories). The ids alone cannot be shown to a reviewer, and one name only names the
 	// first leaf — so a shop bound to several sub-categories would read as if it had one.
 	SellerSubCategoryNames []string `json:"sellerSubCategoryNames,omitempty"`
+	// 0229: every restaurant type the shop registered under (a FOOD shop picks several roots, and
+	// seller_category_id is still the first one), plus their names in the shop's own order. Empty for
+	// a Mart/Pharma shop, which sells under its one SellerCategoryID.
+	SellerCategoryIDs   []string `json:"sellerCategoryIds,omitempty"`
+	SellerCategoryNames []string `json:"sellerCategoryNames,omitempty"`
 	// ApprovalStatus is this shop's OWN verdict (0192): a second shop on an approved account waits as
 	// PENDING_REVIEW, so the review page reads the verdict from the shop it belongs to instead of the
 	// account-level rollup, which only ever carries the first shop's state.
@@ -409,6 +423,25 @@ func (r *Repo) ValidSubCategoryID(ctx context.Context, app, id, parentID string)
 		               where id = $1 and app::text = $2 and is_active and parent_id = $3)`,
 		id, app, parentID).Scan(&exists)
 	return exists, err
+}
+
+// ValidCategoryIDs reports whether every id is an active ROOT of the given app (0229). A FOOD shop
+// sells under several restaurant types, but a leaf can never stand in for one: the Food feed drills in
+// under roots, and the platform's own "Add shop" keeps sending one of them.
+func (r *Repo) ValidCategoryIDs(ctx context.Context, app string, ids []string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("sellers: database not configured")
+	}
+	if len(ids) == 0 {
+		return true, nil
+	}
+	var ok bool
+	err := r.pool.QueryRow(ctx, `
+		select count(*) = cardinality($2::text[])
+		  from taxonomy.categories
+		 where id = any($2::text[]) and app::text = $1 and is_active and parent_id is null`,
+		app, ids).Scan(&ok)
+	return ok, err
 }
 
 // ValidSubCategoryIDs reports whether every id is an active child of parentID in the app's pool
@@ -556,7 +589,8 @@ const vendorRollup = `
 
 // vendorRollupColumns are the aggregate columns appended after sellerColumns. Order matters:
 // scanSellerWithVendors decodes them last: count, apps, store id, name flag, address flag, shop name,
-// then the first shop's Mart root + sub-category names (0192).
+// then the first shop's Mart root + sub-category names (0192), its leaf set + diet (0211) and its
+// restaurant types with their names (0229).
 // The trailing shop-name column is the account's display name: the first shop it registered
 // (directory.stores), falling back to the owner's name. Business name was a separate column until 0149.
 const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_apps, '{}'),
@@ -566,6 +600,10 @@ const vendorRollupColumns = `, coalesce(v.vendor_count, 0), coalesce(v.vendor_ap
 	           order by st.created_at limit 1), s.owner_name),
 	coalesce(vcat.name, ''), coalesce(vsub.name, ''),
 	coalesce(vst.seller_subcategory_ids, '{}'::text[]), coalesce(vst.dietary_mode, 'BOTH'),
+	coalesce(vst.seller_category_ids, '{}'::text[]),
+	coalesce((select array_agg(c.name order by sid.ord)
+	            from unnest(vst.seller_category_ids) with ordinality as sid(id, ord)
+	            join taxonomy.categories c on c.id = sid.id), '{}'),
 	coalesce(v.vendor_approval_status, ''), coalesce(v.vendor_is_live, false)`
 
 // sellerSelectWithVendors is the shared rollup read used by GET /sellers/me, the create response
@@ -1006,7 +1044,8 @@ func (r *Repo) DetailByID(ctx context.Context, id string) (Detail, bool, error) 
 // Vendors returns every vendor (directory.stores row) owned by the account. Each row carries its OWN
 // approval verdict and IST selling window (0192/0155): a second shop added to an approved account
 // waits as PENDING_REVIEW, so the verdict has to be read per shop rather than from the account's
-// first-shop rollup.
+// first-shop rollup. A FOOD shop also carries its whole restaurant-type set, with the names in the
+// order it picked them (0229) — seller_category_id stays the first one.
 func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("sellers: database not configured")
@@ -1028,6 +1067,10 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 		       coalesce(st.show_seller_name, true), coalesce(st.show_address, true),
 		       coalesce((select array_agg(c.name order by sid.ord)
 		                   from unnest(st.seller_subcategory_ids) with ordinality as sid(id, ord)
+		                   join taxonomy.categories c on c.id = sid.id), '{}'),
+		       coalesce(st.seller_category_ids,'{}'::text[]),
+		       coalesce((select array_agg(c.name order by sid.ord)
+		                   from unnest(st.seller_category_ids) with ordinality as sid(id, ord)
 		                   join taxonomy.categories c on c.id = sid.id), '{}')
 		  from directory.stores st
 		  join sellers.sellers s on s.seller_id = st.seller_id
@@ -1051,7 +1094,7 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 			&v.SellerSubCategoryIDs, &v.DietaryMode,
 			&v.ApprovalStatus, &v.OpenTime, &v.CloseTime,
 			&v.ShowSellerName, &v.ShowAddress,
-			&v.SellerSubCategoryNames); err != nil {
+			&v.SellerSubCategoryNames, &v.SellerCategoryIDs, &v.SellerCategoryNames); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -1330,16 +1373,17 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 			   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 			   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 			   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
-			   photo_keys, photo_asset_ids, seller_subcategory_ids, dietary_mode)
+			   photo_keys, photo_asset_ids, seller_subcategory_ids, dietary_mode, seller_category_ids)
 			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10,
 			        $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false,
-			        $26, $27, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'))`,
+			        $26, $27, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'),
+			        coalesce($30, '{}'::text[]))`,
 			"store-"+shortID(), v.App, v.Name, created.SellerID, v.StateCode, v.Address, v.Phone, v.Hours,
 			defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
 			v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 			v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 			v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
-			photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode); err != nil {
+			photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode, v.SellerCategoryIDs); err != nil {
 			return Seller{}, err
 		}
 	}
@@ -1423,14 +1467,14 @@ func (r *Repo) AddVendor(ctx context.Context, sellerID string, v VendorSeed, pho
 		   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 		   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 		   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
-		   photo_keys, photo_asset_ids, approval_status, seller_subcategory_ids, dietary_mode)
-		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10, $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false, $26, $27, 'PENDING_REVIEW'::seller_status, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'))`,
+		   photo_keys, photo_asset_ids, approval_status, seller_subcategory_ids, dietary_mode, seller_category_ids)
+		values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10, $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false, $26, $27, 'PENDING_REVIEW'::seller_status, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'), coalesce($30, '{}'::text[]))`,
 		"store-"+shortID(), v.App, v.Name, sellerID, v.StateCode, v.Address, v.Phone, v.Hours,
 		defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
 		v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 		v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 		v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
-		photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode); err != nil {
+		photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode, v.SellerCategoryIDs); err != nil {
 		return Seller{}, err
 	}
 
@@ -2614,6 +2658,7 @@ func scanSellerWithVendors(row rowScanner) (Seller, error) {
 	dest = append(dest, &apps, &sc.s.StoreID, &sc.s.ShowSellerName, &sc.s.ShowAddress, &sc.s.ShopName,
 		&sc.s.VendorCategoryName, &sc.s.VendorSubCategoryName,
 		&sc.s.VendorSubCategoryIDs, &sc.s.VendorDietaryMode,
+		&sc.s.VendorCategoryIDs, &sc.s.VendorCategoryNames,
 		&sc.s.StoreApprovalStatus, &sc.s.StoreIsLive)
 	if err := row.Scan(dest...); err != nil {
 		return Seller{}, err

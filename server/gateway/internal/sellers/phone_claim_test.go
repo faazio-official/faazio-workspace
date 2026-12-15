@@ -52,7 +52,8 @@ func publicBodyFor(phone, email, shop string) string {
 		`"termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
 		`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
 		`"bankBeneficiary":"` + shop + ` Owner","passbookFileKey":"media/kyc/test/passbook.jpg",` +
-		`"vendors":[{"name":"` + shop + `","app":"FOOD","platformFeePct":10,"phone":"` + phone + `",` +
+		`"vendors":[{"name":"` + shop + `","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+		`"platformFeePct":10,"phone":"` + phone + `",` +
 		`"address":"12 Market Road","latitude":10.9,"longitude":79.8,"shopPhotoIds":["img_claim1"]}]}`
 }
 

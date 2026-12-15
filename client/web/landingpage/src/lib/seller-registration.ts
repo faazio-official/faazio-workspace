@@ -36,6 +36,24 @@ export function withShopLeaves(patch: { subCategoryIds: string[] }): Partial<Ven
   return { subCategoryIds: ids, subCategoryId: ids[0] ?? "" };
 }
 
+/**
+ * The root categories a shop is bound to: the picked set, falling back to the single field so a draft
+ * written before 0229 (or a caller that only sets `categoryId`) still reads as one category. A FOOD
+ * shop picks several restaurant types; every other vertical picks exactly one.
+ */
+export function shopCategories(
+  vendor: Pick<VendorDraft, "categoryIds" | "categoryId">,
+): string[] {
+  if (vendor.categoryIds.length > 0) return vendor.categoryIds;
+  return vendor.categoryId ? [vendor.categoryId] : [];
+}
+
+/** Store a picked category set, keeping the single field synced to the first pick (0229). */
+export function withShopCategories(patch: { categoryIds: string[] }): Partial<VendorDraft> {
+  const ids = patch.categoryIds.filter((id, index, all) => Boolean(id) && all.indexOf(id) === index);
+  return { categoryIds: ids, categoryId: ids[0] ?? "" };
+}
+
 
 
 export interface PhotoRef {
@@ -69,6 +87,10 @@ export interface VendorDraft {
   /** 0211: every leaf picked under `categoryId` (the picker's chips). `subCategoryId` mirrors the
    *  first one, which is what the gateway stores as the shop's catalog binding. */
   subCategoryIds: string[];
+  /** 0229: every restaurant type a FOOD shop sells under (the multi-pick). `categoryId` mirrors the
+   *  first one — the Food feed drills in under it — and a Mart/Pharma shop keeps one pick here and
+   *  an empty list. */
+  categoryIds: string[];
   /** A FOOD shop's diet (0211); every other vertical keeps BOTH. */
   dietaryMode: ShopDiet;
   photos: PhotoRef[];
@@ -114,6 +136,7 @@ export function newVendorDraft(): VendorDraft {
     categoryId: "",
     subCategoryId: "",
     subCategoryIds: [],
+    categoryIds: [],
     dietaryMode: "BOTH",
     photos: [],
     licenceNumber: "",
@@ -174,8 +197,16 @@ export function validateBusiness(business: BusinessDraft, vendor: VendorDraft): 
   if (!isValidPhone(business.contactPhone)) return "Enter a valid 10-digit owner number.";
   if (!isValidPhone(vendor.phone)) return "Enter a valid 10-digit shop number.";
   if (!/^\S+@\S+\.\S+$/.test(business.contactEmail.trim())) return "Enter a valid contact email.";
-  if (!vendor.categoryId) return "Pick the shop's category.";
-  if (shopLeaves(vendor).length === 0) return "Pick the shop's sub-category (one or more).";
+  // 0229: a Food shop picks several restaurant types and no leaf — the leaf picker is a Mart/Pharma
+  // idea, so its rule only applies to them (and the gateway refuses a Food pick without a root).
+  if (vendor.app === "FOOD") {
+    if (shopCategories(vendor).length === 0) {
+      return "Pick at least one restaurant type this shop sells.";
+    }
+  } else {
+    if (!vendor.categoryId) return "Pick the shop's category.";
+    if (shopLeaves(vendor).length === 0) return "Pick the shop's sub-category (one or more).";
+  }
   if (!DIET_OPTIONS.some((option) => option.value === vendor.dietaryMode)) {
     return "Pick whether the shop is Pure Veg, Non-Veg or both.";
   }
@@ -250,6 +281,10 @@ export function buildApplication(input: {
   const isDrug = vendor.app === "PHARMA";
   const hasLicence = licence.number.trim().length > 0;
   const leaves = shopLeaves(vendor);
+  // 0229: a Food shop sends every restaurant type it picked (and no leaf); the single `categoryId`
+  // mirrors the first pick so the gateway's single-field read still holds. Mart/Pharma keep the one
+  // category with its leaves.
+  const categories = vendor.app === "FOOD" ? shopCategories(vendor) : [vendor.categoryId];
   return {
     ownerName: business.ownerName.trim(),
     gstin: payout.gstin.trim().toUpperCase(),
@@ -268,9 +303,10 @@ export function buildApplication(input: {
       {
         name: vendor.name.trim(),
         app: vendor.app,
-        categoryId: vendor.categoryId,
+        categoryId: categories[0] ?? "",
         subCategoryId: leaves[0] ?? "",
         subCategoryIds: leaves,
+        ...(vendor.app === "FOOD" ? { categoryIds: categories } : {}),
         dietaryMode: vendor.dietaryMode,
         platformFeePct: commissionPct,
         address: vendor.address.trim(),
@@ -373,6 +409,7 @@ export function hasWebDraftContent(
     v.latitude != null ||
     v.longitude != null ||
     filled(v.categoryId) ||
+    shopCategories(v).length > 0 ||
     shopLeaves(v).length > 0
   );
 }
@@ -421,6 +458,11 @@ export function readWebDraft(): WebDraft | null {
     if (!parsed.business || !parsed.vendor || !parsed.payout) return null;
     const vendor = parsed.vendor as VendorDraft;
     const updatedAt = typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now();
+    // 0229: the restaurant types a FOOD draft was holding; a draft saved before the multi-pick keeps
+    // an empty list and its single `categoryId`, which is what the picker then reads.
+    const categories = Array.isArray(vendor.categoryIds)
+      ? vendor.categoryIds.filter((id): id is string => typeof id === "string")
+      : [];
     return {
       version: WEB_DRAFT_VERSION,
       updatedAt,
@@ -428,6 +470,8 @@ export function readWebDraft(): WebDraft | null {
       business: parsed.business,
       vendor: {
         ...vendor,
+        categoryIds: categories,
+        categoryId: categories[0] ?? vendor.categoryId,
         subCategoryIds: Array.isArray(vendor.subCategoryIds)
           ? vendor.subCategoryIds.filter((id): id is string => typeof id === "string")
           : [],

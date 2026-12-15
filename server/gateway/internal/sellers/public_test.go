@@ -10,6 +10,11 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 )
 
+// catChickenRootID is the seeded FOOD root ("restaurant type") the test applications sell under:
+// 0229 refuses a Food shop with no restaurant type, and this one is seeded as an active FOOD root
+// (0139/0140) that the seeded stores already carry.
+const catChickenRootID = "cat-chicken"
+
 func publicApplicationBody() string {
 	return `{"ownerName":"Public Owner","stateCode":"PY","districtCode":"PY1",` +
 		`"pan":"ABCDE1234F","contactPhone":"9876500200","contactEmail":"public-apply@example.com",` +
@@ -17,7 +22,8 @@ func publicApplicationBody() string {
 		`"termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,` +
 		`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",` +
 		`"bankBeneficiary":"Public Owner","passbookFileKey":"media/kyc/test/passbook.jpg",` +
-		`"vendors":[{"name":"Public Store","app":"FOOD","platformFeePct":10,"phone":"+919876500200",` +
+		`"vendors":[{"name":"Public Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+		`"platformFeePct":10,"phone":"+919876500200",` +
 		`"address":"12 Market Road","latitude":10.9,"longitude":79.8,"shopPhotoIds":["img_public1"]}]}`
 }
 

@@ -84,8 +84,13 @@ type DraftDetails struct {
 	// labels, so support reads the same names they saw) and the Food shop's diet.
 	SubCategoryIDs    []string `json:"subCategoryIds,omitempty"`
 	SubCategoryLabels []string `json:"subCategoryLabels,omitempty"`
-	DietaryMode       string   `json:"dietaryMode,omitempty"`
-	Photos            DraftPhotos `json:"photos"`
+	// 0229: the restaurant types a FOOD shop picked (with their display labels, like the leaves), so
+	// support reads the same names the merchant saw. Empty for a Mart/Pharma draft, whose CategoryID
+	// stays the whole binding.
+	CategoryIDs    []string `json:"categoryIds,omitempty"`
+	CategoryLabels []string `json:"categoryLabels,omitempty"`
+	DietaryMode    string   `json:"dietaryMode,omitempty"`
+	Photos         DraftPhotos `json:"photos"`
 }
 
 // anyTyped reports whether the applicant has answered anything at all. A draft with no identity
@@ -105,7 +110,8 @@ func (d DraftDetails) anyTyped() bool {
 			return true
 		}
 	}
-	return len(d.SubCategoryIDs) > 0 || len(d.SubCategoryLabels) > 0 || d.Pinned
+	return len(d.SubCategoryIDs) > 0 || len(d.SubCategoryLabels) > 0 ||
+		len(d.CategoryIDs) > 0 || len(d.CategoryLabels) > 0 || d.Pinned
 }
 
 // sanitized trims and bounds every mirrored field. The client is our own app, but a draft row is
@@ -142,6 +148,10 @@ func (d DraftDetails) sanitized() DraftDetails {
 		// two lists stay parallel, and the diet collapses to the three stored values.
 		SubCategoryIDs:    clampCodeList(d.SubCategoryIDs, draftCodeMax),
 		SubCategoryLabels: clampTextList(d.SubCategoryLabels, draftCodeMax),
+		// 0229: the restaurant-type ids and labels are capped the same way and stay parallel, so a
+		// Food draft keeps every pick the merchant made (or stopped at) visible to support.
+		CategoryIDs:    clampCodeList(d.CategoryIDs, draftCodeMax),
+		CategoryLabels: clampTextList(d.CategoryLabels, draftCodeMax),
 		DietaryMode:       draftDietaryMode(d.DietaryMode),
 		Photos: DraftPhotos{
 			Shop:     attachmentStatus(d.Photos.Shop),
@@ -178,7 +188,8 @@ func clampCode(v string, max int) string {
 // maxDraftSubCategories caps the leaf set one draft mirrors (0211).
 const maxDraftSubCategories = 50
 
-// clampCodeList bounds and de-duplicates a list of code ids (the leaves the shop picked).
+// clampCodeList bounds and de-duplicates a list of code ids (the leaves or the restaurant types the
+// shop picked — both sets are capped by the same limit).
 func clampCodeList(ids []string, max int) []string {
 	if len(ids) == 0 {
 		return nil

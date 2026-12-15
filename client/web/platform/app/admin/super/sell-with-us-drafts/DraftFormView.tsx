@@ -55,6 +55,12 @@ function subCategoryPills(d: SellerDraftDetails): string[] {
   return d.subCategoryIds ?? [];
 }
 
+/** The restaurant types a Food draft carries: the labels it mirrored, else the ids (0229). */
+function categoryPills(d: SellerDraftDetails): string[] {
+  if (d.categoryLabels && d.categoryLabels.length > 0) return d.categoryLabels;
+  return d.categoryIds ?? [];
+}
+
 function savedLabel(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "Last saved —";
@@ -155,6 +161,7 @@ export function DraftFormView({ draft }: { draft: SellerDraftRecord }) {
   const pct = Math.round((answered / total) * 100);
   const categoryName = d.categoryLabel || d.category || "";
   const pills = subCategoryPills(d);
+  const rootPills = categoryPills(d);
   const pin =
     d.pinned && typeof d.latitude === "number" && typeof d.longitude === "number"
       ? `${d.latitude.toFixed(5)}, ${d.longitude.toFixed(5)}`
@@ -209,6 +216,23 @@ export function DraftFormView({ draft }: { draft: SellerDraftRecord }) {
             label="Category"
             value={[categoryName, d.categoryPath].filter(Boolean).join(" · ")}
           />
+          {rootPills.length > 0 ? (
+            <div className="sm:col-span-2">
+              <dt className="text-[10px] font-medium uppercase tracking-[0.09em] text-statement-muted">
+                Restaurant types
+              </dt>
+              <dd className="mt-1 flex flex-wrap gap-1.5">
+                {rootPills.map((label) => (
+                  <span
+                    key={label}
+                    className="rounded-full border border-statement-rule px-2 py-0.5 text-[12px] text-statement-foreground"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          ) : null}
           {pills.length > 0 ? (
             <div className="sm:col-span-2">
               <dt className="text-[10px] font-medium uppercase tracking-[0.09em] text-statement-muted">

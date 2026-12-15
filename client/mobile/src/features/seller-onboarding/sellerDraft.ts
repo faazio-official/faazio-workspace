@@ -41,6 +41,9 @@ export interface DraftVendor {
   subCategoryId: string | null;
   /** 0211: every leaf picked under `categoryId`; `subCategoryId` mirrors the first one. */
   subCategoryIds: string[];
+  /** 0229: every restaurant type a FOOD shop sells under; `categoryId` mirrors the first one and a
+   *  Mart/Pharma shop keeps this empty. */
+  categoryIds: string[];
   /** A FOOD shop's diet (0211); every other vertical keeps BOTH. */
   dietaryMode: ShopDiet;
   fssaiNumber: string;
@@ -99,6 +102,7 @@ function toDraftVendor(v: VendorDraft): DraftVendor {
     categoryId: v.categoryId,
     subCategoryId: v.subCategoryId,
     subCategoryIds: v.subCategoryIds,
+    categoryIds: v.categoryIds,
     dietaryMode: v.dietaryMode,
     fssaiNumber: v.fssaiNumber,
     fssaiUri: v.fssaiUri,
@@ -137,6 +141,13 @@ export function restoreVendor(d: DraftVendor): VendorDraft {
       ? d.subCategoryIds.filter((id): id is string => typeof id === 'string')
       : typeof d.subCategoryId === 'string'
         ? [d.subCategoryId]
+        : [],
+    // 0229: a draft written before the multi-pick keeps an empty set and its one category, which is
+    // what the picker then reads.
+    categoryIds: Array.isArray(d.categoryIds)
+      ? d.categoryIds.filter((id): id is string => typeof id === 'string')
+      : typeof d.categoryId === 'string'
+        ? [d.categoryId]
         : [],
     dietaryMode: shopDiet(d.dietaryMode),
     fssaiNumber: str(d.fssaiNumber),
@@ -194,6 +205,7 @@ export function hasDraftContent(draft: SellerDraft): boolean {
       v.longitude != null ||
       filled(v.bankName) ||
       Boolean(v.categoryId) ||
+      (Array.isArray(v.categoryIds) && v.categoryIds.length > 0) ||
       Boolean(v.subCategoryId) ||
       (Array.isArray(v.subCategoryIds) && v.subCategoryIds.length > 0),
   );

@@ -15,12 +15,16 @@ export default defineConfig({
     baseURL: landingBaseURL,
     trace: "retain-on-failure",
   },
+  // The landing page's dev server is a Vite + TanStack Start + Nitro stack: on a cold CI runner it
+  // has to build the SSR bundle before it answers, which takes minutes, and it must listen on the
+  // same host the spec dials. Both are why this is explicit rather than Playwright's defaults.
   webServer: process.env.E2E_LANDING_URL
     ? undefined
     : {
-        command: "npm --prefix ../client/web/landingpage run dev -- --port 3100 --strictPort",
+        command:
+          "npm --prefix ../client/web/landingpage run dev -- --host 127.0.0.1 --port 3100 --strictPort",
         url: landingBaseURL,
         reuseExistingServer: true,
-        timeout: 120_000,
+        timeout: 300_000,
       },
 });

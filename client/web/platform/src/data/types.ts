@@ -1232,6 +1232,9 @@ export interface SellerDraftDetails {
   /** 0211: every leaf the merchant picked, with the labels they saw, plus the Food diet. */
   subCategoryIds?: string[] | undefined;
   subCategoryLabels?: string[] | undefined;
+  /** 0229: every restaurant type a FOOD shop picked, with the labels they saw. */
+  categoryIds?: string[] | undefined;
+  categoryLabels?: string[] | undefined;
   dietaryMode?: string | undefined;
   stateCode?: string | undefined;
   districtCode?: string | undefined;
