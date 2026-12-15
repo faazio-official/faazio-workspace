@@ -52,13 +52,17 @@ func freshPhoto(t *testing.T, pool *pgxpool.Pool, repo *media.Repo) contracts.Me
 	return asset
 }
 
-// publicBody is publicApplicationBody() for one merchant: the contact email, the owner phone and the
-// shop photo are the three fields these tests vary.
+// publicBody is publicApplicationBody() for one merchant: the contact email, the owner phone, the
+// shop phone and the shop photo are what these tests vary. The shop phone follows the owner's, so
+// two merchants in one test never collide on the one-shop-phone identity (stores_phone_active_uniq,
+// 0232) unless the test means them to.
 func publicBody(email, phone, assetID string) string {
 	body := strings.Replace(publicApplicationBody(),
 		`"contactPhone":"9876500200"`, fmt.Sprintf(`"contactPhone":%q`, phone), 1)
 	body = strings.Replace(body, `"contactEmail":"public-apply@example.com"`,
 		fmt.Sprintf(`"contactEmail":%q`, email), 1)
+	body = strings.Replace(body, `"phone":"+919876500200"`,
+		fmt.Sprintf(`"phone":%q`, phone), 1)
 	return strings.Replace(body, `"shopPhotoIds":["img_public1"]`,
 		fmt.Sprintf(`"shopPhotoIds":[%q]`, assetID), 1)
 }

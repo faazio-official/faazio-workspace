@@ -145,7 +145,8 @@ const SearchScreen = memo(function SearchScreen({
     if (!mode) return [];
     if (preSearch) return [];
     const filtered = dataPool.filter((item) =>
-      mode.predicate(item, effectiveQuery, activeFilterIds, activeFacets),
+      mode.predicate(item, effectiveQuery, activeFilterIds, activeFacets) &&
+      (mode.withinRadius ? mode.withinRadius(item) : true),
     );
     const sorter = mode.sorters[activeSortId];
     const sorted = sorter ? [...filtered].sort(sorter) : filtered;

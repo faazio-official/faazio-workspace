@@ -14,6 +14,7 @@ import FoodBottomNav, { type FoodTab } from '../components/FoodBottomNav';
 import FoodStatusBarStrip from '../components/FoodStatusBarStrip';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import { useCartStore } from '@/state/cartStore';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 
 type Props = NativeStackScreenProps<FoodStackParamList, 'Search'>;
 
@@ -24,6 +25,8 @@ type Props = NativeStackScreenProps<FoodStackParamList, 'Search'>;
  */
 export function FoodSearchScreen({ navigation, route }: Props) {
   const dietFilter = useFoodFilterStore((s) => s.dietFilter);
+  // 25 km service radius: dishes from restaurants outside it never list here.
+  const storeDistances = useStoreDistanceMap('FOOD');
 
   const onDishPress = useCallback(
     (dish: SpecialDish) => {
@@ -35,8 +38,13 @@ export function FoodSearchScreen({ navigation, route }: Props) {
   );
 
   const config = useMemo(
-    () => createFoodSearchConfig({ onDishPress, dietFilter }),
-    [onDishPress, dietFilter],
+    () =>
+      createFoodSearchConfig({
+        onDishPress,
+        dietFilter,
+        withinRadius: storeDistances.isWithinRadius,
+      }),
+    [onDishPress, dietFilter, storeDistances],
   );
 
   const handleBack = useCallback(() => navigation.goBack(), [navigation]);

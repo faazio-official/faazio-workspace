@@ -12,6 +12,7 @@ import type { Product, SpecialDish } from '@data/types';
 import { gateway, type HomeCampaignDetail } from '@/services/api/GatewayClient';
 import { adCampaigns, getCampaignProducts, getCampaignStore } from '@data/home/campaigns';
 import { getStoreById } from '@data/directory/stores';
+import type { StoreRecord } from '@data/directory/stores';
 import { isDiscounted } from '@/services/categoryVendors';
 import { applyActiveDiscounts, useActiveDiscounts } from '@/services/pricing';
 import { useCartStore } from '@/state/cartStore';
@@ -24,13 +25,15 @@ import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
 import type { RootStackParamList } from '@/navigation/types';
 import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { FoodRailDishList } from '@/components/sdui/FoodRailDishList';
+import StoreCardBase from '@/components/shared/StoreCardBase';
+import { openFoodStore } from '@/lib/foodVenueRoute';
 import { dishToProduct } from '@data/food/specials';
 import { parentRamp } from '@/theme/brandTokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DealsLanding'>;
 
 /**
- * Deals landing page — one page, four entry modes:
+ * Deals landing page — one page, five entry modes:
  * - `campaign`: a brand campaign's full product grid (from the Home "Deals of the
  *   day" carousel "View all").
  * - `discounts`: a vendor's discounted products (from the Mart vendor profile
@@ -38,15 +41,19 @@ type Props = NativeStackScreenProps<RootStackParamList, 'DealsLanding'>;
  * - `martDeals` / `martEssentials`: a rail's full row list (from the rail "View
  *   All"), catalog-resolved from the passed `productIds` — and, for a Food rail
  *   (`vertical: 'FOOD'`), the section's dishes drawn as the vertical menu rows.
+ * - `storeList`: a store rail's venues as a vertical list (from the rail "View
+ *   all"), resolved from the passed `storeIds`.
  */
 export function DealsLandingScreen({ navigation, route }: Props) {
-  const { mode, campaignId, storeId, productIds, dishIds, sectionId, title: routeTitle, vertical } =
+  const { mode, campaignId, storeId, productIds, dishIds, sectionId, title: routeTitle, vertical, storeIds } =
     route.params;
   const insets = useSafeAreaInsets();
   const addToCart = useCartStore((s) => s.addToCart);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
 
   const isListMode = mode === 'martDeals' || mode === 'martEssentials';
+  // A store rail's "View all": its own shops as a vertical store list.
+  const isStoreList = mode === 'storeList';
   // A Food rail's "View all" opens the section's dishes as the vertical menu list.
   const isFoodDishList = isListMode && (vertical === 'FOOD' || (dishIds?.length ?? 0) > 0);
   // Both modes share the Mart 3-up grid: square images, 2-line names. Daily Essentials keeps no
@@ -210,6 +217,47 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     };
   }, [isListMode, productIds, retry]);
 
+  // `storeList` mode: the rail's own shops, in the order the shopper just saw them. One directory
+  // read for the vertical, filtered to the passed ids — a delisted id simply drops out.
+  const [storeRows, setStoreRows] = useState<StoreRecord[]>([]);
+  const [storesLoading, setStoresLoading] = useState(false);
+  const [storesFailed, setStoresFailed] = useState(false);
+  useEffect(() => {
+    if (!isStoreList || !storeIds?.length) {
+      setStoreRows([]);
+      setStoresLoading(false);
+      setStoresFailed(false);
+      return;
+    }
+    let active = true;
+    setStoresLoading(true);
+    setStoresFailed(false);
+    const app = vertical === 'FOOD' ? 'FOOD' : vertical === 'PHARMA' ? 'PHARMA' : 'MART';
+    gateway
+      .getStores(app)
+      .then((rows) => {
+        if (!active) return;
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        setStoreRows(
+          storeIds
+            .map((id) => byId.get(id))
+            .filter((row): row is StoreRecord => Boolean(row)),
+        );
+      })
+      .catch(() => {
+        if (active) {
+          setStoreRows([]);
+          setStoresFailed(true);
+        }
+      })
+      .finally(() => {
+        if (active) setStoresLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isStoreList, storeIds, vertical, retry]);
+
   // Route gate: "ready" means this route's first read has an answer (or there was nothing to
   // read), so a genuinely empty deals list still reveals its honest empty state.
   const [initialReadDone, setInitialReadDone] = useState(false);
@@ -220,7 +268,9 @@ export function DealsLandingScreen({ navigation, route }: Props) {
         ? !campaignLoading && (campaignView !== null || Boolean(campaign))
         : mode === 'discounts'
           ? Boolean(store) && !storeResolving && !loading
-          : !loading && (listProducts.length > 0 || failed || !productIds?.length);
+          : isStoreList
+            ? !storesLoading && (storeRows.length > 0 || storesFailed || !storeIds?.length)
+            : !loading && (listProducts.length > 0 || failed || !productIds?.length);
     if (settled) setInitialReadDone(true);
   }, [
     initialReadDone,
@@ -234,6 +284,11 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     listProducts.length,
     failed,
     productIds,
+    isStoreList,
+    storesLoading,
+    storeRows.length,
+    storesFailed,
+    storeIds,
   ]);
 
   const baseProducts = useMemo<Product[]>(() => {
@@ -309,6 +364,87 @@ export function DealsLandingScreen({ navigation, route }: Props) {
     (dish: SpecialDish) => navigation.navigate('ProductDetail', { product: dishToProduct(dish) }),
     [navigation],
   );
+
+  /** A store-list row opens that shop's own page (restaurant / medical shop / Mart vendor). */
+  const openStore = useCallback(
+    (row: StoreRecord) => {
+      if (vertical === 'FOOD' || row.app === 'FOOD') {
+        openFoodStore(navigation, row);
+        return;
+      }
+      if (vertical === 'PHARMA' || row.app === 'PHARMA') {
+        navigation.navigate('MedicalShopDetails', { storeId: row.id });
+        return;
+      }
+      navigation.navigate('SubApp', { subAppId: 'FA_MART', initialVendorStoreId: row.id });
+    },
+    [navigation, vertical],
+  );
+
+  // A store rail's full list: every shop of the rail as a vertical store list (routes to the shop's
+  // own page on tap), rendered while the rest of the screen stays the ecommerce surface.
+  if (isStoreList) {
+    const storeListTitle =
+      routeTitle ||
+      (vertical === 'FOOD' ? 'Restaurants' : vertical === 'PHARMA' ? 'Pharmacies' : 'Stores');
+    return (
+      <RouteTransitionGate isReady={initialReadDone} variant="store">
+        <View style={styles.container}>
+          <View style={[styles.topBar, { paddingTop: insets.top + vs(4) }]}>
+            <TouchableOpacity
+              onPress={handleBack}
+              style={styles.backBtn}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+            >
+              <ArrowLeft size={ms(20)} color="#1E2022" strokeWidth={2.6} />
+            </TouchableOpacity>
+            <AppText style={styles.topBarTitle} numberOfLines={1}>
+              {storeListTitle}
+            </AppText>
+          </View>
+          <FlatList
+            data={storeRows}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.storeListContent}
+            showsVerticalScrollIndicator={false}
+            renderItem={({ item }) => (
+              <StoreCardBase store={item} onPress={() => openStore(item)} />
+            )}
+            ListEmptyComponent={
+              storesLoading ? (
+                <View style={styles.emptyWrap}>
+                  <ActivityIndicator color={parentRamp.base} />
+                </View>
+              ) : storesFailed ? (
+                <View style={styles.emptyWrap}>
+                  <AppText style={styles.emptyTitle}>Couldn’t load stores</AppText>
+                  <AppText style={styles.emptySub}>
+                    Please check your connection and try again.
+                  </AppText>
+                  <TouchableOpacity
+                    style={styles.retryBtn}
+                    onPress={() => setRetry((n) => n + 1)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry loading stores"
+                  >
+                    <AppText style={styles.retryText}>Try again</AppText>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={styles.emptyWrap}>
+                  <AppText style={styles.emptyTitle}>No stores right now</AppText>
+                  <AppText style={styles.emptySub}>Check back soon.</AppText>
+                </View>
+              )
+            }
+          />
+        </View>
+      </RouteTransitionGate>
+    );
+  }
 
   // A Food rail's full list: the section's dishes in the same vertical MenuItemRow layout the
   // restaurant menu and the Food category drill-in use. Rendered by the shared SDUI component so
@@ -477,6 +613,10 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   listContent: {
+    padding: hs(16),
+    paddingBottom: SPACE.LIST_BOTTOM,
+  },
+  storeListContent: {
     padding: hs(16),
     paddingBottom: SPACE.LIST_BOTTOM,
   },

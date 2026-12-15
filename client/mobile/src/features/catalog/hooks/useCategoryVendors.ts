@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Product, StoreProfile } from '@data/types';
 import { gateway } from '@/services/api/GatewayClient';
-import { withLiveDistance } from '@/utils/distance';
+import { withLiveDistance, withinServiceRadius } from '@/utils/distance';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
 import { useActiveDiscounts, applyActiveDiscounts } from '@/services/pricing';
 import {
@@ -160,6 +160,9 @@ export function useCategoryVendors(
           ...vendor,
           store: withLiveDistance(vendor.store, origin) as StoreProfile,
         }))
+        // 25 km service radius: a store outside it never lists on this page. An unknown distance
+        // (no coordinates, no fix, failed read) stays visible — the radius never blanks the page.
+        .filter((vendor) => withinServiceRadius(vendor.store.distanceKm))
         .sort((a, b) => {
           const da = a.store.distanceKm ?? Number.POSITIVE_INFINITY;
           const db = b.store.distanceKm ?? Number.POSITIVE_INFINITY;

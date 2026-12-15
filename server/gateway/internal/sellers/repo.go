@@ -874,20 +874,22 @@ func matchedFieldName(ownerPhone, shopPhone, emailMatch bool) string {
 	}
 }
 
-// FindActiveByPhoneOrEmail returns the merchant's live application (INQUIRY, PENDING_REVIEW, ACTIVE
-// or SUSPENDED) matching the normalised owner phone, a shop phone of that account, or the contact
-// email — including an email that already owns a portal login. A new submission for the same
-// merchant is a second row on the reviewer's queue, so the handler answers 409 with this record
-// instead of inserting. REJECTED and PENDING_DELETION rows are excluded: those are resubmitted
-// through the normal promote path, not blocked.
+// FindActiveByPhoneOrEmail returns the merchant's live application (PENDING_REVIEW, ACTIVE or
+// SUSPENDED) matching the normalised owner phone, a shop phone of that account, or the contact
+// email. A new submission for the same merchant is a second row on the reviewer's queue, so the
+// handler answers 409 with this record instead of inserting. REJECTED and PENDING_DELETION rows are
+// excluded: those are resubmitted through the normal promote path, not blocked.
 //
-// One phone (owner OR shop) and one email map to exactly one seller account (0232): the owner phone
-// is checked on sellers.sellers, the shop phone on directory.stores, and the email on both
-// sellers.sellers.contact_email and admins.portal_users.email, so a merchant cannot file a second
-// account for a number or address that is already taken. Every phone comparison is the normalised
-// trailing ten digits, exactly like the two matchers that run inside the write transaction
-// (matchOpenInquiry / matchRejectedApplication) and the two unique indexes, because a row written
-// before 0197 still holds the digits as typed while the submitter sends "+91 …".
+// One phone (owner OR shop) maps to exactly one seller account (0232): the owner phone is checked on
+// sellers.sellers and the shop phone on directory.stores, so a merchant cannot file a second account
+// for a number that is already taken. Every phone comparison is the normalised trailing ten digits,
+// exactly like the two matchers that run inside the write transaction (matchOpenInquiry /
+// matchRejectedApplication) and the two unique indexes, because a row written before 0197 still
+// holds the digits as typed while the submitter sends "+91 …".
+//
+// A portal login's email is deliberately NOT matched here: a second application on an address that
+// already owns another account's login is legal and is resolved at approval (the login-collision
+// 409 with the merge rescue, 0209), which is what TestApprovalRefusesLoginEmailCollision pins.
 func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string) (ExistingApplication, bool, error) {
 	if r.pool == nil {
 		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
@@ -908,23 +910,15 @@ func (r *Repo) FindActiveByPhoneOrEmail(ctx context.Context, phone, email string
 		                             where st.seller_id = s.seller_id
 		                               and st.approval_status <> 'REJECTED'::seller_status
 		                               and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)),
-		       ($2 <> '' and (lower(coalesce(contact_email,'')) = $2
-		                      or exists(select 1 from admins.portal_users pu
-		                                 where pu.seller_id = s.seller_id
-		                                   and pu.deleted_at is null
-		                                   and lower(pu.email) = $2)))
+		       ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
 		  from sellers.sellers s
-		 where status::text in ('INQUIRY', 'PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
+		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
 		   and (($1 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)
 		     or ($1 <> '' and exists(select 1 from directory.stores st
 		                              where st.seller_id = s.seller_id
 		                                and st.approval_status <> 'REJECTED'::seller_status
 		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1))
-		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
-		     or ($2 <> '' and exists(select 1 from admins.portal_users pu
-		                              where pu.seller_id = s.seller_id
-		                                and pu.deleted_at is null
-		                                and lower(pu.email) = $2)))
+		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2))
 		 order by updated_at desc nulls last
 		 limit 1`, key, mail).
 		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status,
@@ -3928,11 +3922,13 @@ func (r *Repo) FindConflictByShopPhone(ctx context.Context, phone string) (Exist
 	return out, true, nil
 }
 
-// ensureShopPhoneFree refuses a shop phone that already belongs to a non-rejected shop
-// (stores_phone_active_uniq, 0232). One number maps to one shop: a second shop — on this account or
-// another — cannot claim it, which is what keeps duplicate accounts from being created for the same
-// shop. A blank or unparseable value is left to the nullable column.
-func ensureShopPhoneFree(ctx context.Context, q execQuerier, _ string, phone string) error {
+// ensureShopPhoneFree refuses a shop phone that already belongs to ANOTHER account's non-rejected
+// shop (stores_phone_active_uniq, 0232). One number maps to one shop: a second shop on a different
+// account cannot claim it, which is what keeps duplicate accounts from being created for the same
+// shop. The seller's own shops are excluded so a resubmission keeps the number it already registered
+// (a same-account duplicate still hits the index and answers 409 phone_taken). A blank or
+// unparseable value is left to the nullable column.
+func ensureShopPhoneFree(ctx context.Context, q execQuerier, sellerID, phone string) error {
 	key := phoneMatchKey(phone)
 	if key == "" {
 		return nil
@@ -3940,9 +3936,10 @@ func ensureShopPhoneFree(ctx context.Context, q execQuerier, _ string, phone str
 	var taken bool
 	if err := q.QueryRow(ctx, `
 		select exists(select 1 from directory.stores
-		               where approval_status <> 'REJECTED'::seller_status
-		                 and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)`,
-		key).Scan(&taken); err != nil {
+		               where seller_id <> $1
+		                 and approval_status <> 'REJECTED'::seller_status
+		                 and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)`,
+		sellerID, key).Scan(&taken); err != nil {
 		return err
 	}
 	if taken {

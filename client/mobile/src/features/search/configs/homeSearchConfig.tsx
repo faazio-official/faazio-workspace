@@ -103,11 +103,20 @@ const renderCardByApp = (
 
 export interface HomeSearchConfigOptions {
   onProductPress?: (product: Product) => void;
+  /**
+   * 25 km service radius: true when the item's selling store is inside it. Threaded in from the
+   * screen's store-distance map; absent → nothing is hidden.
+   */
+  withinRadius?: (storeId: string | undefined) => boolean;
 }
 
 export function createHomeSearchConfig({
   onProductPress,
+  withinRadius,
 }: HomeSearchConfigOptions = {}): SearchScreenConfig {
+  const radiusGate = withinRadius
+    ? { withinRadius: (item: Product) => withinRadius(item.storeId) }
+    : {};
   return {
     searchPlaceholder: 'Search food, groceries or more…',
     accentColor: parentRamp.base,
@@ -134,6 +143,7 @@ export function createHomeSearchConfig({
         key: 'all',
         data: [...martProducts, ...pharmaProducts],
         predicate,
+        ...radiusGate,
         renderCard: (item) => renderCardByApp(item as Product, onProductPress),
         fetch: async (q) => withActiveDiscounts(await gateway.searchProducts(q)),
         fetchVoice: async (candidates) =>
@@ -156,6 +166,7 @@ export function createHomeSearchConfig({
         key: 'mart',
         data: martProducts,
         predicate,
+        ...radiusGate,
         renderCard: (item) => renderCardByApp(item as Product, onProductPress),
         fetch: async (q) => withActiveDiscounts(await gateway.searchProducts(q, 'MART')),
         fetchVoice: async (candidates) =>
@@ -174,6 +185,7 @@ export function createHomeSearchConfig({
         key: 'pharma',
         data: pharmaProducts,
         predicate,
+        ...radiusGate,
         renderCard: (item) => renderCardByApp(item as Product, onProductPress),
         fetch: (q) => gateway.searchProducts(q, 'PHARMA'),
         fetchVoice: (candidates) => gateway.voiceSearch(candidates, 'PHARMA'),

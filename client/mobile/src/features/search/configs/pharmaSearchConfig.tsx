@@ -42,10 +42,16 @@ const predicate = (p: Product, query: string, _chipIds: string[], activeFacets: 
 
 export interface PharmaSearchConfigOptions {
   onProductPress?: (product: Product) => void;
+  /**
+   * 25 km service radius: true when the product's selling store is inside it. Threaded in from the
+   * screen's store-distance map; absent → nothing is hidden.
+   */
+  withinRadius?: (storeId: string | undefined) => boolean;
 }
 
 export function createPharmaSearchConfig({
   onProductPress,
+  withinRadius,
 }: PharmaSearchConfigOptions = {}): SearchScreenConfig {
   return {
     searchPlaceholder: 'Search medicines…',
@@ -70,6 +76,9 @@ export function createPharmaSearchConfig({
         key: 'products',
         data: pharmaProducts,
         predicate,
+        ...(withinRadius
+          ? { withinRadius: (item: Product) => withinRadius(item.storeId) }
+          : {}),
         renderCard: (item) => (
           <SearchPharmaProductCard product={item as Product} onPress={onProductPress} />
         ),

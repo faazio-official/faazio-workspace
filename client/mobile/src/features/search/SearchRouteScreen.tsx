@@ -1,10 +1,11 @@
 import React, { useCallback, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { Product } from '@data/types';
+import type { AppBrand, Product } from '@data/types';
 import { dishToProduct } from '@data/food/specials';
 import type { SpecialDish } from '@/features/food/types';
 import type { RootStackParamList } from '@/navigation/types';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import SearchScreen from './SearchScreen';
 import { createMartSearchConfig } from './configs/martSearchConfig';
 import { createPharmaSearchConfig } from './configs/pharmaSearchConfig';
@@ -20,6 +21,11 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Search'>;
  */
 export function SearchRouteScreen({ navigation, route }: Props) {
   const { subApp, initialQuery, initialMode } = route.params;
+  // 25 km service radius: one directory read for this surface; every result whose selling store is
+  // outside the radius drops out (a store the directory cannot place stays visible).
+  const distanceApp: AppBrand | undefined =
+    subApp === 'FA_MART' ? 'MART' : subApp === 'PHARMA' ? 'PHARMA' : subApp === 'FOOD' ? 'FOOD' : undefined;
+  const storeDistances = useStoreDistanceMap(distanceApp);
 
   const handleProductPress = useCallback(
     (product: Product) => navigation.navigate('ProductDetail', { product }),
@@ -35,15 +41,27 @@ export function SearchRouteScreen({ navigation, route }: Props) {
   const config = useMemo(() => {
     switch (subApp) {
       case 'FA_MART':
-        return createMartSearchConfig({ onProductPress: handleProductPress });
+        return createMartSearchConfig({
+          onProductPress: handleProductPress,
+          withinRadius: storeDistances.isWithinRadius,
+        });
       case 'PHARMA':
-        return createPharmaSearchConfig({ onProductPress: handleProductPress });
+        return createPharmaSearchConfig({
+          onProductPress: handleProductPress,
+          withinRadius: storeDistances.isWithinRadius,
+        });
       case 'FOOD':
-        return createFoodSearchConfig({ onDishPress: handleDishPress });
+        return createFoodSearchConfig({
+          onDishPress: handleDishPress,
+          withinRadius: storeDistances.isWithinRadius,
+        });
       default:
-        return createHomeSearchConfig({ onProductPress: handleProductPress });
+        return createHomeSearchConfig({
+          onProductPress: handleProductPress,
+          withinRadius: storeDistances.isWithinRadius,
+        });
     }
-  }, [subApp, handleProductPress, handleDishPress]);
+  }, [subApp, handleProductPress, handleDishPress, storeDistances]);
 
   const handleBack = useCallback(() => navigation.goBack(), [navigation]);
 

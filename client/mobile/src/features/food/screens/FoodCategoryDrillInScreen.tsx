@@ -17,6 +17,7 @@ import { gateway, type Category } from '@/services/api/GatewayClient';
 import { dishToProduct } from '@data/food/specials';
 import { localizedDishName, localizedName } from '@/lib/localizedText';
 import { useQuickAdd } from '@/hooks/useQuickAdd';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import { storeProfileToFoodRestaurant } from '../utils/restaurantForProduct';
 import { useLanguageStore } from '@/state/languageStore';
 import { useFoodFilterStore } from '@/state/foodFilterStore';
@@ -113,10 +114,17 @@ export function FoodCategoryDrillInScreen() {
 
   const searchQuery = activeLeaf?.searchQuery?.trim() || activeLeaf?.name || '';
 
+  /** 25 km service radius: dishes from restaurants outside it never list on this page. */
+  const storeDistances = useStoreDistanceMap('FOOD');
+  const inRadius = useMemo(
+    () => dishes.filter((dish) => storeDistances.isWithinRadius(dish.restaurantId)),
+    [dishes, storeDistances],
+  );
+
   /** Respect the shared Food veg/non-veg toggle without re-querying the server. */
   const visibleDishes = useMemo(
-    () => dishes.filter((dish) => dishMatches(dietFilter, dish)),
-    [dishes, dietFilter],
+    () => inRadius.filter((dish) => dishMatches(dietFilter, dish)),
+    [inRadius, dietFilter],
   );
 
   useEffect(() => {
@@ -281,6 +289,14 @@ export function FoodCategoryDrillInScreen() {
         <View style={styles.stateWrap}>
           <AppText style={styles.stateTitle}>No dishes in this category yet</AppText>
           <AppText style={styles.stateSub}>Please check back soon.</AppText>
+        </View>
+      );
+    }
+    if (inRadius.length === 0) {
+      return (
+        <View style={styles.stateWrap}>
+          <AppText style={styles.stateTitle}>No dishes near you</AppText>
+          <AppText style={styles.stateSub}>Shops beyond 25 km are not listed here.</AppText>
         </View>
       );
     }

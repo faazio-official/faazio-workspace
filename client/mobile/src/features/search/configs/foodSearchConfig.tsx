@@ -21,6 +21,11 @@ interface FoodSearchOptions {
    * config when it changes.
    */
   dietFilter?: DietFilter;
+  /**
+   * 25 km service radius: true when the dish's restaurant is inside it. Threaded in from the
+   * screen's store-distance map; absent → nothing is hidden.
+   */
+  withinRadius?: (storeId: string | undefined) => boolean;
 }
 
 const minutesOf = (deliveryTime: string) => {
@@ -57,6 +62,7 @@ function makeDishPredicate(dietFilter: DietFilter) {
 export function createFoodSearchConfig({
   onDishPress,
   dietFilter = 'all',
+  withinRadius,
 }: FoodSearchOptions): SearchScreenConfig {
   const dishPredicate = makeDishPredicate(dietFilter);
   return {
@@ -81,6 +87,9 @@ export function createFoodSearchConfig({
         key: 'dishes',
         data: TODAYS_SPECIALS,
         predicate: dishPredicate,
+        ...(withinRadius
+          ? { withinRadius: (item: SpecialDish) => withinRadius(item.restaurantId) }
+          : {}),
         renderCard: (item) =>
           // A `directory.menus` dish (the seller's own menu row) renders with the wide dish row
           // and adds straight from here; a legacy catalogue row keeps the compact dish card.
