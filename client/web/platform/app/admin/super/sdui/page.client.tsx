@@ -60,6 +60,7 @@ import {
   type SduiPreviewSection,
 } from "@/lib/api/sduiLayouts";
 import {
+  DEFAULT_HEADER_THEME,
   SDUI_SCHEMA_VERSION,
   type SduiHeaderTheme,
   type SduiLayoutPayload,
@@ -182,6 +183,8 @@ export default function SuperSduiStudio() {
   const [resetOpen, setResetOpen] = useState(false);
   const [theme, setTheme] = useState<SduiHeaderTheme | null>(null);
   const [themeError, setThemeError] = useState<string | null>(null);
+  /** A scope with no published document: said plainly, next to the theme it leaves unset. */
+  const [themeNotice, setThemeNotice] = useState<string | null>(null);
   const [themeOpen, setThemeOpen] = useState(false);
   const [themeBusy, setThemeBusy] = useState(false);
   const hydrated = useRef(false);
@@ -191,16 +194,30 @@ export default function SuperSduiStudio() {
   /** Reads the widget plane for the scope: the header theme the app paints and the hero widgets. */
   const loadTheme = useCallback(async (scopeScreen: StudioScreen, scopeDistrict: string) => {
     setThemeError(null);
+    setThemeNotice(null);
     try {
       const live = await fetchSduiLiveLayout(
         { vertical: scopeScreen, screen: "home", districtId: scopeDistrict },
-        { fresh: true },
+        // A scope that was never published (Mart ships no sections) has no widget document: that is
+        // the answer this read needs, not a 404 that would block the first publish.
+        { fresh: true, allowMissing: true },
       );
-      if (!live.headerTheme) {
-        // An empty answer is a real state the admin must see, not a cue to paint defaults.
-        throw new ApiError(0, "sdui_theme_empty", `No header theme is published for ${scopeScreen}.`);
+      if (live.headerTheme) {
+        setTheme(live.headerTheme);
+        return;
       }
-      setTheme(live.headerTheme);
+      if (!live.published) {
+        // The app is painting its shipped header, so the editor starts there and Publish writes this
+        // scope's first document. Say so instead of failing, and never pretend it is live.
+        setTheme({ ...DEFAULT_HEADER_THEME });
+        setThemeNotice(
+          `Nothing is published for ${scopeScreen} yet — this is the default header; Publish makes it live.`,
+        );
+        return;
+      }
+      // An empty answer on a published document is a real state the admin must see, not a cue to
+      // paint defaults.
+      throw new ApiError(0, "sdui_theme_empty", `No header theme is published for ${scopeScreen}.`);
     } catch (cause) {
       // Never invent a theme and never blank the one on screen: surface the real failure and leave
       // the editor showing the last known theme, marked stale by the banner.
@@ -492,7 +509,8 @@ export default function SuperSduiStudio() {
       if (!surface) throw new Error("This screen has no hero banner surface.");
       const live = await fetchSduiLiveLayout(
         { vertical: screen, screen: "home", districtId: scopeDistrict ?? "" },
-        { fresh: true },
+        // The first publish of a scope has no live document to carry; it must still publish.
+        { fresh: true, allowMissing: true },
       );
       // kindOf() resolves the legacy ids (`adBanner`, `martHero`, …) the renderer still honours;
       // matching the raw `kind` field missed them and published zero widgets over a live carousel.
@@ -543,7 +561,9 @@ export default function SuperSduiStudio() {
       }
       const payload: SduiLayoutPayload = {
         schema_version: SDUI_SCHEMA_VERSION,
-        header_theme: theme ?? live.headerTheme,
+        // This scope's first publish has no live document to carry a theme from: ship the default the
+        // editor is showing, so the publish is a valid document instead of an abort.
+        header_theme: theme ?? live.headerTheme ?? DEFAULT_HEADER_THEME,
         widgets,
       };
       const check = validateLayout(payload);
@@ -569,7 +589,9 @@ export default function SuperSduiStudio() {
       try {
         const live = await fetchSduiLiveLayout(
           { vertical: screen, screen: "home", districtId: district },
-          { fresh: true },
+          // A header theme can be the first thing published for a scope, so this pre-read may find no
+          // document: keep the live widgets when there are any, and publish none when there are not.
+          { fresh: true, allowMissing: true },
         );
         // An empty widget list is valid: the header theme can ship before any hero poster exists.
         const payload: SduiLayoutPayload = {
@@ -749,6 +771,9 @@ export default function SuperSduiStudio() {
         </Button>
 
         <div className="ml-auto flex items-center gap-2">
+          {themeNotice ? (
+            <p className="max-w-md text-xs text-muted-foreground">{themeNotice}</p>
+          ) : null}
           {themeError ? (
             <p role="alert" className="max-w-md text-xs text-destructive">
               {themeError}

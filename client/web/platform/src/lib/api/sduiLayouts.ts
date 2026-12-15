@@ -1,9 +1,15 @@
 "use client";
 // SDUI control-plane endpoints (gateway internal/sdui/control_handler.go). SUPER_ADMIN only.
-import { remote } from "@/lib/api/http";
+import { ApiError, remote } from "@/lib/api/http";
 import { config } from "@/lib/config";
 import { normalizeMediaUrls } from "@/lib/media/mediaUrl";
-import { SDUI_SCHEMA_VERSION, type SduiLayoutPayload, type SduiScreen, type SduiVertical } from "@/lib/sdui/layoutSchema";
+import {
+  SDUI_SCHEMA_VERSION,
+  SDUI_TTL_SECONDS,
+  type SduiLayoutPayload,
+  type SduiScreen,
+  type SduiVertical,
+} from "@/lib/sdui/layoutSchema";
 import type { SduiSection } from "@/data/types";
 
 /** A publish payload is one document: header theme + widgets + the screen's sections. */
@@ -181,28 +187,67 @@ export interface SduiLiveLayout {
   districtId: string;
   versionNum: number;
   sduiVersionEpoch: number;
-  headerTheme: SduiLayoutPayload["header_theme"];
+  /** Null only when the scope has never been published and the caller allowed a missing document. */
+  headerTheme: SduiLayoutPayload["header_theme"] | null;
+  widgets: SduiLayoutPayload["widgets"];
+  /** False when nothing is published: the app is serving the shipped layout for this scope. */
+  published: boolean;
+}
+
+/** The gateway's `sdui.LayoutResponse` (snake_case, `contracts/sdui_scope.go`). */
+interface WireLiveLayout {
+  schema_version: string;
+  server_timestamp_utc: string;
+  ttl_seconds: number;
+  district_id: string;
+  version_num: number;
+  sdui_version_epoch: number;
+  header_theme: SduiLayoutPayload["header_theme"];
   widgets: SduiLayoutPayload["widgets"];
 }
 
-/** The exact compiled payload the apps receive right now (server clock included). */
+/**
+ * The exact compiled payload the apps receive right now (server clock included).
+ *
+ * A scope that was never published answers `404 sdui_layout_missing` — the gateway has no widget
+ * document to compile, because the apps fall back to their shipped header. The Studio's publish path
+ * reads this plane before it writes (to carry the live hero), so `allowMissing` turns that 404 into an
+ * explicit "nothing published" answer: otherwise the first publish of a surface that ships no sections
+ * (Mart) aborted before the publish POST was ever sent.
+ */
 export async function fetchSduiLiveLayout(
   scope: Scope,
-  options: { fresh?: boolean } = {},
+  options: { fresh?: boolean; allowMissing?: boolean } = {},
 ): Promise<SduiLiveLayout> {
-  const res = await remote.get<{
-    schema_version: string;
-    server_timestamp_utc: string;
-    ttl_seconds: number;
-    district_id: string;
-    version_num: number;
-    sdui_version_epoch: number;
-    header_theme: SduiLayoutPayload["header_theme"];
-    widgets: SduiLayoutPayload["widgets"];
-  }>("/sdui/layout", {
-    query: { vertical: scope.vertical, screen: scope.screen, district_id: scope.districtId ?? "" },
-    cache: "no-store",
-  });
+  let res: WireLiveLayout;
+  try {
+    res = await remote.get<WireLiveLayout>("/sdui/layout", {
+      query: { vertical: scope.vertical, screen: scope.screen, district_id: scope.districtId ?? "" },
+      cache: "no-store",
+    });
+  } catch (cause) {
+    // Only the documented "no layout for this screen" answer is optional; every other failure
+    // (a timeout, a 503, a malformed stored document) still reaches the caller.
+    if (
+      options.allowMissing &&
+      cause instanceof ApiError &&
+      cause.status === 404 &&
+      cause.code === "sdui_layout_missing"
+    ) {
+      return {
+        schemaVersion: SDUI_SCHEMA_VERSION,
+        serverTimestampUtc: new Date().toISOString(),
+        ttlSeconds: SDUI_TTL_SECONDS,
+        districtId: canonicalDistrict(scope.districtId),
+        versionNum: 0,
+        sduiVersionEpoch: 0,
+        headerTheme: null,
+        widgets: [],
+        published: false,
+      };
+    }
+    throw cause;
+  }
   return {
     schemaVersion: res.schema_version,
     serverTimestampUtc: res.server_timestamp_utc,
@@ -212,6 +257,7 @@ export async function fetchSduiLiveLayout(
     sduiVersionEpoch: res.sdui_version_epoch,
     headerTheme: res.header_theme,
     widgets: res.widgets,
+    published: true,
   };
 }
 

@@ -238,6 +238,17 @@ export type SduiHeaderTheme = z.infer<typeof sduiHeaderThemeSchema>;
 export type SduiVertical = (typeof SDUI_VERTICALS)[number];
 export type SduiScreen = (typeof SDUI_SCREENS)[number];
 
+/**
+ * The header every screen paints before its first publish. The Studio starts a scope with no
+ * published document from this theme rather than inventing one per call site, so a first publish has a
+ * valid header to send (the apps fall back to the same colours in their built-in header).
+ */
+export const DEFAULT_HEADER_THEME: SduiHeaderTheme = {
+  background_hex: "#1627E9",
+  search_bar_bg_hex: "#2F80ED",
+  status_bar_style: "light",
+};
+
 export interface LayoutIssue {
   path: string;
   message: string;

@@ -7,7 +7,13 @@
 // surface. There is no house/editorial fallback: an unset or unpublished surface simply has no hero.
 import { config } from "@/lib/config";
 import { normalizeMediaUrl } from "@/lib/media/mediaUrl";
-import type { SduiLayoutPayload, SduiScreen, SduiVertical, SduiWidget } from "@/lib/sdui/layoutSchema";
+import {
+  DEFAULT_HEADER_THEME,
+  type SduiLayoutPayload,
+  type SduiScreen,
+  type SduiVertical,
+  type SduiWidget,
+} from "@/lib/sdui/layoutSchema";
 
 export const BANNER_SURFACE_KEYS = ["HOME", "MART", "FOOD", "PHARMA"] as const;
 export type BannerSurfaceKey = (typeof BANNER_SURFACE_KEYS)[number];
@@ -184,7 +190,7 @@ export function withBanner(
 ): SduiLayoutPayload {
   const base: SduiLayoutPayload = layout ?? {
     schema_version: "1.2",
-    header_theme: { background_hex: "#1627E9", search_bar_bg_hex: "#2F80ED", status_bar_style: "light" },
+    header_theme: { ...DEFAULT_HEADER_THEME },
     widgets: [],
   };
   const widget = bannerWidget(surface, draft, 1);
