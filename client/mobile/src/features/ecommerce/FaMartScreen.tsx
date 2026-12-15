@@ -25,6 +25,7 @@ import MartProductCard from '@/features/ecommerce/cards/MartProductCard';
 import { dealToProduct } from '@data/mart/deals';
 import type { MartDeal } from './types';
 import { useMartFeed } from './hooks/useMartFeed';
+import { useNearbyMartStores } from './hooks/useNearbyMartStores';
 import { withRefreshToing } from '@/services/refreshToing';
 import { priceDeals, type MartFeedSection } from './services/martService';
 import MartHomeSkeleton from './components/skeletons/MartHomeSkeleton';
@@ -59,6 +60,9 @@ interface FaMartScreenProps {
 /** Ids already reported by `warnUnrenderedSection`, so a re-render never re-logs the same miss. */
 const warnedSections = new Set<string>();
 
+/** Headline of the permanent nearby rail; translated in every app language (lib/i18n). */
+const NEARBY_RAIL_TITLE = 'Nearby Shops';
+
 /** One dev-only warning per unrenderable section kind (no logging in a release build). */
 function warnUnrenderedSection(id: string, kind: string | undefined) {
   if (warnedSections.has(id)) return;
@@ -72,9 +76,14 @@ function warnUnrenderedSection(id: string, kind: string | undefined) {
 /**
  * Mart home. Every rail is the published SDUI document: `GET /sdui/mart` answers the sections of
  * this surface in the order the admin authored them, already joined to their products and Mart
- * vendors, so the screen dispatches on `kind` and owns no rail of its own. There is no client
- * vendor footer, no fixed section registry and no fixture fallback: an unpublished surface renders
- * an honest empty state, and a failed read renders a retry state.
+ * vendors, so the screen dispatches on `kind` and owns no rail of its own. There is no fixed
+ * section registry and no fixture fallback: an unpublished surface renders an honest empty state,
+ * and a failed read renders a retry state.
+ *
+ * The one client-owned piece is the permanent footer rail: real Mart shops within 25 km of the
+ * shopper's live fix (`useNearbyMartStores` → `GET /stores/nearby`), below every published section
+ * so the Studio cannot remove it. It renders only when it has rows; with no fix or a failed read it
+ * stays hidden rather than claiming a radius it cannot measure.
  */
 export function FaMartScreen({
   searchQuery = '',
@@ -88,6 +97,7 @@ export function FaMartScreen({
   contentBottomInset = 0,
 }: FaMartScreenProps) {
   const { feed, refreshing, refresh } = useMartFeed();
+  const nearby = useNearbyMartStores();
   const grid = useGridMetrics(MART_GRID_COLUMNS);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   /**
@@ -205,6 +215,20 @@ export function FaMartScreen({
       onVendorPress?.(v);
     },
     [onVendorPress],
+  );
+
+  // Permanent footer: real Mart shops within 25 km of the live fix, under every published section.
+  // The rows carry real store ids, so a tap runs the same `handleVendorPress` → real products flow.
+  const nearbyFooter = useMemo(
+    () =>
+      nearby.stores.length > 0 ? (
+        <LocalVendorRail
+          title={NEARBY_RAIL_TITLE}
+          vendors={nearby.stores}
+          onVendorPress={handleVendorPress}
+        />
+      ) : null,
+    [nearby.stores, handleVendorPress],
   );
 
   const handleDealPress = useCallback(
@@ -465,6 +489,7 @@ export function FaMartScreen({
             </>
           ) : null
         }
+        ListFooterComponent={nearbyFooter}
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
             <AppText style={styles.emptyText}>
@@ -510,6 +535,7 @@ export function FaMartScreen({
       onRefresh={withRefreshToing(refresh)}
       onScroll={onNavScroll}
       scrollEventThrottle={16}
+      ListFooterComponent={nearbyFooter}
       ListEmptyComponent={
         <View style={styles.emptyWrap}>
           <AppText style={styles.emptyText}>Nothing is published for Mart yet.</AppText>

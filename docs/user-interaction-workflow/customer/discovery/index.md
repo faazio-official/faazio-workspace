@@ -60,7 +60,11 @@ All three sub-app headers (and the Home hub) end their search row with the share
   header's own sub-categories while the vendor body still searches the Mart pool. Header-only
   sub-categories are excluded from the rail (`0119` rule) and are reached only through the parent's
   drill-in.
-- Stores: `getStores`, `getStoresNearby`, `getStore` → `directory.stores`.
+- Stores: `getStores`, `getStoresNearby`, `getStore` → `directory.stores`. Mart home ends with a
+  permanent **Nearby Shops** footer rail (`useNearbyMartStores` → `getStoresNearby` with
+  `app=MART&radius=25`, distances recomputed device-side, nearest first); it renders below every
+  published SDUI section and hides itself with no fix, a failed read or no shop in range. Details:
+  [store-drillin.md](./store-drillin.md) step 2a.
 - Products: `searchProducts`, `getStoreProducts`, `getProductsByIds`, `getProduct` →
   `catalog.products` / `inventory.stock`. The category drill-in reads by taxonomy **id**, not by
   name: each stacked sub-category section calls `searchProducts(query, app, { subcategoryId: leafId })`
