@@ -116,6 +116,15 @@ describe("withBanner", () => {
     expect(widget?.schedule?.expires_at_utc).toBe("2026-12-31T23:59:59.000Z");
     expect(widget?.schedule?.on_expire_action).toBe("LOCK_OVERLAY");
   });
+
+  it("starts a first Mart publish from the Mart header, not the Home hub blue", () => {
+    const layout = withBanner(null, mart, draft);
+    expect(layout.header_theme).toEqual({
+      background_hex: "#FFC107",
+      search_bar_bg_hex: "#FFFFFF",
+      status_bar_style: "dark",
+    });
+  });
 });
 
 describe("bannerWidgets", () => {

@@ -4235,6 +4235,21 @@ Both are written by the same `UPDATE … RETURNING` in `Repo.SetStatus` that cas
 itself is unchanged — this only records the transition an approval already made.
 
 
+### 12.62 Surface header theme defaults (migration `0230`)
+
+**Authority:** `server/supabase/migrations/0230_surface_header_theme_defaults.sql`,
+`client/web/platform/src/lib/sdui/layoutSchema.ts` (`SURFACE_DEFAULT_HEADER_THEMES`),
+`docs/user-interaction-workflow/customer/discovery/food-sdui-hero.md`.
+
+The app now paints the published `header_theme` on the Mart and Pharma sub-app headers too, and the
+Studio keeps one pre-publish default per surface (Home hub blue; Mart `#FFC107`, Pharma `#14B8A6`,
+both with a white search pill and dark status-bar icons). `0230` moves any live `mart` / `pharma`
+layout whose `header_theme` is STILL the untouched Studio default (`#1627E9` / `#2F80ED` / `light`,
+no hints, no tiles) onto its own brand header: it appends a new immutable
+`admins.sdui_layout_versions` row and repoints `admins.sdui_layout_pointers` (epoch + 1). No table or
+column is added; customised themes are never matched, and a re-run appends nothing.
+
+
 
 ### 0213 — hours override, pause expiry, Food-only kitchen rush
 

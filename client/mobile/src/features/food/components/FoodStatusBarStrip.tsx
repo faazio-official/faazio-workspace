@@ -7,17 +7,22 @@ import { foodTheme } from '../constants/theme';
 interface FoodStatusBarStripProps {
   scrollY: SharedValue<number>;
   threshold?: number;
+  /** Published `header_theme.background_hex`: the strip takes the colour of the header it stands in for. */
+  color?: string | null | undefined;
 }
 
 /**
- * Opaque light-orange strip rendered over the top status-bar inset. Android
+ * Opaque strip rendered over the top status-bar inset. Android
  * edge-to-edge mode exposes no native status-bar background API, so we
- * paint our own bar: transparent at the top, fading to an opaque primaryLight
- * once the screen is scrolled. Icons remain dark (set globally in App.tsx).
+ * paint our own bar: transparent at the top, fading to an opaque tint
+ * once the screen is scrolled. It paints the published `header_theme` colour
+ * when one is live, else the Food header's own light-orange. Icons remain dark
+ * (set globally in App.tsx).
  */
 const FoodStatusBarStrip = React.memo(function FoodStatusBarStrip({
   scrollY,
   threshold = 8,
+  color,
 }: FoodStatusBarStripProps) {
   const insets = useSafeAreaInsets();
 
@@ -32,7 +37,12 @@ const FoodStatusBarStrip = React.memo(function FoodStatusBarStrip({
   return (
     <Animated.View
       pointerEvents="none"
-      style={[styles.strip, { height: insets.top }, animatedStyle]}
+      style={[
+        styles.strip,
+        { height: insets.top },
+        color ? { backgroundColor: color } : null,
+        animatedStyle,
+      ]}
     />
   );
 });

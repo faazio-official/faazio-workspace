@@ -9,6 +9,13 @@ import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
 import { SEARCH_FIELD } from '@/theme/tokens';
+import type { SduiHeaderTheme } from '@/services/api/sduiLayout';
+import {
+  headerBackdropGradient,
+  headerInk,
+  headerSearchPlaceholder,
+  isLightHex,
+} from '@/components/sdui/headerTheme';
 
 const SUB_HEADER_TOP_GAP = vs(12);
 const SUB_HEADER_ROW_H = vs(24);
@@ -31,6 +38,8 @@ interface SubAppHeaderProps {
   title: string;
   gradient: [string, string];
   textColor: string;
+  /** SDUI `header_theme`: recolours the header backdrop, search pill and hint to match the hero. */
+  theme?: SduiHeaderTheme | null | undefined;
   onBack: () => void;
   searchValue: string;
   onSearchChange: (text: string) => void;
@@ -54,6 +63,7 @@ export default function SubAppHeader({
   title,
   gradient,
   textColor,
+  theme,
   onBack,
   searchValue,
   onSearchChange,
@@ -70,6 +80,13 @@ export default function SubAppHeader({
   const insets = useSafeAreaInsets();
   const topInset = insets.top;
   const [measuredH, setMeasuredH] = useState(0);
+  // Published theme wins; without one every value below is the built-in header, untouched.
+  const backdrop = headerBackdropGradient(gradient, theme);
+  const ink = headerInk(textColor, theme);
+  const searchTint = theme?.search_bar_bg_hex ?? null;
+  const searchIsLight = searchTint ? isLightHex(searchTint) : true;
+  const searchInk = searchIsLight ? '#94a3b8' : 'rgba(255,255,255,0.86)';
+  const hint = headerSearchPlaceholder(searchPlaceholder, theme);
   return (
     <View
       style={[styles.headerOuter, roundedBottom && styles.headerRounded]}
@@ -86,8 +103,8 @@ export default function SubAppHeader({
       >
         <Defs>
           <SvgGrad id="subHeaderGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop offset="0%" stopColor={gradient[0]} />
-            <Stop offset="100%" stopColor={gradient[1]} />
+            <Stop offset="0%" stopColor={backdrop[0]} />
+            <Stop offset="100%" stopColor={backdrop[1]} />
           </SvgGrad>
         </Defs>
         <SvgRect width="100%" height="100%" fill="url(#subHeaderGrad)" />
@@ -98,7 +115,7 @@ export default function SubAppHeader({
         {!hideBrandRow && (
           <View style={styles.headerTopRow}>
             <View style={styles.brandChip}>
-              <AppText style={[styles.brandTitle, { color: textColor }]} numberOfLines={1}>
+              <AppText style={[styles.brandTitle, { color: ink }]} numberOfLines={1}>
                 {title}
               </AppText>
             </View>
@@ -107,17 +124,17 @@ export default function SubAppHeader({
         )}
         <View style={styles.searchRow}>
           <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
-            <ArrowLeft size={ms(18)} color={textColor} />
+            <ArrowLeft size={ms(18)} color={ink} />
           </TouchableOpacity>
-          <View style={styles.searchPill}>
-            <Search size={ms(17)} color="#94a3b8" />
+          <View style={[styles.searchPill, searchTint ? { backgroundColor: searchTint } : null]}>
+            <Search size={ms(17)} color={searchInk} />
             <AppTextInput
               ref={inputRef}
-              style={styles.searchInput}
+              style={[styles.searchInput, searchIsLight ? null : styles.searchInputThemed]}
               value={searchValue}
               onChangeText={onSearchChange}
-              placeholder={searchPlaceholder}
-              placeholderTextColor="#94a3b8"
+              placeholder={hint}
+              placeholderTextColor={searchInk}
             />
           </View>
           {onCoinsPress ? (
@@ -212,5 +229,8 @@ const styles = StyleSheet.create({
     fontSize: ms(12),
     fontWeight: '600',
     color: '#0f172a',
+  },
+  searchInputThemed: {
+    color: '#FFFFFF',
   },
 });

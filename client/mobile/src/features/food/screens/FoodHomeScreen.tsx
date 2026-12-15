@@ -427,7 +427,7 @@ export function FoodHomeScreen({ navigation }: Props) {
           refreshing={refreshing}
           onRefresh={refresh}
         />
-        <FoodStatusBarStrip scrollY={scrollY} />
+        <FoodStatusBarStrip scrollY={scrollY} color={sdui.layout?.header_theme?.background_hex} />
         <SectorCartPill count={foodCartCount} tone="FOOD" dock="tabs" onPress={openCart} />
         <FoodBottomNav activeTab={activeTab} onChange={handleTabChange} onCartPress={openCart} onYouPress={openYou} onHomePress={openHubHome} />
         {quickAddSheets}

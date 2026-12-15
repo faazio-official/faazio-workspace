@@ -1,5 +1,5 @@
 import React, { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { StyleSheet, View, TouchableOpacity, ScrollView, BackHandler } from 'react-native';
+import { StyleSheet, View, TouchableOpacity, ScrollView, BackHandler, StatusBar } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TextInput } from 'react-native';
@@ -57,13 +57,20 @@ type SubAppKey = 'FA_MART' | 'FOOD' | 'PHARMA';
 /**
  * Brand-coloured backdrop behind the promo poster. It continues the header gradient (`baseLift` at
  * the seam, `base` at the foot) and carries the rounded bottom corners, so header + banner read as
- * one band (the header itself is squared off while this is shown).
+ * one band (the header itself is squared off while this is shown). A published `header_theme`
+ * replaces both stops with its own colour so the band still joins the themed header.
  */
-function SubAppHeroBackdrop({ brand }: { brand: 'MART' | 'PHARMA' }) {
+function SubAppHeroBackdrop({
+  brand,
+  color,
+}: {
+  brand: 'MART' | 'PHARMA';
+  color?: string | null | undefined;
+}) {
   return (
     <AppGradient
       style={styles.heroBackdrop}
-      colors={[brandRamp[brand].baseLift, brandRamp[brand].base]}
+      colors={color ? [color, color] : [brandRamp[brand].baseLift, brandRamp[brand].base]}
     />
   );
 }
@@ -231,6 +238,15 @@ function SubAppWrapper({
   const martSdui = useSduiScreenLayout(subAppId === 'FA_MART' ? 'mart' : null, 'home', districtCode);
   const pharmaSdui = useSduiScreenLayout(subAppId === 'PHARMA' ? 'pharma' : null, 'home', districtCode);
 
+  // The published `header_theme` (same document the hero comes from): without one the header keeps
+  // its built-in brand band exactly as before. Mart and Pharma share `SubAppHeader`, so both read it.
+  const headerTheme =
+    subAppId === 'FA_MART'
+      ? martSdui.layout?.header_theme
+      : subAppId === 'PHARMA'
+        ? pharmaSdui.layout?.header_theme
+        : undefined;
+
   // Deep-link vendor resolution: the drill-in is seeded from the server directory (`GET /store/:id`,
   // the same id-space the rail + ad targets speak). A failed or absent read leaves the vendor null
   // — there is no bundled store to fall back on.
@@ -282,6 +298,20 @@ function SubAppWrapper({
       const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress);
       return () => subscription.remove();
     }, [handleBack]),
+  );
+
+  // The header is server-tinted, so the status-bar icons follow its published style while this
+  // sub-app is focused (mirroring `HomeTabScreen`). With no published theme nothing is pushed, so the
+  // app's own default bar style stays exactly as before.
+  const headerStatusBar = headerTheme?.status_bar_style ?? null;
+  useFocusEffect(
+    useCallback(() => {
+      if (headerStatusBar === null) return;
+      const entry = StatusBar.pushStackEntry({
+        barStyle: headerStatusBar === 'dark' ? 'dark-content' : 'light-content',
+      });
+      return () => StatusBar.popStackEntry(entry);
+    }, [headerStatusBar]),
   );
 
   const config = SUB_APP_PRESETS[subAppId as SubAppKey] ?? FALLBACK_SUB_APP_PRESET;
@@ -423,7 +453,14 @@ function SubAppWrapper({
       vertical={subAppId === 'FA_MART' ? 'mart' : 'pharma'}
       layout={subAppId === 'FA_MART' ? martSdui.layout : pharmaSdui.layout}
       clockOffset={subAppId === 'FA_MART' ? martSdui.clockOffset : pharmaSdui.clockOffset}
-      backdrop={heroLive ? <SubAppHeroBackdrop brand={subAppId === 'FA_MART' ? 'MART' : 'PHARMA'} /> : undefined}
+      backdrop={
+        heroLive ? (
+          <SubAppHeroBackdrop
+            brand={subAppId === 'FA_MART' ? 'MART' : 'PHARMA'}
+            color={headerTheme?.background_hex}
+          />
+        ) : undefined
+      }
       flushTop
       onProduct={handleHeaderHeroProduct}
       onStore={handleHeaderHeroStore}
@@ -529,6 +566,7 @@ function SubAppWrapper({
           title={HEADER_TITLES[subAppId]}
           gradient={tokens.headerGradient}
           textColor={tokens.headerTextColor}
+          theme={headerTheme}
           onBack={handleBack}
           searchValue={searchQuery}
           onSearchChange={setSearchQuery}

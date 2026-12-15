@@ -20,6 +20,17 @@ passes it to `FaMartScreen`/`PharmaScreen` as the first feed row), FoodStack `Fo
   poster loses its top inset (`flushTop`), so no gap band shows between them. With no published
   promo the header keeps its normal breathing room.
 
+## Header theme
+
+The same document's `header_theme` paints the top of all four surfaces — Home (`HubGradient`,
+search bar, hints, sector tiles), Food (`FoodHeader` + `FoodStatusBarStrip`), and the Mart / Pharma
+sub-app header (`SubAppHeader`, via `SubAppWrapper`, which also pushes the `status_bar_style` entry
+and tints the hero backdrop to match). With no document published each surface keeps its own
+built-in header, unchanged; a published `background_hex` / `search_bar_bg_hex` recolours it on the
+next poll (~30 s) or focus. The Studio's first-publish default is per surface
+(`mart` `#FFC107`, `pharma` `#14B8A6`, `home` hub blue) so publishing a banner never repaints a
+sub-app header with Home's blue.
+
 ## Steps
 
 1. The host mounts `<SduiHeroBand vertical="home|mart|food|pharma" />`. Food passes the layout it

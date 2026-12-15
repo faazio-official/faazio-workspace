@@ -619,7 +619,18 @@ keep their own insets.
 
 **Sub-app header (Mart / Pharma):** `components/shared/SubAppHeader.tsx` renders a compact header
 for Mart & Pharma — back button + a **white live searchbar** (no address pill anymore) that filters
-the in-place feed via `searchQuery`. When `hideBrandRow` is set the brand row is dropped. Mart's
+the in-place feed via `searchQuery`. When `hideBrandRow` is set the brand row is dropped. The header
+is **server-tinted** like Home: `SubAppWrapper` hands it the published `header_theme` from the same
+`mart`/`pharma` layout read the hero comes from (`background_hex` paints the backdrop flat, keeping
+the decorative circles and rounded bottom; `search_bar_bg_hex` tints the search pill with the ink
+flipped for contrast; the first `search_placeholders` entry replaces the fixed placeholder), pushes
+the matching `StatusBar` entry while focused, and paints the hero backdrop in the same colour so
+header + banner still read as one band. With no published theme every value is the built-in brand
+band, byte-for-byte as before (`components/sdui/headerTheme.ts` holds the fallback rules; the Food
+scroll strip `FoodStatusBarStrip` takes the same `background_hex`). The Studio's pre-publish default
+is per surface (`SURFACE_DEFAULT_HEADER_THEMES` in `client/web/platform/src/lib/sdui/layoutSchema.ts`)
+and migration `0230` moved live layouts that still carried Home's blue default onto their own brand
+header, so publishing a Mart/Pharma banner never recolours the header by itself. Mart's
 header pins **no** category rail (`0167`): the superadmin-curated categories now render as a stacked
 image grid directly under the hero banner in the home scroll body
 (`components/shared/CategoryImageRail.tsx`, fed by `fetchCategoryRail` + `fetchRailLayout('MART')`),

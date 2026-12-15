@@ -8,7 +8,7 @@
 import { config } from "@/lib/config";
 import { normalizeMediaUrl } from "@/lib/media/mediaUrl";
 import {
-  DEFAULT_HEADER_THEME,
+  defaultHeaderThemeFor,
   type SduiLayoutPayload,
   type SduiScreen,
   type SduiVertical,
@@ -190,7 +190,7 @@ export function withBanner(
 ): SduiLayoutPayload {
   const base: SduiLayoutPayload = layout ?? {
     schema_version: "1.2",
-    header_theme: { ...DEFAULT_HEADER_THEME },
+    header_theme: defaultHeaderThemeFor(surface.vertical),
     widgets: [],
   };
   const widget = bannerWidget(surface, draft, 1);

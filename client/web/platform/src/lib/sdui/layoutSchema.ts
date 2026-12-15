@@ -249,6 +249,26 @@ export const DEFAULT_HEADER_THEME: SduiHeaderTheme = {
   status_bar_style: "light",
 };
 
+/**
+ * The built-in header each surface actually paints with no document published, so a first publish
+ * starts from what the customer app already shows: the blue hub on Home, and the Mart / Pharma
+ * brand band (with its white search pill) on those sub-apps. Publishing a Mart banner therefore
+ * leaves the Mart header looking as it did instead of repainting it with Home's blue.
+ * Food publishes its own document today, so its default stays the Home one.
+ */
+export const SURFACE_DEFAULT_HEADER_THEMES: Record<SduiVertical, SduiHeaderTheme> = {
+  home: DEFAULT_HEADER_THEME,
+  mart: { background_hex: "#FFC107", search_bar_bg_hex: "#FFFFFF", status_bar_style: "dark" },
+  food: DEFAULT_HEADER_THEME,
+  pharma: { background_hex: "#14B8A6", search_bar_bg_hex: "#FFFFFF", status_bar_style: "dark" },
+};
+
+/** The pre-publish header theme for a surface (an unknown vertical gets the Home hub default). */
+export function defaultHeaderThemeFor(vertical: string): SduiHeaderTheme {
+  const theme = SURFACE_DEFAULT_HEADER_THEMES[vertical as SduiVertical];
+  return { ...(theme ?? DEFAULT_HEADER_THEME) };
+}
+
 export interface LayoutIssue {
   path: string;
   message: string;
