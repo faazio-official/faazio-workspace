@@ -39,8 +39,12 @@ Cloudflare 5xx / Render cold-start / timeout cannot kill a still-valid session:
 
 - **Transient** — network error, 5 s timeout, `502/503/504` (or any non-`401/400`): the nextjs
   routes (`me`, `refresh`, `gateway/[...path]`) **keep the cookies** and return `503`; the client
-  retries once (1 s) for data calls and up to 3× with backoff (1/3/8 s) on session restore,
-  showing a "Reconnecting…" gate instead of the login screen.
+  retries data calls once (1 s), and on session restore retries **indefinitely** with capped backoff
+  (1 s, 3 s, 8 s, then every 30 s) while showing the "Reconnecting…" gate — a transient outage never
+  forces `signed-out` and never shows the login page. Once a session restores, boot hydration
+  (`hydrateFromGateway()`) also retries every 30 s until at least one slice lands, so boards fill in
+  on their own when the gateway returns. On `/login` the "Restoring your session…" skeleton is capped
+  at ~3 s, after which the sign-in form (with its diagnostic banner) paints instead of holding.
 - **Terminal** — only gateway `401 invalid_refresh` / `400`: the refresh truly died, so the route
   clears both cookies and the user re-signs-in at `/login`.
 
@@ -283,7 +287,7 @@ forever, but a leaked/abandoned family still dies. Policy lives in
 |---|---|---|---|
 | Access | 15 min | JWT `exp` | proxy mounts a silent refresh, never a login wall |
 | Idle (sliding) | 30 d | `expires_at` | reset on every rotation; lapsed → `401 session_expired_idle`, **this device only** |
-| Absolute (hard cap) | 180 d | `absolute_expires_at` | set at login, **never** extended; hit → `401 session_expired_absolute`, family revoked |
+| Absolute (hard cap) | 365 d | `absolute_expires_at` | set at login, **never** extended; hit → `401 session_expired_absolute`, family revoked |
 | Reuse grace | 30 s | `reuse_grace_until` | replay *inside* → idempotent sibling (`PORTAL_REFRESH_GRACE`, `X-Refresh-Reused`); replay *after* → `401 invalid_refresh_reuse`, family revoked |
 
 Rotation consumes the presented row atomically (`used_at`, `reuse_grace_until=now+30s`,
@@ -297,7 +301,7 @@ Operationally relevant:
 
 - A `PORTAL_REFRESH_GRACE` audit event is **expected** under concurrent refresh (two tabs, a retry
   racing a proxy rotation) — it is not an incident. A `PORTAL_REFRESH_REUSE` after the grace window,
-  or a `session_expired_absolute` at exactly ~180 d from login, is the signal to look closer.
+  or a `session_expired_absolute` at exactly ~365 d from login, is the signal to look closer.
 - The sweeper (P4.1 backlog) deletes `portal_sessions` where `revoked_at < now() - 7d OR
   absolute_expires_at < now() - 7d`, so `absolute_expires_at` sportingly serves as the GC index
   (`portal_sessions_absolute_idx`).

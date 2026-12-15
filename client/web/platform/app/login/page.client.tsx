@@ -58,6 +58,11 @@ function diagnosticCopy(status: PortalStatus): Diagnostic | null {
 
 const NEXT_KEY = "faazio.next";
 
+/** How long the "Restoring your session..." skeleton may hold before the form paints instead.
+ *  `restorePortalSession()` can take ~10 s (two `/me` attempts with 5 s upstream timeouts), and a
+ *  returning seller must never sit on a skeleton with no form and no error. */
+const RESTORE_SKELETON_CAP_MS = 3000;
+
 /** The seller app is seller-only. A rejected role sees the same copy as a bad password so the app
  *  never reveals that the credentials were valid-but-admin. */
 const INVALID_CREDENTIALS = "Invalid email or password.";
@@ -260,8 +265,20 @@ function LoginPage() {
   // it resolves ("unknown") — and while the redirect effect below is navigating away — hold a branded
   // loading state instead of painting the form, so a signed-in user never sees a login flash. A
   // genuine "signed-out" (or "reconnecting", which the RemoteStatus banner/offline state covers)
-  // shows the form so a truly logged-out user is never stuck behind a skeleton.
-  const restoringSession = !hydrated || (session === null && sessionStatus === "unknown");
+  // shows the form so a truly logged-out user is never stuck behind a skeleton. The hold is capped:
+  // a slow or dead gateway paints the form (with the diagnostic banner) after a few seconds, and the
+  // redirect effect still bounces a signed-in user to their console the moment restore lands.
+  const restorePending = !hydrated || (session === null && sessionStatus === "unknown");
+  const [restoreTimedOut, setRestoreTimedOut] = useState(false);
+  useEffect(() => {
+    if (!restorePending) {
+      setRestoreTimedOut(false);
+      return;
+    }
+    const timer = setTimeout(() => setRestoreTimedOut(true), RESTORE_SKELETON_CAP_MS);
+    return () => clearTimeout(timer);
+  }, [restorePending]);
+  const restoringSession = restorePending && !restoreTimedOut;
   // A live session must never see the form — except in `?mode=add`, where the form is the point.
   // `submit()` sets the session and the redirect effect then navigates away; if that navigation is
   // ever a no-op (e.g. `next` resolved back to /login) the user would sit on a form they already

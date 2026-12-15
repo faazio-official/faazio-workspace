@@ -26,7 +26,9 @@ const (
 	RefreshIdleTTL = 30 * 24 * time.Hour
 	// RefreshAbsoluteTTL is the hard cap of a refresh family. It is set once at login and never
 	// extended on rotation, so an abandoned/stolen family dies even if it keeps getting reused.
-	RefreshAbsoluteTTL = 180 * 24 * time.Hour
+	// One year mirrors the GCP pattern: roster security comes from rotation, reuse detection, family
+	// revoke and the 30-day sliding idle — not from a short absolute cap.
+	RefreshAbsoluteTTL = 365 * 24 * time.Hour
 	// ReuseGrace is how long a just-rotated token stays idempotent: a concurrent refresh racing on
 	// the same token within this window is a grace-accept, not theft. Tunable 10-60s.
 	ReuseGrace    = 30 * time.Second

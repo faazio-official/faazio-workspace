@@ -15,11 +15,25 @@ import { PortalAutoRefresh, revalidatePortal } from "@/lib/api/revalidate";
 import { notifyAuthResolved } from "@/lib/appContext";
 import { armVisibilityRefresh } from "@/lib/portal/auth";
 import { useDeploymentWatch } from "@/lib/portal/appVersion";
-import { usePortalStore } from "@/lib/api/store";
+import { remoteConfigured } from "@/lib/config";
 
 // Transient gateway failures (cold start / Cloudflare blip) never log the user out: the refresh
-// cookie is still valid, so keep retrying with backoff before ever showing the login gate.
+// cookie is still valid, so keep retrying — 1 s, 3 s, 8 s, then every 30 s — for as long as the
+// gateway is unreachable. Only a terminal `signed-out` (the gateway cleared the cookie) ends the
+// loop; an outage must never become a login wall.
 const TRANSIENT_BACKOFF_MS = [1000, 3000, 8000];
+const TRANSIENT_RETRY_CAP_MS = 30_000;
+// A signed-in boot whose hydration found nothing (the gateway was still coming back) retries the
+// same sweep on this cadence until at least one slice lands, so boards fill in on their own.
+const HYDRATE_RETRY_MS = 30_000;
+
+function retryDelay(attempt: number, capMs: number): number {
+  return TRANSIENT_BACKOFF_MS[attempt] ?? capMs;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => new QueryClient());
@@ -37,26 +51,23 @@ export function Providers({ children }: { children: ReactNode }) {
         const result = await restoreSession();
         if (cancelled) return;
         if (result.status === "signed-in") {
-          await hydrateFromGateway();
-          // A signed-in seller's `/login` redirects to `/seller/*` right away; the native shell
-          // keeps its layer-2 splash until that route paints (dropping it here would expose the
-          // portal's loading skeleton for a frame). No auth-resolved signal is needed.
-          return;
+          // A signed-in boot must end with data on the boards: keep re-hydrating until the gateway
+          // answers (a blip during restore must not leave empty boards until a write/resume event).
+          for (let hydrateAttempt = 0; ; hydrateAttempt += 1) {
+            if (await hydrateFromGateway()) return;
+            if (cancelled || !remoteConfigured()) return;
+            await sleep(retryDelay(hydrateAttempt, HYDRATE_RETRY_MS));
+            if (cancelled) return;
+          }
         }
         if (result.status === "signed-out") {
           notifyAuthResolved();
           return;
         }
-        if (attempt >= TRANSIENT_BACKOFF_MS.length) {
-          // The gateway is still unreachable — surface the sign-in gate rather than retry forever.
-          usePortalStore.getState().set(() => ({
-            session: null,
-            sessionStatus: "signed-out",
-          }));
-          notifyAuthResolved();
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, TRANSIENT_BACKOFF_MS[attempt]));
+        // Transient: the refresh cookie is still valid (`sessionStatus: "reconnecting"`). Keep
+        // retrying with capped backoff — never force a sign-out the gateway did not ask for.
+        await sleep(retryDelay(attempt, TRANSIENT_RETRY_CAP_MS));
+        if (cancelled) return;
       }
     })();
     const detachVisibility = armVisibilityRefresh(() => {

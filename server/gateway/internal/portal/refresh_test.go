@@ -16,8 +16,8 @@ func TestSessionLifetimeConstants(t *testing.T) {
 	if RefreshIdleTTL != 30*24*time.Hour {
 		t.Fatalf("RefreshIdleTTL = %v, want 30d (sliding)", RefreshIdleTTL)
 	}
-	if RefreshAbsoluteTTL != 180*24*time.Hour {
-		t.Fatalf("RefreshAbsoluteTTL = %v, want 180d (hard cap)", RefreshAbsoluteTTL)
+	if RefreshAbsoluteTTL != 365*24*time.Hour {
+		t.Fatalf("RefreshAbsoluteTTL = %v, want 365d (hard cap)", RefreshAbsoluteTTL)
 	}
 	if ReuseGrace < 10*time.Second || ReuseGrace > 60*time.Second {
 		t.Fatalf("ReuseGrace = %v, want the tunable 10-60s band", ReuseGrace)

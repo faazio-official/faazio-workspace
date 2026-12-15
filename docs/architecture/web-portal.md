@@ -858,7 +858,7 @@ browser                        Next.js route handlers                 Go gateway
   PCs), and every rotation route (`me`/`refresh`/`gateway/[...path]`) preserves that choice.
 - **Session lifetimes (GCP model, `0038`)** — refresh families behave like `accounts.google.com`
   sessions: a 15-minute access token, a **30-day sliding idle** (`refresh`/`me` rotate on every
-  request that touches the gateway), a **hard 180-day absolute cap** set once at login and never
+  request that touches the gateway), a **hard 365-day absolute cap** set once at login and never
   extended (an abandoned family dies even when a thief keeps refreshing it), and a **30-second
   reuse grace** that makes a concurrent two-tab / gateway-proxy rotation idempotent instead of a
   "theft". `rotated_to_hash` links each rotation to its child, so a replayed token inside the grace
@@ -870,7 +870,7 @@ browser                        Next.js route handlers                 Go gateway
   |---|---|---|
   | Access | 15 min | HS256 JWT, `jti` denylisted on logout |
   | Idle (sliding) | 30 d | reset on every rotation |
-  | Absolute (hard cap) | 180 d | fixed at login, never extended |
+  | Absolute (hard cap) | 365 d | fixed at login, never extended |
   | Reuse grace | 30 s | tunable 10–60 s; replay inside = idempotent, after = theft |
 - **Transient vs terminal refresh** — `refreshTokens()` (in `src/lib/portal/server.ts`) classifies
   every refresh failure: only gateway `401`/`400` are `terminal` (the refresh really died → the
@@ -881,7 +881,10 @@ browser                        Next.js route handlers                 Go gateway
 - **Client restore semantics** — `restorePortalSession()` returns `ok | transient | signed_out`.
   On a transient the client (a) does not clobber a live session, (b) shows a "Reconnecting…" gate
   (`RoleGate`, driven by the store's `sessionStatus`) instead of the login prompt, and (c) retries
-  with backoff (`providers.tsx`: 1 s / 3 s / 8 s). `src/lib/api/http.ts` also retries a single
+  indefinitely with capped backoff (`providers.tsx`: 1 s / 3 s / 8 s, then every 30 s) — a transient
+  outage never forces `signed-out`; only a terminal `signed_out` verdict does. Once signed in, boot
+  hydration (`hydrateFromGateway()`) retries every 30 s until at least one slice lands.
+  `src/lib/api/http.ts` also retries a single
   `503` request once after 1 s (throttled "Reconnecting…" toast) before throwing. `session` is
   still never persisted.
 - **Single-flight rotation (P3.1)** — `refreshTokensSingleflight()` in `src/lib/portal/server.ts`
