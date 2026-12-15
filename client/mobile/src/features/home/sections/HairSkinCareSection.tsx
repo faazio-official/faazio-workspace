@@ -29,6 +29,7 @@ function HairSkinCareSection({
   onOpenFoodCategory,
   onOpenCategoryDrillIn,
   onOpenSectionList,
+  onOpenStoreList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -51,6 +52,7 @@ function HairSkinCareSection({
             onOpenFoodCategory,
             onOpenCategoryDrillIn,
             onOpenSectionList,
+            onOpenStoreList,
           }),
         )}
       />

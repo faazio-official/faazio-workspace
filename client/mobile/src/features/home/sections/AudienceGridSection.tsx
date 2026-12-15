@@ -28,6 +28,7 @@ function AudienceGridSection({
   onOpenFoodCategory,
   onOpenCategoryDrillIn,
   onOpenSectionList,
+  onOpenStoreList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -50,6 +51,7 @@ function AudienceGridSection({
             onOpenFoodCategory,
             onOpenCategoryDrillIn,
             onOpenSectionList,
+            onOpenStoreList,
           }),
         )}
       />

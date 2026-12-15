@@ -64,6 +64,7 @@ function DishRailSection({
   onOpenFoodCategory,
   onOpenCategoryDrillIn,
   onOpenSectionList,
+  onOpenStoreList,
   onProductClick,
   quantityOf,
   onAddToCart,
@@ -116,6 +117,7 @@ function DishRailSection({
             onOpenFoodCategory,
             onOpenCategoryDrillIn,
             onOpenSectionList,
+            onOpenStoreList,
           }),
         )}
       />

@@ -41,7 +41,7 @@ import {
   expandedHeaderH,
 } from '@/features/home/hubHeader';
 import type { MainTabParamList, RootStackParamList } from '@/navigation/types';
-import type { SeeAllSectionList } from '@/lib/sduiSeeAll';
+import type { SeeAllSectionList, SeeAllStoreList } from '@/lib/sduiSeeAll';
 import type { SubAppId } from '@/state/uiStore';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import FaazioCoinButton from '@/components/shared/FaazioCoinButton';
@@ -289,6 +289,18 @@ export function HomeTabScreen({ navigation }: Props) {
         productIds: list.productIds,
         dishIds: list.dishIds,
         sectionId: list.sectionId,
+        title: list.title,
+        vertical: list.vertical,
+      }),
+    [navigation],
+  );
+
+  /** A store rail's CTA opens its own venue list (never re-opens the sub-app it sits on). */
+  const handleOpenStoreList = useCallback(
+    (list: SeeAllStoreList) =>
+      navigation.navigate('DealsLanding', {
+        mode: 'storeList',
+        storeIds: list.storeIds,
         title: list.title,
         vertical: list.vertical,
       }),
@@ -556,6 +568,7 @@ export function HomeTabScreen({ navigation }: Props) {
           onOpenFoodCategory={handleOpenFoodCategory}
           onOpenCategoryDrillIn={handleOpenCategoryDrillIn}
           onOpenSectionList={handleOpenSectionList}
+          onOpenStoreList={handleOpenStoreList}
           onOpenYou={handleOpenYou}
           onCoupon={handleCoupon}
           scrollY={scrollY}
