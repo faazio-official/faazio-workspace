@@ -77,8 +77,9 @@ func normalizeIndianPhone(raw string) string {
 }
 
 // phoneMatchKey is the trailing-10-digit identity the database lookups compare: the same expression as
-// the sellers_phone_active_uniq index (right(regexp_replace(phone, '\D', '', 'g'), 10)), so a lookup by
-// key can use that index. It returns "" when the value holds fewer than 10 digits.
+// the stores_phone_active_uniq index (right(regexp_replace(phone, '\D', '', 'g'), 10)) and the plain
+// sellers_phone_digits_idx on the owner phone (0233), so a lookup by key can use either index. It
+// returns "" when the value holds fewer than 10 digits.
 func phoneMatchKey(raw string) string {
 	digits := phoneDigits(raw)
 	if len(digits) < 10 {

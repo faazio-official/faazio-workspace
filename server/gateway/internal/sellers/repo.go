@@ -1023,18 +1023,6 @@ const conflictColumns = `seller_id, owner_name, coalesce(phone,''), status::text
 	           order by st.created_at limit 1), owner_name)`
 
 // FindConflictByEmail returns the row that owns a lower-cased contact email in ANY status, for the
-// 409 seller_contact_email_lower_uniq (0068) raises after the duplicate guard answered "no": that
-// index is a full index, so it also covers PENDING_DELETION and REJECTED, which the duplicate guard
-// and the two promote matchers never read.
-func (r *Repo) FindConflictByEmail(ctx context.Context, email string) (ExistingApplication, bool, error) {
-	mail := strings.ToLower(strings.TrimSpace(email))
-	if mail == "" {
-		return ExistingApplication{}, false, nil
-	}
-	return r.findConflict(ctx, `lower(contact_email) = $1`, mail, "email")
-}
-
-// FindConflictByEmail returns the row that owns a lower-cased contact email in ANY status, for the
 // 409 sellers_contact_email_lower_uniq (0068) raises after the guard answered "no":
 // sellers_contact_email_lower_uniq is a full index, so it also covers PENDING_DELETION and REJECTED,
 // which the duplicate guard and the two promote matchers never read.
