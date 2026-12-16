@@ -1640,20 +1640,20 @@ function SellerMenus() {
           <div className="flex gap-2">
             <div className="flex-1">
               <TextField
-                label="Price (₹)"
-                type="number"
-                value={form.price}
-                onChange={(v) => setForm({ ...form, price: v })}
-                placeholder="240"
-              />
-            </div>
-            <div className="flex-1">
-              <TextField
                 label="MRP (₹, optional)"
                 type="number"
                 value={form.mrp}
                 onChange={(v) => setForm({ ...form, mrp: v })}
                 placeholder="No offer"
+              />
+            </div>
+            <div className="flex-1">
+              <TextField
+                label="Price (₹)"
+                type="number"
+                value={form.price}
+                onChange={(v) => setForm({ ...form, price: v })}
+                placeholder="240"
               />
             </div>
           </div>

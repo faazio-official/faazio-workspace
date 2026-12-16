@@ -499,6 +499,7 @@ export default function EditProduct() {
             sizeChips={(product.packSizeSpecs as string[] | undefined) ?? []}
             removable={packRows.length > 1}
             showErrors={showErrors}
+            mrpFirst
           />
         </Section>
 
