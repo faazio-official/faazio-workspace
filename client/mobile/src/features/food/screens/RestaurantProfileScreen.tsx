@@ -40,6 +40,7 @@ import MenuItemRow from '../components/MenuItemRow';
 import MenuJumpSheet from '../components/MenuJumpSheet';
 import SectorCartPill from '@/components/shared/SectorCartPill';
 import AddonPickerSheet from '../components/AddonPickerSheet';
+import DishOptionsSheet, { type DishOptionsSelection } from '../components/DishOptionsSheet';
 import { gateway, type DishAddon } from '@/services/api/GatewayClient';
 import type { AddonSelection } from '@/services/quickAdd';
 import { foodTheme } from '../constants/theme';
@@ -73,6 +74,7 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
   useStoreStatus([restaurant.id]);
   const insets = useSafeAreaInsets();
   const [picker, setPicker] = useState<{ dish: SpecialDish; addons: DishAddon[] } | null>(null);
+  const [optionDish, setOptionDish] = useState<SpecialDish | null>(null);
   const [menuSheetOpen, setMenuSheetOpen] = useState(false);
   const [addonLoadingId, setAddonLoadingId] = useState<string | null>(null);
 
@@ -225,6 +227,10 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
 
   const handleAdd = useCallback(
     async (dish: SpecialDish) => {
+      if ((dish.variantGroups?.length ?? 0) + (dish.modifierGroups?.length ?? 0) > 0) {
+        setOptionDish(dish);
+        return;
+      }
       if (addonLoadingId === dish.id) return;
       setAddonLoadingId(dish.id);
       try {
@@ -267,6 +273,25 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
       setPicker(null);
     },
     [addToCart, picker, restaurant.id],
+  );
+
+  const confirmDishOptions = useCallback(
+    (selection: DishOptionsSelection) => {
+      if (!optionDish) return;
+      void addToCart(
+        optionDish.id,
+        optionDish.dishName,
+        optionDish.price,
+        'dining',
+        restaurant.id,
+        undefined,
+        selection.priceDelta,
+        selection.summary || undefined,
+        { app: 'FOOD', storeId: restaurant.id },
+      );
+      setOptionDish(null);
+    },
+    [addToCart, optionDish, restaurant.id],
   );
 
   const dishQuantity = useCallback((id: string) => {
@@ -591,6 +616,16 @@ export function RestaurantProfileScreen({ navigation, route }: Props) {
         addons={picker?.addons ?? []}
         onClose={() => setPicker(null)}
         onConfirm={confirmAddons}
+      />
+
+      <DishOptionsSheet
+        visible={optionDish !== null}
+        dishName={optionDish ? localizedDishName(optionDish, language) : ''}
+        basePrice={optionDish?.price ?? 0}
+        variantGroups={optionDish?.variantGroups ?? []}
+        modifierGroups={optionDish?.modifierGroups ?? []}
+        onClose={() => setOptionDish(null)}
+        onConfirm={confirmDishOptions}
       />
 
     </View>

@@ -109,6 +109,8 @@ func (h *Handler) Register(r chi.Router) {
 	// clients that still ask for the legacy vendor-shaped path.
 	r.Get("/stores/{id}/menu", h.menu)
 	r.Get("/venues/{id}/menu", h.menu)
+	r.Get("/stores/{id}/menu/{dishId}/options", h.dishOptions)
+	r.Get("/venues/{id}/menu/{dishId}/options", h.dishOptions)
 	// Public pause projection (0199): a shopper's cart/PDP asks whether the shop in front of them is
 	// still taking orders, without downloading a store row or a catalogue. Conditional on its ETag, so
 	// a screen polling it every 20s pays a bodyless 304 while nothing moves.
@@ -131,6 +133,11 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/seller/menus/{venueId}/{dishId}", h.upsertMenu)
 		g.Put("/seller/menus/{venueId}/{dishId}/status", h.setMenuStatus)
 		g.Delete("/seller/menus/{venueId}/{dishId}", h.deleteMenu)
+		g.Get("/seller/menu-sections", h.storeSections)
+		g.Post("/seller/menu-sections", h.saveStoreSection)
+		g.Put("/seller/menu-sections/{sectionId}", h.saveStoreSection)
+		g.Delete("/seller/menu-sections/{sectionId}", h.deleteStoreSection)
+		g.Get("/seller/menu-presets", h.menuPresets)
 	})
 }
 
@@ -1329,6 +1336,11 @@ type menuRequest struct {
 	Description   string   `json:"description"`
 	SectionID     string   `json:"sectionId"`
 	SubCategoryID string   `json:"subCategoryId"`
+	// StoreSectionID places the dish under the shop's own storefront section. Empty clears it.
+	StoreSectionID string `json:"storeSectionId"`
+	// VariantGroups / ModifierGroups replace the dish's groups when present; null leaves them alone.
+	VariantGroups  *[]contracts.DishOptionGroup `json:"variantGroups"`
+	ModifierGroups *[]contracts.DishOptionGroup `json:"modifierGroups"`
 	DietaryType   string   `json:"dietaryType"`
 	Price         int64    `json:"price"`
 	MRP           *int64   `json:"mrp"`
@@ -1431,6 +1443,14 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "Tamil fields accept Tamil letters only")
 		return
 	}
+	if req.VariantGroups != nil && !validOptionGroups(*req.VariantGroups, "variant") {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_dish_options", "variant groups need a name and options; min must not exceed max")
+		return
+	}
+	if req.ModifierGroups != nil && !validOptionGroups(*req.ModifierGroups, "modifier") {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_dish_options", "modifier groups need a name and options; min must not exceed max")
+		return
+	}
 	if req.DietaryType != "" && req.DietaryType != "VEG" && req.DietaryType != "NON_VEG" && req.DietaryType != "EGG" {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "dietaryType must be VEG, NON_VEG or EGG")
 		return
@@ -1519,11 +1539,18 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 		ImageKey: imageKey, ImageAssetID: imageAssetID,
 		AttributeOptionIDs: req.AttributeOptionIDs,
 		AvailabilitySlots:  slotsValue(slots),
+		StoreSectionID:     strings.TrimSpace(req.StoreSectionID),
+		VariantGroups:      optionGroupsValue(req.VariantGroups),
+		ModifierGroups:     optionGroupsValue(req.ModifierGroups),
 	}, sellerID, all, req.InStock)
 	if err != nil {
 		if errors.Is(err, ErrInvalidMenuAttribute) {
 			httpx.Fail(w, http.StatusBadRequest, "invalid_attribute",
 				"one or more attribute tags do not belong to this dish's sub-category")
+			return
+		}
+		if errors.Is(err, ErrInvalidDishOption) {
+			httpx.Fail(w, http.StatusBadRequest, "invalid_dish_options", "invalid variant or modifier group")
 			return
 		}
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
@@ -1536,6 +1563,196 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 	h.cache.Del(r.Context(), cache.Menu(req.VenueID))
 	h.log(r, "directory.menus", "MENU_UPSERT", req.VenueID+":"+req.DishID)
 	httpx.JSON(w, http.StatusOK, m)
+}
+
+func optionGroupsValue(groups *[]contracts.DishOptionGroup) []contracts.DishOptionGroup {
+	if groups == nil {
+		return nil
+	}
+	return *groups
+}
+
+// validOptionGroups enforces the group contract at the API boundary: trimmed names/labels within
+// 80 bytes, at least one option, min ≤ max ≤ option count, and variants requiring min ≥ 1.
+func validOptionGroups(groups []contracts.DishOptionGroup, kind string) bool {
+	for _, g := range groups {
+		name := strings.TrimSpace(g.Name)
+		if len([]byte(name)) < 1 || len([]byte(name)) > 80 || len(g.Options) == 0 {
+			return false
+		}
+		minSel, maxSel := g.MinSelect, g.MaxSelect
+		if kind == "variant" && minSel < 1 {
+			minSel = 1
+		}
+		if kind == "modifier" && minSel < 0 {
+			minSel = 0
+		}
+		if maxSel < minSel || minSel > len(g.Options) {
+			return false
+		}
+		for _, o := range g.Options {
+			label := strings.TrimSpace(o.Label)
+			if len([]byte(label)) < 1 || len([]byte(label)) > 80 {
+				return false
+			}
+			if len([]byte(strings.TrimSpace(o.LabelTa))) > 80 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type storeSectionRequest struct {
+	SectionID string `json:"sectionId"`
+	StoreID   string `json:"storeId"`
+	Name      string `json:"name"`
+	NameTa    string `json:"nameTa"`
+	SortOrder int    `json:"sortOrder"`
+	IsActive  *bool  `json:"isActive"`
+}
+
+func (h *Handler) storeSections(w http.ResponseWriter, r *http.Request) {
+	venueID := strings.TrimSpace(r.URL.Query().Get("venueId"))
+	if venueID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "venueId is required")
+		return
+	}
+	_, _, ok, err := h.menuOwner(r, venueID, "")
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
+		return
+	}
+	list, err := h.repo.StoreMenuSections(r.Context(), venueID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, list)
+}
+
+func (h *Handler) saveStoreSection(w http.ResponseWriter, r *http.Request) {
+	var req storeSectionRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	if p := chi.URLParam(r, "sectionId"); p != "" {
+		req.SectionID = p
+	}
+	req.StoreID = strings.TrimSpace(req.StoreID)
+	if req.StoreID == "" {
+		req.StoreID = strings.TrimSpace(r.URL.Query().Get("venueId"))
+	}
+	if req.StoreID == "" || strings.TrimSpace(req.Name) == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId and name are required")
+		return
+	}
+	if len([]byte(strings.TrimSpace(req.Name))) > 80 || len([]byte(strings.TrimSpace(req.NameTa))) > 80 || !validTamilOpt(&req.NameTa, 80) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "section name is invalid")
+		return
+	}
+	sellerID, all, ok, err := h.menuOwner(r, req.StoreID, "")
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
+		return
+	}
+	if !h.requireSetupComplete(w, r, sellerID) {
+		return
+	}
+	_ = all
+	if req.IsActive == nil {
+		t := true
+		req.IsActive = &t
+	}
+	saved, err := h.repo.UpsertStoreMenuSection(r.Context(), contracts.StoreMenuSection{
+		SectionID: strings.TrimSpace(req.SectionID), StoreID: req.StoreID, Name: req.Name,
+		NameTa: req.NameTa, SortOrder: req.SortOrder, IsActive: *req.IsActive,
+	})
+	if err != nil {
+		if errors.Is(err, ErrInvalidStoreSection) {
+			httpx.Fail(w, http.StatusBadRequest, "invalid_section", "section name is invalid or belongs to another store")
+			return
+		}
+		if pgErr, ok := err.(*pgconn.PgError); ok && pgErr.Code == "23505" {
+			httpx.Fail(w, http.StatusConflict, "duplicate_section", "a section with that name already exists")
+			return
+		}
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	h.cache.Del(r.Context(), cache.Menu(req.StoreID))
+	httpx.JSON(w, http.StatusOK, saved)
+}
+
+func (h *Handler) deleteStoreSection(w http.ResponseWriter, r *http.Request) {
+	venueID := strings.TrimSpace(r.URL.Query().Get("venueId"))
+	sectionID := chi.URLParam(r, "sectionId")
+	if venueID == "" || sectionID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "venueId and sectionId are required")
+		return
+	}
+	_, _, ok, err := h.menuOwner(r, venueID, "")
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
+		return
+	}
+	deleted, err := h.repo.DeleteStoreMenuSection(r.Context(), venueID, sectionID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !deleted {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "section not found")
+		return
+	}
+	h.cache.Del(r.Context(), cache.Menu(venueID))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) menuPresets(w http.ResponseWriter, r *http.Request) {
+	sub := strings.TrimSpace(r.URL.Query().Get("subCategoryId"))
+	if sub == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "subCategoryId is required")
+		return
+	}
+	presets, err := h.repo.MenuPresets(r.Context(), sub)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, presets)
+}
+
+func (h *Handler) dishOptions(w http.ResponseWriter, r *http.Request) {
+	venueID := chi.URLParam(r, "id")
+	dishID := chi.URLParam(r, "dishId")
+	if venueID == "" || dishID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "store and dish are required")
+		return
+	}
+	variants, modifiers, found, err := h.repo.DishOptions(r.Context(), venueID, dishID)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "dish not found")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"variantGroups": variants, "modifierGroups": modifiers})
 }
 
 // slugDishID derives a readable, URL-safe dish id from the dish name, suffixed with a short hash so

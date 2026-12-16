@@ -34,6 +34,10 @@ function toSpecialDish(dish: MenuDish, restaurantId: string, restaurantName: str
     // The seller's stock toggle travels with the dish: a sold-out row stays on the menu and shows
     // "Sold out" instead of an Add the kitchen cannot honour.
     inStock: dish.inStock !== false,
+    ...(dish.storeSectionId ? { storeSectionId: dish.storeSectionId } : {}),
+    ...(dish.storeSectionName ? { storeSectionName: dish.storeSectionName } : {}),
+    ...(dish.variantGroups?.length ? { variantGroups: dish.variantGroups } : {}),
+    ...(dish.modifierGroups?.length ? { modifierGroups: dish.modifierGroups } : {}),
     ...availabilityFields(dish),
   };
 }

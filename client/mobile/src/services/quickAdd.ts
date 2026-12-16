@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { AppBrand, ProductVariant } from '@data/types';
+import type { AppBrand, DishOptionGroup, ProductVariant } from '@data/types';
+import type { DishOptionsSelection } from '@/features/food/components/DishOptionsSheet';
 import { gateway, type DishAddon } from '@/services/api/GatewayClient';
 import { useCartStore } from '@/state/cartStore';
 import { navigationRef } from '@/navigation/navigationRef';
@@ -39,11 +40,19 @@ interface VariantPrompt {
   variants: ProductVariant[];
 }
 
+interface DishOptionsPrompt {
+  item: QuickAddInput;
+  variantGroups: DishOptionGroup[];
+  modifierGroups: DishOptionGroup[];
+}
+
 interface QuickAddState {
   addonPrompt: AddonPrompt | null;
   variantPrompt: VariantPrompt | null;
+  dishOptionsPrompt: DishOptionsPrompt | null;
   setAddonPrompt: (prompt: AddonPrompt | null) => void;
   setVariantPrompt: (prompt: VariantPrompt | null) => void;
+  setDishOptionsPrompt: (prompt: DishOptionsPrompt | null) => void;
 }
 
 /**
@@ -53,8 +62,10 @@ interface QuickAddState {
 export const useQuickAddStore = create<QuickAddState>((set) => ({
   addonPrompt: null,
   variantPrompt: null,
+  dishOptionsPrompt: null,
   setAddonPrompt: (addonPrompt) => set({ addonPrompt }),
   setVariantPrompt: (variantPrompt) => set({ variantPrompt }),
+  setDishOptionsPrompt: (dishOptionsPrompt) => set({ dishOptionsPrompt }),
 }));
 
 const cartVertical = (app?: AppBrand): 'FOOD' | 'MART' | 'PHARMA' | undefined =>
@@ -146,6 +157,17 @@ export async function requestQuickAdd(item: QuickAddInput): Promise<void> {
     return;
   }
   if (item.app === 'FOOD' && storeId) {
+    const options = await gateway
+      .getDishOptions(storeId, item.id)
+      .catch(() => ({ variantGroups: [] as DishOptionGroup[], modifierGroups: [] as DishOptionGroup[] }));
+    if (options.variantGroups.length > 0 || options.modifierGroups.length > 0) {
+      useQuickAddStore.getState().setDishOptionsPrompt({
+        item: { ...item, storeId },
+        variantGroups: options.variantGroups,
+        modifierGroups: options.modifierGroups,
+      });
+      return;
+    }
     const addons = await gateway.getDishAddons(storeId, item.id).catch(() => [] as DishAddon[]);
     if (addons.length > 0) {
       useQuickAddStore.getState().setAddonPrompt({ item: { ...item, storeId }, addons });
@@ -196,6 +218,17 @@ export function confirmAddons(selected: AddonSelection[]): void {
     summary: selected
       .map((l) => (l.quantity > 1 ? `${l.addon.name} ×${l.quantity}` : l.addon.name))
       .join(', '),
+  });
+}
+
+/** Sheet confirmation for seller-defined variant/modifier groups (0234). */
+export function confirmDishOptions(selection: DishOptionsSelection): void {
+  const prompt = useQuickAddStore.getState().dishOptionsPrompt;
+  if (!prompt) return;
+  useQuickAddStore.getState().setDishOptionsPrompt(null);
+  commit(prompt.item, {
+    summary: selection.summary,
+    addonPrice: selection.priceDelta,
   });
 }
 

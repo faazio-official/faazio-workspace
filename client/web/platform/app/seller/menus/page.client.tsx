@@ -49,14 +49,19 @@ import {
   linkAddonToDish,
   listAddons,
   listMenuAddons,
+  listMenuSections,
   setMenuInStock,
   setMenuStatus,
   unlinkAddonFromDish,
   upsertMenu,
   type CategoryRow,
+  type DishOptionGroupDto,
   type MenuAttributeGroup,
   type MenuDto,
+  type StoreMenuSectionDto,
 } from "@/lib/api";
+import { DishOptionsEditor } from "@/components/sellers/DishOptionsEditor";
+import { StoreSectionsEditor } from "@/components/sellers/StoreSectionsEditor";
 import {
   useCategoryTree,
   useMenus,
@@ -103,6 +108,9 @@ interface FormState {
   subCategoryId: string;
   cuisine: string;
   dietaryType: "VEG" | "NON_VEG" | "EGG";
+  storeSectionId: string;
+  variantGroups: DishOptionGroupDto[];
+  modifierGroups: DishOptionGroupDto[];
   price: string;
   mrp: string;
   nameTa: string;
@@ -127,6 +135,9 @@ function emptyForm(): FormState {
     subCategoryId: "",
     cuisine: "",
     dietaryType: "VEG",
+    storeSectionId: "",
+    variantGroups: [],
+    modifierGroups: [],
     price: "",
     mrp: "",
     nameTa: "",
@@ -150,6 +161,9 @@ function toForm(m: MenuItemRecord): FormState {
     subCategoryId: m.subCategoryId ?? "",
     cuisine: m.cuisine ?? "",
     dietaryType: m.dietaryType ?? (m.isVeg === false ? "NON_VEG" : "VEG"),
+    storeSectionId: m.storeSectionId ?? "",
+    variantGroups: m.variantGroups ?? [],
+    modifierGroups: m.modifierGroups ?? [],
     price: String(m.pricePaisa / 100),
     mrp: m.mrpPaisa != null ? String(m.mrpPaisa / 100) : "",
     nameTa: m.nameTa ?? "",
@@ -394,7 +408,20 @@ function SellerMenus() {
   const loading = usePortalLoading();
   const { sections, bySection } = useFoodTaxonomy();
 
-  const [tab, setTab] = useState<"dishes" | "addons">("dishes");
+  const [tab, setTab] = useState<"dishes" | "addons" | "sections">("dishes");
+  const [storeSections, setStoreSections] = useState<StoreMenuSectionDto[]>([]);
+  const loadStoreSections = useCallback(() => {
+    if (!storeId) {
+      setStoreSections([]);
+      return;
+    }
+    listMenuSections(storeId)
+      .then(setStoreSections)
+      .catch(() => setStoreSections([]));
+  }, [storeId]);
+  useEffect(() => {
+    loadStoreSections();
+  }, [loadStoreSections]);
   const [status, setStatus] = useState<ProductStatus | "ALL">("ALL");
   // The board is the seller's own section structure, so a chip narrows it to one section header
   // instead of scrolling past every other one. "ALL" keeps the whole menu.
@@ -653,6 +680,9 @@ function SellerMenus() {
       ...(form.imageFile ? { imageFile: form.imageFile } : {}),
       ...(form.imageFile && form.imageSize ? { imageSize: form.imageSize } : {}),
       attributeOptionIds: attrSelected,
+      storeSectionId: form.storeSectionId || undefined,
+      variantGroups: form.variantGroups,
+      modifierGroups: form.modifierGroups,
       availabilitySlots: form.availabilitySlots,
       // The open dish in the four translated languages (0214). The boxes were filled from the
       // English name by default and every box stays editable; the gateway re-checks each script,
@@ -979,11 +1009,14 @@ function SellerMenus() {
               <Store className="h-4 w-4" />
             </Link>
             <button
-              onClick={tab === "dishes" ? openCreate : () => setTab("addons")}
+              onClick={() => {
+                setTab("dishes");
+                openCreate();
+              }}
               className="flex items-center gap-1 rounded-xl bg-foreground px-3 py-2 text-xs font-semibold text-background"
             >
               <Plus className="h-3.5 w-3.5" />
-              {tab === "dishes" ? "Add dish" : "Add-ons"}
+              Add dish
             </button>
           </>
         }
@@ -994,10 +1027,19 @@ function SellerMenus() {
           tabs={[
             { key: "dishes", label: "Dishes", count: menus.length },
             { key: "addons", label: "Add-ons & Customizations", count: addons.length },
+            { key: "sections", label: "Sections", count: storeSections.length },
           ]}
           value={tab}
           onChange={setTab}
         />
+
+        {tab === "sections" ? (
+          <StoreSectionsEditor
+            venueId={storeId}
+            sections={storeSections}
+            onChanged={loadStoreSections}
+          />
+        ) : null}
 
         {tab === "dishes" ? (
           <>
@@ -1504,6 +1546,47 @@ function SellerMenus() {
               </div>
             </div>
           ) : null}
+
+          {/* Storefront section (seller-owned, 0233) */}
+          <label className="block py-2">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">
+              Storefront section
+            </span>
+            <select
+              value={form.storeSectionId}
+              onChange={(e) => setForm({ ...form, storeSectionId: e.target.value })}
+              className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info md:text-sm"
+            >
+              <option value="">No section</option>
+              {storeSections.map((s) => (
+                <option key={s.sectionId} value={s.sectionId}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Portions & add-on groups (0233) */}
+          <div className="py-2">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">
+              Portions &amp; add-ons
+            </span>
+            <div className="rounded-xl border border-border bg-card p-3">
+              <DishOptionsEditor
+                subCategoryId={form.subCategoryId}
+                isVegDish={form.dietaryType === "VEG"}
+                variants={form.variantGroups}
+                modifiers={form.modifierGroups}
+                onChange={(kind, list) =>
+                  setForm(
+                    kind === "variants"
+                      ? { ...form, variantGroups: list }
+                      : { ...form, modifierGroups: list },
+                  )
+                }
+              />
+            </div>
+          </div>
 
           {/* Cuisine (searchable suggestions) */}
           <label className="block py-2">

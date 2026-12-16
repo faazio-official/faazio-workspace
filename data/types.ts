@@ -461,6 +461,26 @@ export interface DishAttribute {
   nameTa?: string;
 }
 
+/** One choice inside a dish variant or modifier group (0233). `priceDelta` is in paisa. */
+export interface DishOption {
+  id: string;
+  label: string;
+  labelTa?: string;
+  priceDelta: number;
+  isVeg?: boolean;
+  isDefault?: boolean;
+}
+
+/** A dish variant group (Half / Full) or modifier group (extras) with min/max select bounds. */
+export interface DishOptionGroup {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  required?: boolean;
+  options: DishOption[];
+}
+
 /** Food "today's special" dish (owner: features/food). */
 export interface SpecialDish {
   id: string;
@@ -511,6 +531,12 @@ export interface SpecialDish {
   attributeOptionIds?: string[];
   /** The same selection resolved to group + label, for the dish card and detail badges. */
   attributes?: DishAttribute[];
+  /** Seller-owned storefront section (0233); wins over the taxonomy heading when present. */
+  storeSectionId?: string;
+  storeSectionName?: string;
+  /** Portion groups (Half / Full) and paid add-on groups defined by the seller. */
+  variantGroups?: DishOptionGroup[];
+  modifierGroups?: DishOptionGroup[];
   /**
    * The seller's In stock / Out of stock toggle. `false` means the dish stays on the menu but shows
    * a "Sold out" badge and cannot be added — checkout refuses it too.

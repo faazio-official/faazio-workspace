@@ -23,6 +23,7 @@ export function getMenuSections(menu: SpecialDish[]): MenuSection[] {
 
   for (const dish of menu) {
     const title =
+      (dish.storeSectionName ?? '').trim() ||
       (dish.sectionName ?? '').trim() ||
       (dish.subCategoryName ?? '').trim() ||
       (dish.cuisine ?? '').trim();

@@ -76,6 +76,18 @@ export interface SellerShopPhoto {
   url?: string;
 }
 
+/** Mirrors Go `SellerReadiness`. */
+export interface SellerReadiness {
+  setupComplete: boolean;
+  creationReady: boolean;
+  missingFields: string[];
+  missingDocuments: string[];
+  phoneVerified: boolean;
+  targetPhone: string;
+  agreementsSigned: boolean;
+  pendingAgreementSlugs: string[];
+}
+
 /** Mirrors Go `Seller`. */
 export interface SellerAccount {
   sellerId: string;
@@ -128,6 +140,7 @@ export interface SellerAccount {
   storeId?: string;
   showSellerName: boolean;
   showAddress: boolean;
+  shopPhone?: string;
   storeApprovalStatus?: string;
   storeIsLive: boolean;
   vendorCategoryName?: string;
@@ -143,6 +156,9 @@ export interface SellerAccount {
   approvedBy?: string;
   deletionRequestedAt?: string;
   deletionRequestedBy?: string;
+  legalVersionsAccepted?: Record<string, number>;
+  setupCompletedAt?: string;
+  readiness?: SellerReadiness;
 }
 
 /** Mirrors Go `BankAccount`. */
@@ -281,6 +297,7 @@ export interface SellerDetailResponse {
   storeId?: string;
   showSellerName: boolean;
   showAddress: boolean;
+  shopPhone?: string;
   storeApprovalStatus?: string;
   storeIsLive: boolean;
   vendorCategoryName?: string;
@@ -296,6 +313,9 @@ export interface SellerDetailResponse {
   approvedBy?: string;
   deletionRequestedAt?: string;
   deletionRequestedBy?: string;
+  legalVersionsAccepted?: Record<string, number>;
+  setupCompletedAt?: string;
+  readiness?: SellerReadiness;
   bankAccount?: SellerBankAccount;
   kycDocuments: SellerKycDocument[];
   verificationLog: SellerVerificationLog[];
@@ -366,6 +386,6 @@ export interface DuplicateApplicationConflict {
   status: string;
   businessName: string;
   maskedPhone: string;
-  /** The input a duplicate application collided on: "phone", "email" or "both". */
-  matchedField: "phone" | "email" | "both";
+  /** The input a duplicate application collided on: "shop_phone", "email" or "both". */
+  matchedField: "shop_phone" | "email" | "both";
 }
