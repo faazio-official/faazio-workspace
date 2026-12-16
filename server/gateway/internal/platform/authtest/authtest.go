@@ -24,6 +24,7 @@ func Middleware() func(http.Handler) http.Handler {
 				DistrictCode: geo.Normalise(r.Header.Get("X-Dev-District")),
 				SubRole:      strings.ToUpper(strings.TrimSpace(r.Header.Get("X-Dev-Sub-Role"))),
 				Phone:        strings.TrimSpace(r.Header.Get("X-Dev-Phone")),
+				Email:        strings.ToLower(strings.TrimSpace(r.Header.Get("X-Dev-Email"))),
 			}
 			if id.UserID == "" {
 				// Mirror the retired dev-mode default so tests that only care about a resolved

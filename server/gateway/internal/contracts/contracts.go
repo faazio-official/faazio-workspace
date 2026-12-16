@@ -966,6 +966,10 @@ type SellerLogin struct {
 	// ReassignedFromSellerID is the seller that owned the login before a force override moved it to
 	// the requested account and reset its password. Empty on every other outcome.
 	ReassignedFromSellerID string `json:"reassignedFromSellerId,omitempty"`
+	// RelinkedFromSellerID is the EMPTY account shell (0 shops) that owned the login before the
+	// approval re-linked it to the newly approved seller, keeping the merchant's password. Empty on
+	// every other outcome.
+	RelinkedFromSellerID string `json:"relinkedFromSellerId,omitempty"`
 }
 
 // SellerLoginProvisioner auto-creates a scoped SELLER portal credential on approval (implemented by

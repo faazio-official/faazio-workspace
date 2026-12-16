@@ -502,22 +502,39 @@ func (h *Handler) callerSeller(r *http.Request) (Seller, bool, error) {
 		return s, ok, err
 	}
 	phone := strings.TrimSpace(auth.Phone(ctx))
-	if userID == "" || phone == "" {
-		return Seller{}, false, nil
+	if userID != "" && phone != "" {
+		claimed, claimedOK, cerr := h.repo.ClaimByPhone(ctx, userID, phone)
+		if cerr != nil {
+			return Seller{}, false, cerr
+		}
+		if claimedOK {
+			h.log(r, "SELLER_CLAIM", claimed.SellerID, nil, map[string]string{
+				"status": claimed.Status,
+				"source": claimed.Source,
+				"phone":  maskPhone(claimed.ContactPhone),
+			})
+			return claimed, true, nil
+		}
 	}
-	claimed, claimedOK, cerr := h.repo.ClaimByPhone(ctx, userID, phone)
-	if cerr != nil {
-		return Seller{}, false, cerr
+	// A merchant who signed in on the app with an email instead of a phone claims the web
+	// application filed under that address the same way: the verified email on the token is the
+	// identity, so the row is the same seller instead of a second one.
+	email := strings.TrimSpace(auth.Email(ctx))
+	if userID != "" && email != "" {
+		claimed, claimedOK, cerr := h.repo.ClaimByEmail(ctx, userID, email)
+		if cerr != nil {
+			return Seller{}, false, cerr
+		}
+		if claimedOK {
+			h.log(r, "SELLER_CLAIM", claimed.SellerID, nil, map[string]string{
+				"status": claimed.Status,
+				"source": claimed.Source,
+				"email":  maskEmail(claimed.ContactEmail),
+			})
+			return claimed, true, nil
+		}
 	}
-	if !claimedOK {
-		return Seller{}, false, nil
-	}
-	h.log(r, "SELLER_CLAIM", claimed.SellerID, nil, map[string]string{
-		"status": claimed.Status,
-		"source": claimed.Source,
-		"phone":  maskPhone(claimed.ContactPhone),
-	})
-	return claimed, true, nil
+	return Seller{}, false, nil
 }
 
 // meEntry carries the "no application" verdict through the cache, so a cached hit answers 404
@@ -858,14 +875,19 @@ func validPublicPhone(value string) bool {
 }
 
 // duplicateApplicationMessage is the 409 copy for the field that actually collided, so the applicant is
-// never told to change a field that is still free (the guard matches shop phone or email in one
-// query). 0233: an owner phone is never a conflict — one owner number may own many accounts.
+// never told to change a field that is still free (the guard matches every identifier in one query).
+// The shop phone, the owner phone and the contact email each belong to one account under the 1:1
+// identity lock, and a portal login already on the email is answered with its own code and copy.
 func duplicateApplicationMessage(matchedField string) string {
 	switch matchedField {
 	case "email":
 		return "A seller application with this email address already exists."
+	case "phone":
+		return "A seller application with this owner phone number already exists."
 	case "both":
 		return "A seller application with this shop phone number and email already exists."
+	case "login_email":
+		return LoginEmailTakenMessage
 	default:
 		return "A seller application for this shop phone number already exists."
 	}
@@ -877,20 +899,35 @@ func duplicateApplicationMessage(matchedField string) string {
 // `businessName` alone, so both paths must carry them, and `matchedField` names the single input
 // the merchant has to change. `via` records which check caught it: "guard" is the ordinary answer,
 // "index" means a concurrent submit or a status the guard does not read.
+//
+// A collision on a portal login (matchedField "login_email") is its own code and copy: the merchant
+// already has a sign-in, so the answer names the account and the credential that hold the address
+// (`existingSellerId` / `existingUserId`, `portalLoginExists: true`) instead of a form field to
+// change.
 func (h *Handler) writeApplicationConflict(w http.ResponseWriter, r *http.Request, app ExistingApplication, source, via string) {
 	message := duplicateApplicationMessage(app.MatchedField)
+	code := "application_already_exists"
+	if app.MatchedField == "login_email" {
+		code = LoginEmailTakenCode
+	}
 	h.log(r, "SELLER_APPLICATION_EXISTS", app.SellerID, nil, map[string]string{
 		"status": app.Status, "source": source, "matchedField": app.MatchedField, "via": via,
 	})
-	httpx.JSON(w, http.StatusConflict, map[string]any{
-		"error":        map[string]string{"code": "application_already_exists", "message": message},
-		"code":         "application_already_exists",
+	body := map[string]any{
+		"error":        map[string]string{"code": code, "message": message},
+		"code":         code,
 		"message":      message,
 		"status":       app.Status,
 		"businessName": app.BusinessName,
 		"maskedPhone":  maskPhone(app.Phone),
 		"matchedField": app.MatchedField,
-	})
+	}
+	if app.PortalLoginExists {
+		body["portalLoginExists"] = true
+		body["existingSellerId"] = app.SellerID
+		body["existingUserId"] = app.UserID
+	}
+	httpx.JSON(w, http.StatusConflict, body)
 }
 
 // indexedConflict resolves the row a unique index collided with, by the column the index named.
@@ -1321,19 +1358,20 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 		httpx.Fail(w, http.StatusBadRequest, "invalid_contract_tier", "select a valid contract tier")
 		return
 	}
-	// One shop phone, one account (0233): a second submission for a SHOP phone that is already
-	// PENDING_REVIEW / ACTIVE / SUSPENDED — or for a contact email already on such an account — is the
-	// same account, not a new one: answer with the application they already hold so the owner is told
-	// where to look (the app, with their phone) and the reviewer never sees the same shop twice. The
-	// OWNER phone is deliberately not a conflict: one owner number may own many accounts, each with
-	// its own shop phone, contact email (portal login) and payouts. A REJECTED row is not blocked —
+	// One shop phone, one owner phone, one contact email, one portal login: a second submission for
+	// any of them — a SHOP phone already held by a non-rejected shop, the OWNER phone, or a contact
+	// email already on a PENDING_REVIEW / ACTIVE / SUSPENDED account — is the same merchant, not a
+	// new one: answer with the application they already hold so the owner is told where to look (the
+	// console, with their sign-in) and the reviewer never sees the same shop twice. A contact email
+	// that already owns a live portal login is refused before any row is written (login_email_in_use),
+	// so no seller row nobody could sign in to is ever created. A REJECTED row is not blocked —
 	// CreateExtended promotes it back to PENDING_REVIEW in place, with the newly claimed KYC and shop
 	// media.
 	shopPhone := req.ContactPhone
 	if len(req.Vendors) > 0 && strings.TrimSpace(req.Vendors[0].Phone) != "" {
 		shopPhone = req.Vendors[0].Phone
 	}
-	existingApp, found, ferr := h.repo.FindActiveConflict(r.Context(), shopPhone, req.ContactEmail)
+	existingApp, found, ferr := h.repo.FindActiveConflict(r.Context(), shopPhone, req.ContactPhone, req.ContactEmail)
 	if ferr != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
 		return
@@ -1843,6 +1881,14 @@ func (h *Handler) provisionLogin(r *http.Request, s Seller, overrideEmail string
 		h.recordLoginState(ctx, login.ReassignedFromSellerID, LoginStateSkipped, loginReassignedReason)
 		h.log(r, "SELLER_LOGIN_REASSIGNED", login.ReassignedFromSellerID, nil, map[string]string{
 			"loginReassignedTo": s.SellerID,
+		})
+	}
+	// An EMPTY account shell's login was re-linked to this seller instead of refused: the merchant
+	// keeps their sign-in, the shell is already retired (REJECTED + the skipped verdict), and the
+	// re-link is audited on that shell so the board shows why it closed.
+	if login.RelinkedFromSellerID != "" {
+		h.log(r, "SELLER_LOGIN_RELINKED", login.RelinkedFromSellerID, nil, map[string]string{
+			"loginRelinkedTo": s.SellerID,
 		})
 	}
 	return &login

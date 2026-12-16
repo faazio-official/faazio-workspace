@@ -18,20 +18,37 @@ export type GatewayErrorBody = Omit<Partial<GatewayErrorEnvelope>, "error"> & {
   status?: string;
   businessName?: string;
   maskedPhone?: string;
-  /** The input a duplicate application collided on: "shop_phone", "email" or "both". */
-  matchedField?: "shop_phone" | "email" | "both" | "phone";
+  /** The input a duplicate application collided on: "shop_phone", "owner phone", "email",
+   *  "login_email" or "both". */
+  matchedField?: "shop_phone" | "email" | "both" | "phone" | "login_email";
+  /** True when the email already owns a live portal login (code login_email_in_use). */
+  portalLoginExists?: boolean;
+  /** The account the live portal login belongs to, on a login_email_in_use conflict. */
+  existingSellerId?: string;
+  existingUserId?: string;
 };
 
 /** Which submitted field the gateway says is already taken, or "" when it did not say. */
-export type MatchedField = "shop_phone" | "email" | "both" | "phone" | "";
+export type MatchedField =
+  | "shop_phone"
+  | "email"
+  | "both"
+  | "phone"
+  | "login_email"
+  | "";
 
-/** The application a merchant already holds, returned by a 409 application_already_exists. */
+/** The application a merchant already holds, returned by a 409 application_already_exists — or the
+ *  live portal login their email already owns, returned by 409 login_email_in_use. */
 export interface ExistingApplication {
   status: string;
   businessName: string;
   maskedPhone: string;
-  /** The field that collided, so the form points at the one input to change. */
+  /** The field that collided, so the card names the identifier that is actually taken. */
   matchedField: MatchedField;
+  /** True when the email already owns a portal login: the merchant signs in to the console. */
+  portalLoginExists: boolean;
+  /** The account that already owns the email, when a portal login holds it. */
+  existingSellerId: string;
 }
 
 export class GatewayError extends Error {
@@ -50,17 +67,25 @@ export class GatewayError extends Error {
 
 /** Keep only the field names the gateway may answer with; anything else means "not said". */
 function readMatchedField(value: string | undefined): MatchedField {
-  return value === "shop_phone" || value === "email" || value === "both" || value === "phone" ? value : "";
+  return value === "shop_phone" ||
+    value === "email" ||
+    value === "both" ||
+    value === "phone" ||
+    value === "login_email"
+    ? value
+    : "";
 }
 
 /**
  * The 409 codes that mean "this merchant already has an application", with the input each one names
  * when the body does not carry `matchedField`. `application_already_exists` is what the public route
- * answers; `email_taken` / `phone_taken` are the app's codes, which a build of the landing page can
- * still meet from an older gateway — `phone_taken` is the shop number (0233).
+ * answers; `login_email_in_use` is the email already owning a live portal login; `email_taken` /
+ * `phone_taken` are the app's codes, which a build of the landing page can still meet from an older
+ * gateway — `phone_taken` is the shop number (0233).
  */
 const conflictCodes: Record<string, MatchedField> = {
   application_already_exists: "",
+  login_email_in_use: "login_email",
   email_taken: "email",
   phone_taken: "shop_phone",
 };
@@ -82,7 +107,8 @@ async function readError(res: Response): Promise<GatewayError> {
   // which carries the applicant's contact details.
   console.error("[sell-with-us]", { status: res.status, code, matchedField });
   // A duplicate submission is not a failure the merchant can retry away: the gateway answers with the
-  // application they already hold so the form can say where to look instead of showing an error.
+  // application they already hold so the form can say where to look instead of showing an error. A
+  // login_email_in_use conflict is the same card: the merchant already has a sign-in to use.
   const conflict = res.status === 409 ? conflictCodes[code] : undefined;
   const application =
     conflict !== undefined
@@ -91,6 +117,8 @@ async function readError(res: Response): Promise<GatewayError> {
           businessName: body.businessName ?? "",
           maskedPhone: body.maskedPhone ?? "",
           matchedField: matchedField || conflict,
+          portalLoginExists: body.portalLoginExists === true || conflict === "login_email",
+          existingSellerId: body.existingSellerId ?? "",
         }
       : undefined;
   return new GatewayError(res.status, code, message, application);

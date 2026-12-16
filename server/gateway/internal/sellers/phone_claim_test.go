@@ -81,12 +81,13 @@ func cleanupMerchants(t *testing.T, emails ...string) {
 	t.Cleanup(run)
 }
 
-// TestPublicSellerSameOwnerPhoneSecondShopCreatesAccount pins the 0233 rule: one owner number may
-// own many seller accounts. A second application under the same owner phone (typed differently) with
-// a FRESH shop phone and a FRESH contact email creates a second account — its own portal login and
-// payouts — instead of being answered as a duplicate. Reusing the first account's shop phone is still
-// refused, and that 409 names the shop phone (the owner number is free).
-func TestPublicSellerSameOwnerPhoneSecondShopCreatesAccount(t *testing.T) {
+// TestPublicSellerSameOwnerPhoneRefusedAsDuplicate pins the 1:1 identity lock on the landing page:
+// an OWNER phone belongs to one account, so a second application under the same owner number —
+// even with a fresh shop phone and a fresh contact email — is the existing merchant, answered as
+// 409 application_already_exists with matchedField "phone" instead of creating a second account.
+// Reusing the first account's shop phone is still refused, and that 409 names the shop phone. The
+// owner phone is stored in its canonical form whichever way it was typed.
+func TestPublicSellerSameOwnerPhoneRefusedAsDuplicate(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := handlerRouter(t, pool)
 	const (
@@ -123,27 +124,6 @@ func TestPublicSellerSameOwnerPhoneSecondShopCreatesAccount(t *testing.T) {
 		t.Fatalf("stored phone = %q, want the canonical +919876500300", stored)
 	}
 
-	// Same owner number, a new shop number and a new login email: a second, separate account.
-	second := do(t, h, http.MethodPost, "/public/sellers",
-		publicBodyForShop("+91 98765 00300", shopB, emailB, "Dup Store B"), nil)
-	if second.Code != http.StatusCreated {
-		t.Fatalf("second account on the same owner phone status = %d body=%s", second.Code, second.Body.String())
-	}
-	var secondAccount Seller
-	if err := json.Unmarshal(second.Body.Bytes(), &secondAccount); err != nil {
-		t.Fatal(err)
-	}
-	if secondAccount.SellerID == created.SellerID {
-		t.Fatalf("second submit answered the existing account %q, want a new account", created.SellerID)
-	}
-
-	// The first account's shop number is taken: a third submission reusing it is refused, and the
-	// 409 names the shop phone rather than the owner number that is still free.
-	third := do(t, h, http.MethodPost, "/public/sellers",
-		publicBodyForShop(ownerKey, shopA, emailC, "Dup Store C"), nil)
-	if third.Code != http.StatusConflict {
-		t.Fatalf("duplicate shop phone submit status = %d body=%s", third.Code, third.Body.String())
-	}
 	var body struct {
 		Code         string `json:"code"`
 		Status       string `json:"status"`
@@ -155,26 +135,50 @@ func TestPublicSellerSameOwnerPhoneSecondShopCreatesAccount(t *testing.T) {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal(third.Body.Bytes(), &body); err != nil {
+
+	// Same owner number (typed differently), a new shop number and a new login email: refused on the
+	// OWNER phone — the 1:1 lock never creates a second account for one owner number.
+	second := do(t, h, http.MethodPost, "/public/sellers",
+		publicBodyForShop("+91 98765 00300", shopB, emailB, "Dup Store B"), nil)
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second submit on the same owner phone status = %d body=%s", second.Code, second.Body.String())
+	}
+	body.Code, body.Error.Code, body.MatchedField = "", "", ""
+	if err := json.Unmarshal(second.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
 	if body.Code != "application_already_exists" || body.Error.Code != "application_already_exists" {
 		t.Fatalf("code = %q / error.code = %q", body.Code, body.Error.Code)
 	}
+	if body.MatchedField != "phone" {
+		t.Fatalf("matchedField = %q, want phone", body.MatchedField)
+	}
 	if body.Status != "PENDING_REVIEW" {
 		t.Fatalf("status = %q, want PENDING_REVIEW", body.Status)
 	}
-	if body.BusinessName == "" {
-		t.Fatal("businessName is empty: the landing page cannot name the application")
-	}
 	if body.MaskedPhone != "+91 98****0300" {
-		t.Fatalf("maskedPhone = %q", body.MaskedPhone)
+		t.Fatalf("maskedPhone = %q, want the existing owner number", body.MaskedPhone)
 	}
-	if body.MatchedField != "shop_phone" {
-		t.Fatalf("matchedField = %q, want shop_phone", body.MatchedField)
+	if !strings.Contains(body.Error.Message, "owner phone number") {
+		t.Fatalf("error.message = %q, want it to name the owner phone number", body.Error.Message)
 	}
-	if !strings.Contains(body.Error.Message, "shop phone number") {
-		t.Fatalf("error.message = %q, want it to name the shop phone number", body.Error.Message)
+
+	// The first account's shop number is taken: a third submission reusing it is refused, and the
+	// 409 names the shop phone rather than the owner number.
+	third := do(t, h, http.MethodPost, "/public/sellers",
+		publicBodyForShop(ownerKey, shopA, emailC, "Dup Store C"), nil)
+	if third.Code != http.StatusConflict {
+		t.Fatalf("duplicate shop phone submit status = %d body=%s", third.Code, third.Body.String())
+	}
+	body.MatchedField = ""
+	if err := json.Unmarshal(third.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Code != "application_already_exists" || body.MatchedField != "shop_phone" {
+		t.Fatalf("third conflict = %+v, want application_already_exists on shop_phone", body)
+	}
+	if body.BusinessName == "" || body.MaskedPhone != "+91 98****0300" {
+		t.Fatalf("third conflict = %+v, want the existing application's shop name and masked phone", body)
 	}
 
 	var rows int
@@ -183,8 +187,8 @@ func TestPublicSellerSameOwnerPhoneSecondShopCreatesAccount(t *testing.T) {
 		 where right(regexp_replace(coalesce(phone,''), '\D', '', 'g'), 10) = $1`, ownerKey).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 2 {
-		t.Fatalf("accounts for one owner phone = %d, want 2 (the reused shop phone must not insert a third)", rows)
+	if rows != 1 {
+		t.Fatalf("accounts for one owner phone = %d, want 1 (a duplicate must never insert)", rows)
 	}
 }
 

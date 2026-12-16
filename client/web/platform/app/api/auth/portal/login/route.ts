@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   allSlots,
   callGateway,
+  clearActiveSlot,
   clearAuthCookies,
   failJSON,
   gatewayBase,
@@ -19,6 +20,7 @@ import {
   withRequestID,
   type PortalTokenPayload,
 } from "@/lib/portal/server";
+import { RESET_OTHER_SLOTS_HEADER } from "@/lib/portal/slotEvents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -184,7 +186,15 @@ export async function POST(req: NextRequest) {
     ...(alreadyLoggedIn ? { alreadyLoggedIn: true } : {}),
     requestId: id,
   });
-  if (resetOthers) clearAuthCookies(out);
+  if (resetOthers) {
+    // A clean sign-in replaces the whole browser session: every slot's cookies (0..4) are cleared
+    // explicitly, so no refresh cookie for the account that signed in earlier can survive under a
+    // slot the new session does not own. The pointer is dropped before slot 0 names the new
+    // session, and the reset header tells the console to purge every stale saved card.
+    for (const stale of allSlots()) clearAuthCookies(out, stale);
+    clearActiveSlot(out, null);
+    out.headers.set(RESET_OTHER_SLOTS_HEADER, "1");
+  }
   // A duplicate of the same account left in another slot (an older build allocated a second one) is
   // cleared: one seller, one live slot — and the card it owned is gone with it.
   for (const stale of matches) {

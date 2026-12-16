@@ -24,6 +24,7 @@ import {
   upsertAccount,
   upsertAccountSlot,
 } from "@/lib/portal/accountSlots";
+import { noteServerSlotCleared } from "@/lib/portal/slotEvents";
 import type { SellerRecord, Sector } from "@/data/types";
 
 const FOOD: Sector = "FOOD";
@@ -177,5 +178,60 @@ describe("server-authoritative slots", () => {
     reconcileAccountSlots({ activeSlot: 3, validSlots: [1] });
 
     expect(activeAccountSlot()).toBeNull();
+  });
+
+  it("replaces a stale slot-0 card that names another seller with the live session card", () => {
+    upsertAccountSlot({ slot: 0, accountId: "pu-old", sellerId: "sel-old", email: "old@shop.in" });
+    upsertAccount({ slot: 0, sellerId: "sel-old", shopName: "Old Shop", sector: MART });
+    setActiveSlot(0);
+
+    reconcileAccountSlots({
+      activeSlot: 0,
+      validSlots: [0],
+      sellerId: "sel-new",
+      accountId: "pu-new",
+      email: "new@shop.in",
+    });
+
+    expect(readAccounts()).toHaveLength(1);
+    expect(readAccounts()[0]).toMatchObject({
+      slot: 0,
+      accountId: "pu-new",
+      sellerId: "sel-new",
+      email: "new@shop.in",
+    });
+    // The previous seller's shop never survives on the new session's card.
+    expect(readAccounts()[0]?.shopName).toBe("");
+    expect(activeAccountSlot()).toBe(0);
+  });
+
+  it("keeps a slot-0 card that matches the live session", () => {
+    upsertAccountSlot({ slot: 0, accountId: "pu-new", sellerId: "sel-new", email: "new@shop.in" });
+    upsertAccount({ slot: 0, sellerId: "sel-new", shopName: "New Shop", sector: FOOD });
+    setActiveSlot(0);
+
+    reconcileAccountSlots({
+      activeSlot: 0,
+      validSlots: [0],
+      sellerId: "sel-new",
+      accountId: "pu-new",
+      email: "new@shop.in",
+    });
+
+    expect(readAccounts()[0]).toMatchObject({ slot: 0, sellerId: "sel-new", shopName: "New Shop" });
+  });
+
+  it("purges every stale card on a clean sign-in reset", () => {
+    seedMartCard();
+    upsertAccountSlot({ slot: 0, accountId: "pu-old", sellerId: "sel-old", email: "old@shop.in" });
+    setActiveSlot(0);
+
+    noteServerSlotCleared(
+      new Response(null, { headers: { "X-Portal-Reset-Other-Slots": "1" } }),
+    );
+
+    // Only the active slot's own card survives the clean sign-in reset.
+    expect(readAccounts().map((a) => a.slot)).toEqual([0]);
+    expect(readAccounts()[0]?.sellerId).toBe("sel-old");
   });
 });

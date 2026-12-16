@@ -14,6 +14,9 @@ export const SELLER_CONSOLE_URL = "https://app.faazio.com";
 /** The console's shop list: where a signed-in seller sets up or adds a shop. */
 export const SELLER_CONSOLE_STORES_URL = `${SELLER_CONSOLE_URL}/seller/stores`;
 
+/** The console's sign-in page: where a merchant who already has an account signs in. */
+export const SELLER_CONSOLE_LOGIN_URL = `${SELLER_CONSOLE_URL}/login`;
+
 export const SITE_NAME = "Faazio";
 
 export const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.jpg`;

@@ -9,14 +9,17 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 )
 
-// TestWebResubmitPrefersEmailAndFallsBackToPhoneOnlyForLegacyRows pins the 0233 matcher rules applied
-// to the two matchers that run inside the write transaction (matchOpenInquiry / matchRejectedApplication).
-// A row the merchant already holds is resubmitted in place when its CONTACT EMAIL matches — the
-// portal-login identity — while the owner phone is only a fallback for a legacy row that carries no
-// email at all (the pre-0197 shape, where the phone may still be stored as the bare digits typed).
-// Since one owner phone may own many accounts, a phone that matches a row WITH another email never
-// folds a new application into that row: the submission becomes its own account.
-func TestWebResubmitPrefersEmailAndFallsBackToPhoneOnlyForLegacyRows(t *testing.T) {
+// TestWebResubmitPrefersEmailAndMatchesRejectedByPhone pins the matcher rules applied to the two
+// matchers that run inside the write transaction (matchOpenInquiry / matchRejectedApplication).
+// An open INQUIRY row is matched by CONTACT EMAIL first — the portal-login identity — with the
+// owner phone only as a fallback for a legacy row that carries no email at all (the pre-0197 shape,
+// where the phone may still be stored as the bare digits typed).
+//
+// A REJECTED row is matched by the owner account, the contact email, OR the normalised ten-digit
+// owner / shop phone even when an email is on file: a merchant resubmitting a rejected application
+// — correcting the email as they do — always rewrites THAT row in place instead of inserting a
+// second seller row.
+func TestWebResubmitPrefersEmailAndMatchesRejectedByPhone(t *testing.T) {
 	for _, status := range []string{"REJECTED", "INQUIRY"} {
 		t.Run(status+"/phone fallback on a legacy row with no email", func(t *testing.T) {
 			pool := testenv.Pool(t)
@@ -78,7 +81,7 @@ func TestWebResubmitPrefersEmailAndFallsBackToPhoneOnlyForLegacyRows(t *testing.
 		})
 	}
 
-	t.Run("REJECTED row with another email becomes a second account", func(t *testing.T) {
+	t.Run("REJECTED row matches by owner phone even with another email on file", func(t *testing.T) {
 		pool := testenv.Pool(t)
 		h := handlerRouter(t, pool)
 		ctx := context.Background()
@@ -108,19 +111,34 @@ func TestWebResubmitPrefersEmailAndFallsBackToPhoneOnlyForLegacyRows(t *testing.
 			t.Fatalf("reject: %v", err)
 		}
 
-		// Same owner number, its own shop phone and its own login email: a second account (0233),
-		// not a rewrite of the earlier attempt's row.
+		// Same owner number, its own shop phone and a new login email: the rejected attempt is the
+		// SAME merchant resubmitting, so it is rewritten in place — a second row would leave the
+		// first attempt behind as a duplicate account.
 		sent := do(t, h, http.MethodPost, "/public/sellers",
 			publicBodyForShop("+91 98765 00210", shopKey, newEmail, "Second Store"), nil)
 		if sent.Code != http.StatusCreated {
-			t.Fatalf("second account status = %d body=%s", sent.Code, sent.Body.String())
+			t.Fatalf("resubmit status = %d body=%s", sent.Code, sent.Body.String())
 		}
 		var created Seller
 		if err := json.Unmarshal(sent.Body.Bytes(), &created); err != nil {
 			t.Fatal(err)
 		}
-		if created.SellerID == held.SellerID {
-			t.Fatalf("submit rewrote the rejected row %q, want a second account", held.SellerID)
+		if created.SellerID != held.SellerID {
+			t.Fatalf("resubmit created %q, want the rejected row %q rewritten in place",
+				created.SellerID, held.SellerID)
+		}
+		if created.Status != "PENDING_REVIEW" {
+			t.Fatalf("resubmitted status = %q, want PENDING_REVIEW", created.Status)
+		}
+		var rows int
+		if err := pool.QueryRow(ctx, `
+			select count(*) from sellers.sellers
+			 where right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1`,
+			ownerKey).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows != 1 {
+			t.Fatalf("applications for one owner phone = %d, want 1", rows)
 		}
 	})
 }
