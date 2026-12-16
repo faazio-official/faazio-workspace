@@ -662,8 +662,17 @@ export interface SellerLedger {
 /** One live sign-in of a seller's portal login — a refresh-token family, not a token row. */
 export interface SellerDevice {
   sessionId: string;
-  /** Coarse label from the sign-in User-Agent, e.g. "Chrome · Windows". */
+  /** Coarse label from the sign-in telemetry, e.g. "Samsung SM-S918B · Android 15 · Faazio Seller App (App)". */
   device: string;
+  /** Which client signed in: ANDROID_SHELL / IOS_SHELL / WEB_BROWSER (0237). */
+  clientKind: string;
+  deviceModel: string;
+  osInfo: string;
+  browserOrApp: string;
+  /** Client-generated persistent per-install UUID (Keychain / localStorage). Empty on legacy rows. */
+  deviceFingerprint?: string;
+  /** Privacy-masked client IP (network prefix only), e.g. "103.48.xx.xx". */
+  ipMasked: string;
   email: string;
   name?: string;
   role: string;
@@ -671,6 +680,8 @@ export interface SellerDevice {
   signedInAt: string;
   lastSeenAt: string;
   expiresAt: string;
+  /** True when this is the session the viewer is using right now (the access token's family). */
+  isCurrentSession: boolean;
 }
 
 /** `GET /admin/sellers/{id}/devices` — the devices this seller is signed in on, newest first. */

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { Globe, Loader2, LogOut, Smartphone } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -15,6 +16,7 @@ import { SellerPayoutBoard } from "@/components/payouts/SellerPayoutBoard";
 import { SellerDeletionCard } from "@/components/sellers/SellerDeletionCard";
 import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -34,11 +36,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
-import { formatDate, formatDateTime, formatINR, formatNumber, formatPercent } from "@/lib/format";
+import { formatDate, formatDateTime, formatINR, formatNumber, formatPercent, formatRelative } from "@/lib/format";
 import {
   fetchSellerDetail,
   updateStoreCustomerVisibility,
   updateVendorPlatformFee,
+  revokeSellerDevice,
   type SellerDevices,
   type SellerLedger,
   type SellerLedgerStore,
@@ -212,6 +215,27 @@ export default function SellerLedgerPage() {
     trading && id && !detailMissing
       ? `/admin/sellers/${encodeURIComponent(id)}/devices`
       : null,
+  );
+
+  // One-tap remote sign-out per device row (0237): the family is revoked on the gateway, the live
+  // poll re-reads on its own cadence, and the row drops off within a tick.
+  const [revoking, setRevoking] = useState<string | null>(null);
+  const revokeDevice = useCallback(
+    async (sessionId: string) => {
+      if (!id) return;
+      setRevoking(sessionId);
+      try {
+        await revokeSellerDevice(id, sessionId);
+        toast.success("Device signed out");
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not sign that device out",
+        );
+      } finally {
+        setRevoking(null);
+      }
+    },
+    [id],
   );
 
   const [category, setCategory] = useState("ALL");
@@ -677,13 +701,15 @@ export default function SellerLedgerPage() {
 
               <SectionCard
                 title="Signed-in devices"
-                description="Every seller login that is still signed in — the web portal and the seller app alike. Signing out, or a session running past its expiry, drops the device off this list."
+                description="Every seller login that is still signed in — the Android/iOS app and every browser alike. Signing out, or a session running past its expiry, drops the device off this list."
                 actions={
                   <span
                     className="num rounded-full border border-border bg-muted px-2.5 py-0.5 text-[12px] text-muted-foreground"
                     aria-live="polite"
                   >
-                    {sessions ? `${formatNumber(sessions.total)} signed in` : "—"}
+                    {sessions
+                      ? `${formatNumber(sessions.total)} active device${sessions.total === 1 ? "" : "s"}`
+                      : "—"}
                   </span>
                 }
                 bodyClassName="p-0"
@@ -704,18 +730,37 @@ export default function SellerLedgerPage() {
                       <TableRow>
                         <TableHead>Device</TableHead>
                         <TableHead>Signed in as</TableHead>
-                        <TableHead>Signed in</TableHead>
+                        <TableHead>IP</TableHead>
                         <TableHead>Last active</TableHead>
-                        <TableHead>Session expires</TableHead>
+                        <TableHead>Signed in</TableHead>
+                        <TableHead className="text-right">Session</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {(sessions?.devices ?? []).map((device) => (
                         <TableRow key={device.sessionId}>
-                          <TableCell className="whitespace-nowrap text-[13px]">
-                            {device.device}
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              {device.clientKind === "ANDROID_SHELL" ||
+                              device.clientKind === "IOS_SHELL" ? (
+                                <Smartphone className="size-3.5 shrink-0 text-muted-foreground" />
+                              ) : (
+                                <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+                              )}
+                              <Badge variant="outline" className="font-normal">
+                                {device.clientKind === "ANDROID_SHELL"
+                                  ? "Android App"
+                                  : device.clientKind === "IOS_SHELL"
+                                    ? "iOS App"
+                                    : "Web Browser"}
+                              </Badge>
+                            </div>
+                            <div className="mt-1 max-w-[240px] truncate text-[12px] text-muted-foreground">
+                              {[device.deviceModel, device.osInfo].filter(Boolean).join(" · ") ||
+                                device.device}
+                            </div>
                           </TableCell>
-                          <TableCell className="max-w-[260px]">
+                          <TableCell className="max-w-[220px]">
                             <span className="block truncate text-[13px]">{device.email}</span>
                             <span className="block text-[11px] text-muted-foreground">
                               {[device.name, device.subRole?.replace(/_/g, " ").toLowerCase()]
@@ -724,13 +769,34 @@ export default function SellerLedgerPage() {
                             </span>
                           </TableCell>
                           <TableCell className="num whitespace-nowrap text-[12px] text-muted-foreground">
+                            {device.ipMasked || "—"}
+                          </TableCell>
+                          <TableCell className="num whitespace-nowrap text-[12px]">
+                            {formatRelative(device.lastSeenAt)}
+                            {device.isCurrentSession ? (
+                              <span className="ml-1.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
+                                This session
+                              </span>
+                            ) : null}
+                          </TableCell>
+                          <TableCell className="num whitespace-nowrap text-[12px] text-muted-foreground">
                             {formatDateTime(device.signedInAt)}
                           </TableCell>
-                          <TableCell className="num whitespace-nowrap text-[12px] text-muted-foreground">
-                            {formatDateTime(device.lastSeenAt)}
-                          </TableCell>
-                          <TableCell className="num whitespace-nowrap text-[12px] text-muted-foreground">
-                            {formatDateTime(device.expiresAt)}
+                          <TableCell className="text-right">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[12px] text-destructive hover:bg-destructive/5 hover:text-destructive"
+                              disabled={revoking === device.sessionId}
+                              onClick={() => void revokeDevice(device.sessionId)}
+                            >
+                              {revoking === device.sessionId ? (
+                                <Loader2 className="mr-1 size-3 animate-spin" />
+                              ) : (
+                                <LogOut className="mr-1 size-3" />
+                              )}
+                              Sign out
+                            </Button>
                           </TableCell>
                         </TableRow>
                       ))}

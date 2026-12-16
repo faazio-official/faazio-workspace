@@ -13,6 +13,7 @@ import {
   portalEnabled,
   readJSON,
   rememberPersisted,
+  forwardedClientHeaders,
   refreshTokensSingleflight,
   requestID,
   setActiveSlot,
@@ -140,7 +141,7 @@ export async function GET(req: NextRequest) {
 
   // Access token missing/expired: restore from this slot's HttpOnly refresh cookie. Concurrent
   // cold-start restores with the same cookie share ONE gateway rotation (single-flight, per slot).
-  const refreshed = await refreshTokensSingleflight(cookies.refresh, id, slot);
+  const refreshed = await refreshTokensSingleflight(cookies.refresh, id, slot, forwardedClientHeaders(req));
   if (!refreshed.ok || !refreshed.data) {
     const code = refreshed.code ?? "invalid_refresh";
     if (!refreshed.terminal) {

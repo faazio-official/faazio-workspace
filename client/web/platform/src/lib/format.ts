@@ -43,3 +43,19 @@ export function formatDateTime(iso: string): string {
     minute: "2-digit",
   });
 }
+
+/**
+ * Compact relative time for the devices boards: "3m ago" inside the hour, "2h ago" inside the day,
+ * otherwise the short absolute date. Deterministic against `now` so tests and server/client
+ * hydration agree on the bucket.
+ */
+export function formatRelative(iso: string, now = Date.now()): string {
+  const at = new Date(iso).getTime();
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return formatDate(iso);
+}

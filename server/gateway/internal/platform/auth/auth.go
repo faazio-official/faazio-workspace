@@ -95,6 +95,10 @@ type Identity struct {
 	SubRole string
 	// Jti is the access-token id (portal tokens only) — used for logout denylisting.
 	Jti string
+	// SessionFamily is the refresh family (admins.portal_sessions.session_id) the portal access
+	// token was minted from (0237). Empty on every non-portal token. The devices boards use it to
+	// mark the session the viewer is using right now; it grants nothing.
+	SessionFamily string
 	// Portal marks a gateway-native portal session (sub is a admins.portal_users id, not an app
 	// user id), so the middleware never tries to resolve it against checkout.users.
 	Portal bool
@@ -243,6 +247,7 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 				id.DistrictCode = claims.districtCode()
 				id.SubRole = claims.subRole()
 				id.Jti = claims.Jti
+				id.SessionFamily = claims.SessionFamily
 				id.MustChange = claims.MustChange
 				id.Phone = claims.Phone
 				id.Email = strings.ToLower(strings.TrimSpace(claims.Email))
@@ -455,6 +460,15 @@ func SellerID(ctx context.Context) string {
 func SubRole(ctx context.Context) string {
 	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
 		return id.SubRole
+	}
+	return ""
+}
+
+// SessionFamily returns the refresh family the portal access token was minted from (0237), or ""
+// for every non-portal token. The devices boards use it to mark the caller's current session.
+func SessionFamily(ctx context.Context) string {
+	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
+		return id.SessionFamily
 	}
 	return ""
 }
@@ -775,6 +789,9 @@ type jwtClaims struct {
 	GrantExpiresAt  int64            `json:"grant_expires_at"`
 	// Portal marks a gateway-native portal token (never serialized from the wire).
 	Portal bool `json:"-"`
+	// SessionFamily is the refresh family the token was minted from (0237); devices boards use it
+	// to mark the caller's current session. Absent on legacy tokens and non-portal tokens.
+	SessionFamily string `json:"family"`
 }
 
 // grantExpired reports whether a minted grant has lapsed at time now.

@@ -4,6 +4,7 @@ import {
   activeSlot,
   callGateway,
   clearAuthCookies,
+  forwardedClientHeaders,
   portalEnabled,
   readJSON,
   refreshCookie,
@@ -65,7 +66,7 @@ export async function PUT(req: NextRequest) {
   try {
     res = await call();
     if (res.status === 401 && (await isSessionExpiry(res))) {
-      const refreshed = await refreshTokens(refreshCookie(req));
+      const refreshed = await refreshTokens(refreshCookie(req), "", forwardedClientHeaders(req));
       if (!refreshed.ok || !refreshed.data) {
         const expired = NextResponse.json(
           { error: "Session expired.", code: "invalid_refresh" },

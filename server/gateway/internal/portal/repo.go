@@ -972,25 +972,34 @@ func nullable(v string) any {
 }
 
 // CreateSession inserts one rotation row. absoluteExpires is the family's hard cap (set at login,
-// preserved on rotation); uaHash is a one-way browser fingerprint (never the raw UA); deviceLabel is
-// the coarse "Chrome · Windows" form of the same UA (0183); last_seen_at is stamped at creation so a
+// preserved on rotation); uaHash is a one-way browser fingerprint (never the raw UA); device carries
+// the structured telemetry + coarse label (0183/0237); last_seen_at is stamped at creation so a
 // never-refreshed session still reports its last activity.
-func (r *Repo) CreateSession(ctx context.Context, sessionID, userID, tokenHash string, expiresAt, absoluteExpiresAt time.Time, ipHash, uaHash, deviceLabel string) error {
+func (r *Repo) CreateSession(ctx context.Context, sessionID, userID, tokenHash string, expiresAt, absoluteExpiresAt time.Time, ipHash, uaHash string, device Device) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
 	_, err := r.pool.Exec(ctx, `
 		insert into admins.portal_sessions
-		  (session_id, user_id, token_hash, expires_at, absolute_expires_at, ip_hash, ua_hash, device_label, last_seen_at)
-		values ($1,$2,$3,$4,$5,$6,$7,$8, now())`,
-		sessionID, userID, tokenHash, expiresAt, absoluteExpiresAt, ipHash, uaHash, deviceLabel)
+		  (session_id, user_id, token_hash, expires_at, absolute_expires_at, ip_hash, ua_hash,
+		   device_label, client_kind, device_model, os_info, browser_or_app, device_fingerprint, ip_masked, last_seen_at)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())`,
+		sessionID, userID, tokenHash, expiresAt, absoluteExpiresAt, ipHash, uaHash,
+		device.Label, device.ClientKind, device.DeviceModel, device.OSInfo, device.BrowserOrApp,
+		device.Fingerprint, device.IPMasked)
 	return err
 }
 
-// SellerDevice is one live sign-in — a refresh-token family — of one of a seller's portal logins.
+// SellerDevice is one live sign-in — a refresh-token family — of a portal login.
 type SellerDevice struct {
 	SessionID   string
 	DeviceLabel string
+	ClientKind  string
+	DeviceModel string
+	OSInfo      string
+	BrowserOrApp string
+	Fingerprint string
+	IPMasked    string
 	Email       string
 	Name        string
 	Role        string
@@ -998,6 +1007,41 @@ type SellerDevice struct {
 	SignedInAt  time.Time
 	LastSeenAt  time.Time
 	ExpiresAt   time.Time
+}
+
+// deviceAgg is the projection one live family aggregates from its rotation rows: the richest
+// telemetry recorded on any row of the family (empty values never win over a filled one).
+const deviceAgg = `
+	coalesce(max(nullif(s.device_label, '')), '') as device_label,
+	coalesce(max(nullif(s.client_kind, '')), '') as client_kind,
+	coalesce(max(nullif(s.device_model, '')), '') as device_model,
+	coalesce(max(nullif(s.os_info, '')), '') as os_info,
+	coalesce(max(nullif(s.browser_or_app, '')), '') as browser_or_app,
+	coalesce(max(nullif(s.device_fingerprint, '')), '') as device_fingerprint,
+	coalesce(max(nullif(s.ip_masked, '')), '') as ip_masked`
+
+// liveSessionWhere is the "still signed in" predicate shared by both devices boards: an unrevoked
+// family with at least one rotation row inside both its idle and absolute expiry.
+const liveSessionWhere = `
+	and s.revoked_at is null
+	and s.expires_at > now()
+	and s.absolute_expires_at > now()`
+
+// deviceRows scans the shared projection.
+func deviceRows(rows pgx.Rows) ([]SellerDevice, error) {
+	defer rows.Close()
+	out := make([]SellerDevice, 0, 4)
+	for rows.Next() {
+		var d SellerDevice
+		if err := rows.Scan(&d.SessionID, &d.DeviceLabel, &d.ClientKind, &d.DeviceModel,
+			&d.OSInfo, &d.BrowserOrApp, &d.Fingerprint, &d.IPMasked,
+			&d.Email, &d.Name, &d.Role, &d.SubRole,
+			&d.SignedInAt, &d.LastSeenAt, &d.ExpiresAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // SellerDevices lists a seller's live sign-ins, one row per session family, most recent activity
@@ -1008,8 +1052,7 @@ func (r *Repo) SellerDevices(ctx context.Context, sellerID string) ([]SellerDevi
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `
-		select s.session_id,
-		       coalesce(max(nullif(s.device_label, '')), '') as device_label,
+		select s.session_id, `+deviceAgg+`,
 		       u.email,
 		       coalesce(u.display_name, ''),
 		       u.role,
@@ -1021,26 +1064,41 @@ func (r *Repo) SellerDevices(ctx context.Context, sellerID string) ([]SellerDevi
 		  join admins.portal_users u on u.user_id = s.user_id
 		 where u.seller_id = $1
 		   and u.deleted_at is null
-		   and s.revoked_at is null
-		   and s.expires_at > now()
-		   and s.absolute_expires_at > now()
+		   `+liveSessionWhere+`
 		 group by s.session_id, u.email, u.display_name, u.role, u.sub_role
 		 order by max(coalesce(s.last_seen_at, s.created_at)) desc`, sellerID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	return deviceRows(rows)
+}
 
-	out := make([]SellerDevice, 0, 4)
-	for rows.Next() {
-		var d SellerDevice
-		if err := rows.Scan(&d.SessionID, &d.DeviceLabel, &d.Email, &d.Name, &d.Role,
-			&d.SubRole, &d.SignedInAt, &d.LastSeenAt, &d.ExpiresAt); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
+// AdminUserDevices lists a portal user's (any admin tier's) live sign-ins, one row per session
+// family, most recent activity first — the Team & Access devices sheet's source.
+func (r *Repo) AdminUserDevices(ctx context.Context, userID string) ([]SellerDevice, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	rows, err := r.pool.Query(ctx, `
+		select s.session_id, `+deviceAgg+`,
+		       u.email,
+		       coalesce(u.display_name, ''),
+		       u.role,
+		       coalesce(u.sub_role, ''),
+		       min(s.created_at) as signed_in_at,
+		       max(coalesce(s.last_seen_at, s.created_at)) as last_seen_at,
+		       max(s.absolute_expires_at) as expires_at
+		  from admins.portal_sessions s
+		  join admins.portal_users u on u.user_id = s.user_id
+		 where u.user_id = $1
+		   and u.deleted_at is null
+		   `+liveSessionWhere+`
+		 group by s.session_id, u.email, u.display_name, u.role, u.sub_role
+		 order by max(coalesce(s.last_seen_at, s.created_at)) desc`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return deviceRows(rows)
 }
 
 // RevokeDeviceSession signs out one live device of one seller: the session row is matched against
@@ -1091,8 +1149,9 @@ func (r *Repo) SessionByTokenHash(ctx context.Context, hash string) (Session, bo
 // ConsumeSession atomically rotates a refresh token: marks the presented row used, opens its reuse
 // grace window and points it at the child token in one UPDATE — no other rotation can interleave.
 // false means the token was already used/revoked (or the family already lapsed idle/absolute) —
-// the caller re-reads the row and applies the corresponding verdict.
-func (r *Repo) ConsumeSession(ctx context.Context, hash, rotatedToHash string, graceUntil time.Time, ipHash, uaHash string) (bool, error) {
+// the caller re-reads the row and applies the corresponding verdict. The refreshing device's
+// telemetry is stamped on the row so the devices board shows the latest sign-in surface (0237).
+func (r *Repo) ConsumeSession(ctx context.Context, hash, rotatedToHash string, graceUntil time.Time, ipHash, uaHash string, device Device) (bool, error) {
 	if err := r.ready(); err != nil {
 		return false, err
 	}
@@ -1103,10 +1162,19 @@ func (r *Repo) ConsumeSession(ctx context.Context, hash, rotatedToHash string, g
 		       rotated_to_hash = $3,
 		       last_seen_at = now(),
 		       ip_hash = $4,
-		       ua_hash = $5
+		       ua_hash = $5,
+		       client_kind = $6,
+		       device_model = $7,
+		       os_info = $8,
+		       browser_or_app = $9,
+		       device_fingerprint = $10,
+		       ip_masked = $11
 		 where token_hash = $1
 		   and used_at is null and revoked_at is null
-		   and expires_at > now() and absolute_expires_at > now()`, hash, graceUntil, rotatedToHash, ipHash, uaHash)
+		   and expires_at > now() and absolute_expires_at > now()`,
+		hash, graceUntil, rotatedToHash, ipHash, uaHash,
+		device.ClientKind, device.DeviceModel, device.OSInfo, device.BrowserOrApp,
+		device.Fingerprint, device.IPMasked)
 	if err != nil {
 		return false, err
 	}
@@ -1115,8 +1183,9 @@ func (r *Repo) ConsumeSession(ctx context.Context, hash, rotatedToHash string, g
 
 // GracePoint re-points an already-used (but still within grace) token at a newly minted child. It
 // is guarded by reuse_grace_until > now() so a grace window that lapsed between verdict and write
-// cannot be resurrected. false → treat as theft.
-func (r *Repo) GracePoint(ctx context.Context, hash, rotatedToHash, ipHash, uaHash string) (bool, error) {
+// cannot be resurrected. false → treat as theft. The refreshing device's telemetry is stamped so
+// the devices board reflects the surface the rotation actually happened on (0237).
+func (r *Repo) GracePoint(ctx context.Context, hash, rotatedToHash, ipHash, uaHash string, device Device) (bool, error) {
 	if err := r.ready(); err != nil {
 		return false, err
 	}
@@ -1125,10 +1194,19 @@ func (r *Repo) GracePoint(ctx context.Context, hash, rotatedToHash, ipHash, uaHa
 		   set rotated_to_hash = $2,
 		       last_seen_at = now(),
 		       ip_hash = $3,
-		       ua_hash = $4
+		       ua_hash = $4,
+		       client_kind = $5,
+		       device_model = $6,
+		       os_info = $7,
+		       browser_or_app = $8,
+		       device_fingerprint = $9,
+		       ip_masked = $10
 		 where token_hash = $1
 		   and used_at is not null and revoked_at is null
-		   and reuse_grace_until > now()`, hash, rotatedToHash, ipHash, uaHash)
+		   and reuse_grace_until > now()`,
+		hash, rotatedToHash, ipHash, uaHash,
+		device.ClientKind, device.DeviceModel, device.OSInfo, device.BrowserOrApp,
+		device.Fingerprint, device.IPMasked)
 	if err != nil {
 		return false, err
 	}
@@ -1167,4 +1245,23 @@ func (r *Repo) RevokeUserSessions(ctx context.Context, userID string) error {
 		update admins.portal_sessions set revoked_at = now()
 		 where user_id = $1 and revoked_at is null`, userID)
 	return err
+}
+
+// RevokeDeviceSessionByUser revokes one live device of one portal user by user id — the Team &
+// Access remote sign-out. The session row is matched against that user, so a caller cannot revoke
+// an unrelated user's session by guessing session ids. ok=false when no active row matched.
+func (r *Repo) RevokeDeviceSessionByUser(ctx context.Context, userID, sessionID string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update admins.portal_sessions s set revoked_at = now()
+		 where s.session_id = $2 and s.revoked_at is null
+		   and exists (select 1 from admins.portal_users u
+		                where u.user_id = s.user_id and u.user_id = $1 and u.deleted_at is null)`,
+		userID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() >= 1, nil
 }

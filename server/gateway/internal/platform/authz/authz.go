@@ -62,11 +62,16 @@ func build() map[string]string {
 	add("audit.purge", "POST /audit-logs/purge")
 
 	add("portalUsers.read", "GET /admin/portal-users", "GET /admin/portal-users/trash",
-		"GET /admin/seller-credentials")
+		"GET /admin/seller-credentials",
+		// 0237: the Team & Access devices sheet (any admin tier's active sign-ins).
+		"GET /admin/portal-users/{userId}/devices")
 	add("portalUsers.manage",
 		"POST /admin/portal-users", "PUT /admin/portal-users/{id}", "DELETE /admin/portal-users/{id}",
 		"POST /admin/portal-users/{id}/restore", "PUT /admin/portal-users/{id}/password",
-		"GET /admin/portal-users/{id}/password")
+		"GET /admin/portal-users/{id}/password",
+		// 0237: remote sign-out of one admin device, and sign-out-everywhere for one login.
+		"DELETE /admin/portal-users/{userId}/devices/{sessionId}",
+		"DELETE /admin/portal-users/{userId}/devices")
 
 	add("alerts.read", "GET /admin/alerts")
 	add("alerts.manage", "POST /admin/alerts/{alertID}/ack")

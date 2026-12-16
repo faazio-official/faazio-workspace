@@ -19,6 +19,7 @@ import { WEB_PORTAL_URL } from '@/lib/config';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import { OfflinePage } from '@/components/shared/OfflinePage';
 import { getSellerPushToken, startSellerOrderAlarm, startSellerPush, stopSellerOrderAlarm } from '@/services/sellerPush';
+import { buildDeviceMeta, deviceContextScript, loadDeviceId, type DeviceMeta } from '@/features/seller-partner/deviceMeta';
 import { SELLER_LAST_VENDOR_KEY } from '@/features/seller-onboarding/sellerDraft';
 import { ms, vs } from '@/utils/responsive';
 import { parentRamp } from '@/theme/brandTokens';
@@ -208,6 +209,10 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
   const [blocked, setBlocked] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [vendorId, setVendorId] = useState<string | null>(null);
+  // Persistent install device id + shell telemetry (0237). The portal's login/refresh calls read
+  // it (window global + localStorage mirror) so the gateway can stamp every session row with the
+  // real device instead of guessing from the WebView User-Agent.
+  const [deviceMeta, setDeviceMeta] = useState<DeviceMeta | null>(null);
   const origin = useMemo(portalOrigin, []);
   const announceReady = useCallback(() => {
     onPortalReady?.();
@@ -249,18 +254,44 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
     [origin],
   );
 
+  // Read or mint the persistent install device id once; the Keychain survives app updates, so the
+  // same UUID labels this install on every portal sign-in for its lifetime.
+  useEffect(() => {
+    let alive = true;
+    loadDeviceId()
+      .then((deviceId) => {
+        if (alive) setDeviceMeta(buildDeviceMeta(deviceId));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // Before the portal hydrates: app/platform/webview native-shell identity plus the last active
-  // vendor (window.__faazio.vendorId) so the console opens on the right shop after a reload.
+  // vendor (window.__faazio.vendorId) so the console opens on the right shop after a reload, and
+  // the structured device telemetry (window.__faazioDevice + localStorage mirror, 0237) once the
+  // Keychain round-trip has answered. Until it has, the pre-load script carries the identity only.
   const appContextScript = useMemo(() => {
     const vendor = vendorId ? `,vendorId:${JSON.stringify(vendorId)}` : '';
-    return `window.__faazio=Object.assign({},window.__faazio,{app:'seller',platform:${
-      Platform.OS === 'ios' ? "'ios'" : "'android'"
-    },webview:true${vendor}});true;`;
-  }, [vendorId]);
+    const identity =
+      `window.__faazio=Object.assign({},window.__faazio,{app:'seller',platform:${
+        Platform.OS === 'ios' ? "'ios'" : "'android'"
+      },webview:true${vendor}});true;`;
+    return deviceMeta ? identity + deviceContextScript(deviceMeta) : identity;
+  }, [vendorId, deviceMeta]);
 
   const inject = useCallback((script: string) => {
     webviewRef.current?.injectJavaScript(`${script};true;`);
   }, []);
+
+  // If the device id resolved after the first page load already started, inject it right away so a
+  // sign-in typed immediately still carries the telemetry (the beforeContentLoaded script covers
+  // every later navigation).
+  useEffect(() => {
+    if (!deviceMeta || !loaded.current) return;
+    inject(deviceContextScript(deviceMeta));
+  }, [deviceMeta, inject]);
 
   const injectToken = useCallback(
     (token: string | null) => {
@@ -488,6 +519,10 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         ref={webviewRef}
         source={{ uri: portalUrl }}
         injectedJavaScriptBeforeContentLoaded={appContextScript}
+        // Names the native shell in every HTTP User-Agent the WebView sends ("…FaazioSellerShell/1.0"),
+        // so the gateway's device classifier sees ANDROID_SHELL/IOS_SHELL even when the injected
+        // window global has not landed yet (a redirect racing the first script).
+        applicationNameForUserAgent="FaazioSellerShell/1.0"
         originWhitelist={originWhitelist}
         javaScriptEnabled
         domStorageEnabled

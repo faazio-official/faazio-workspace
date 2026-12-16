@@ -59,9 +59,9 @@ type VerticalScope struct {
 	Pharma bool
 }
 
-// MintAccess is the legacy shorthand: no hierarchy grant (role baseline only).
+// MintAccess is the legacy shorthand: no hierarchy grant (role baseline only), no session family.
 func (m *Minter) MintAccess(userID, role, sellerID, districtCode, stateCode, subRole string, mustChange bool, vertical VerticalScope) (token, jti string, expiresAt time.Time, err error) {
-	return m.MintAccessWithGrant(userID, role, sellerID, districtCode, stateCode, subRole, mustChange, vertical, Grant{})
+	return m.MintAccessWithGrant(userID, role, sellerID, districtCode, stateCode, subRole, mustChange, vertical, Grant{}, "")
 }
 
 // MintAccessWithGrant returns a signed HS256 access JWT and its jti/expiry. A seller login carries
@@ -71,8 +71,10 @@ func (m *Minter) MintAccess(userID, role, sellerID, districtCode, stateCode, sub
 // verifier rejects a missing scope. A scoped district admin additionally carries its 0130 vertical
 // flags so every context can enforce them without a DB round-trip. A delegated hierarchy login
 // (0179) carries its grant: minted caps, scope districts, parent link, delegation flags, version
-// and expiry — the verifier resolves the effective set, never trusting owner-only keys.
-func (m *Minter) MintAccessWithGrant(userID, role, sellerID, districtCode, stateCode, subRole string, mustChange bool, vertical VerticalScope, grant Grant) (token, jti string, expiresAt time.Time, err error) {
+// and expiry — the verifier resolves the effective set, never trusting owner-only keys. family is
+// the refresh family the token was minted from (0237); the devices boards use it to mark the
+// session the caller is using right now. Empty for the legacy MintAccess shorthand.
+func (m *Minter) MintAccessWithGrant(userID, role, sellerID, districtCode, stateCode, subRole string, mustChange bool, vertical VerticalScope, grant Grant, family string) (token, jti string, expiresAt time.Time, err error) {
 	if !m.Enabled() {
 		return "", "", time.Time{}, errors.New("portal: jwt secret not configured")
 	}
@@ -102,6 +104,12 @@ func (m *Minter) MintAccessWithGrant(userID, role, sellerID, districtCode, state
 		claimsMap["mart_access"] = vertical.Mart
 		claimsMap["food_access"] = vertical.Food
 		claimsMap["pharma_access"] = vertical.Pharma
+	}
+	if family != "" {
+		// Binds the bearer token to the refresh family it came from, so the devices boards can
+		// flag "this is the session you are using right now" (0237). Never a secret: a family id
+		// is only useful with the matching refresh cookie.
+		claimsMap["family"] = family
 	}
 	if len(grant.Capabilities) > 0 || len(grant.ScopeDistricts) > 0 || len(grant.ScopeJillas) > 0 ||
 		len(grant.ScopeZones) > 0 || grant.ParentUserID != "" ||

@@ -5,6 +5,7 @@ import {
   clearActiveSlot,
   clearAuthCookies,
   failJSON,
+  forwardedClientHeaders,
   gatewayBase,
   getAuthCookies,
   ipHash8,
@@ -106,8 +107,17 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   let access = cookies.access;
   let rotated: { accessToken: string; refreshToken: string } | null = null;
 
+  // Only these client headers ride upstream (0237): the User-Agent the gateway parses into the
+  // device label, the proxy-written IP headers its rate limiter keys on, the UA client hints and
+  // the shell/browser device telemetry. Cookies never cross — auth is the bearer token below.
+  const clientHeaders = forwardedClientHeaders(req);
+
   const call = (token: string) => {
-    const headers: Record<string, string> = { Accept: "application/json", "X-Request-Id": id };
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "X-Request-Id": id,
+      ...clientHeaders,
+    };
     if (token) headers["Authorization"] = `Bearer ${token}`;
     if (contentType) headers["Content-Type"] = contentType;
     // Conditional read: the browser holds the last body and polls with its ETag, so an unchanged
@@ -123,7 +133,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   try {
     upstream = await call(access);
     if (upstream.status === 401) {
-      const refreshed = await refreshTokensSingleflight(cookies.refresh, id, slot);
+      const refreshed = await refreshTokensSingleflight(cookies.refresh, id, slot, clientHeaders);
       if (!refreshed.ok || !refreshed.data) {
         if (!refreshed.terminal) {
           // Transient (gateway blip / timeout): keep the long-lived refresh cookie and surface a

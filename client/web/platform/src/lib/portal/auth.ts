@@ -3,6 +3,7 @@
 // the /api/auth/portal route handlers; this module only sees the user projection.
 import type { AuthUser, Role } from "@/data/types";
 import { noteServerSlotCleared } from "@/lib/portal/slotEvents";
+import { DEVICE_HEADER, deviceHeaderValue } from "./deviceClient";
 
 interface PortalUser {
   id: string;
@@ -173,6 +174,10 @@ function toAuthUser(user: PortalUser): AuthUser {
 }
 
 async function call(path: string, method: "GET" | "POST" | "PUT", body?: unknown): Promise<PortalResponse> {
+  // Every portal call carries the collected device telemetry (0237): the route handler forwards it
+  // upstream, so the session row names the real browser or the Seller WebView shell. A collector
+  // that refuses (SSR, storage off) simply sends no header.
+  const device = await deviceHeaderValue();
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
@@ -180,6 +185,7 @@ async function call(path: string, method: "GET" | "POST" | "PUT", body?: unknown
     headers: {
       Accept: "application/json",
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(device ? { [DEVICE_HEADER]: device } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });

@@ -11,6 +11,7 @@ import {
   portalEnabled,
   readJSON,
   rememberPersisted,
+  forwardedClientHeaders,
   refreshTokensSingleflight,
   requestID,
   setActiveSlot,
@@ -109,7 +110,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Access token missing/expired: rotate this slot's own refresh token (single-flight, per slot).
-  const refreshed = await refreshTokensSingleflight(cookies.refresh, id, slot);
+  const refreshed = await refreshTokensSingleflight(cookies.refresh, id, slot, forwardedClientHeaders(req));
   if (!refreshed.ok || !refreshed.data) {
     if (!refreshed.terminal) {
       log(refreshed.code ?? "gateway_unavailable", 503);

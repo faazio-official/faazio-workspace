@@ -5,6 +5,7 @@ import {
   clearActiveSlot,
   clearAuthCookies,
   failJSON,
+  forwardedClientHeaders,
   gatewayBase,
   ipHash8,
   logRoute,
@@ -110,10 +111,13 @@ export async function POST(req: NextRequest) {
   try {
     res = await callGateway("/auth/portal/login", {
       method: "POST",
+      // The browser/WebView's own device + IP headers ride along (0237): without them every
+      // session row would record this server's User-Agent and IP instead of the real client's.
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
         "X-Request-Id": id,
+        ...forwardedClientHeaders(req),
       },
       body: JSON.stringify({ email, password }),
     });

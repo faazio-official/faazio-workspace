@@ -82,6 +82,13 @@ func (h *Handler) Register(r chi.Router) {
 	})
 	r.Group(func(g chi.Router) {
 		g.Use(httpx.MaxBytes(maxBodyBytes))
+		g.Use(auth.Require)
+		g.Get("/admin/portal-users/{userId}/devices", h.adminUserDevices)
+		g.Delete("/admin/portal-users/{userId}/devices/{sessionId}", h.adminUserDeviceRevoke)
+		g.Delete("/admin/portal-users/{userId}/devices", h.adminUserDeviceRevokeAll)
+	})
+	r.Group(func(g chi.Router) {
+		g.Use(httpx.MaxBytes(maxBodyBytes))
 		g.Use(auth.RequireRole(auth.RoleSuperAdmin))
 		g.Get("/admin/portal-users", h.listCredentials)
 		g.Get("/admin/portal-users/trash", h.listDeletedCredentials)
@@ -343,7 +350,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	out, err := h.issue(r, user, sessionsNew, raw, hash, now.Add(RefreshIdleTTL), now.Add(RefreshAbsoluteTTL), shortHash(clientIP(r)), shortHash(r.UserAgent()))
+	out, err := h.issue(r, user, sessionsNew, raw, hash, now.Add(RefreshIdleTTL), now.Add(RefreshAbsoluteTTL), shortHash(clientIP(r)), shortHash(r.UserAgent()), CollectDevice(r))
 	if err != nil {
 		failUnavailable(w, "login_session_create", "sign-in unavailable", err)
 		return
@@ -403,6 +410,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 
 	ipHash := shortHash(clientIP(r))
 	uaHash := shortHash(r.UserAgent())
+	device := CollectDevice(r)
 	hash := HashRefresh(req.RefreshToken)
 
 	// The re-read loop absorbs a rotation race: the loser re-classifies the winner's write (now
@@ -448,7 +456,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if grace {
-			repointed, err := h.repo.GracePoint(r.Context(), hash, childHash, ipHash, uaHash)
+			repointed, err := h.repo.GracePoint(r.Context(), hash, childHash, ipHash, uaHash, device)
 			if err != nil {
 				failUnavailable(w, "refresh_grace_point", "refresh unavailable", err)
 				return
@@ -460,7 +468,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 				httpx.Fail(w, http.StatusUnauthorized, "invalid_refresh_reuse", "refresh token is not valid")
 				return
 			}
-		} else if consumed, err := h.repo.ConsumeSession(r.Context(), hash, childHash, time.Now().Add(ReuseGrace), ipHash, uaHash); err != nil {
+		} else if consumed, err := h.repo.ConsumeSession(r.Context(), hash, childHash, time.Now().Add(ReuseGrace), ipHash, uaHash, device); err != nil {
 			failUnavailable(w, "refresh_consume", "refresh unavailable", err)
 			return
 		} else if !consumed {
@@ -478,7 +486,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusUnauthorized, "invalid_refresh", "refresh token is not valid")
 			return
 		}
-		out, err := h.issue(r, user, session.SessionID, raw, childHash, time.Now().Add(RefreshIdleTTL), session.AbsoluteExpiresAt, ipHash, uaHash)
+		out, err := h.issue(r, user, session.SessionID, raw, childHash, time.Now().Add(RefreshIdleTTL), session.AbsoluteExpiresAt, ipHash, uaHash, device)
 		if err != nil {
 			failUnavailable(w, "refresh_session_create", "refresh unavailable", err)
 			return
@@ -503,8 +511,18 @@ const sessionsNew = ""
 
 // issue writes one rotation row and builds the token pair. refreshExpires slides the idle window;
 // absoluteExpires is the family's hard cap — set to now+RefreshAbsoluteTTL on login and preserved
-// on every rotation so the cap never grows. ipHash/uaHash are one-way fingerprints, never raw PII.
-func (h *Handler) issue(r *http.Request, user PortalUser, familyID, refreshRaw, refreshHash string, refreshExpires, absoluteExpires time.Time, ipHash, uaHash string) (tokenDTO, error) {
+// on every rotation so the cap never grows. ipHash/uaHash are one-way fingerprints, never raw PII;
+// device is the structured telemetry (0237). The family id rides the access token as the `family`
+// claim so the devices boards can mark the session the viewer is using right now.
+func (h *Handler) issue(r *http.Request, user PortalUser, familyID, refreshRaw, refreshHash string, refreshExpires, absoluteExpires time.Time, ipHash, uaHash string, device Device) (tokenDTO, error) {
+	// The family id must exist before the access token is minted: the `family` claim binds the
+	// bearer token to the refresh family it came from.
+	if familyID == sessionsNew {
+		var err error
+		if familyID, err = newSessionID(); err != nil {
+			return tokenDTO{}, err
+		}
+	}
 	// A regional admin carries its vertical scope in the token so every context can enforce it
 	// without a DB round-trip. The flags now live on admins.portal_users (0234), so every admin
 	// tier — not only DISTRICT_ADMIN — is narrowed the same way. A legacy row with all flags
@@ -524,16 +542,11 @@ func (h *Handler) issue(r *http.Request, user PortalUser, familyID, refreshRaw, 
 		DelegationFlags: user.DelegationFlags,
 		GrantVersion:    user.GrantVersion,
 		GrantExpiresAt:  user.GrantExpiresAt,
-	})
+	}, familyID)
 	if err != nil {
 		return tokenDTO{}, err
 	}
-	if familyID == sessionsNew {
-		if familyID, err = newSessionID(); err != nil {
-			return tokenDTO{}, err
-		}
-	}
-	if err := h.repo.CreateSession(r.Context(), familyID, user.UserID, refreshHash, refreshExpires, absoluteExpires, ipHash, uaHash, DeviceLabel(r.UserAgent())); err != nil {
+	if err := h.repo.CreateSession(r.Context(), familyID, user.UserID, refreshHash, refreshExpires, absoluteExpires, ipHash, uaHash, device); err != nil {
 		return tokenDTO{}, err
 	}
 	return tokenDTO{

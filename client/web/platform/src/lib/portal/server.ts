@@ -271,6 +271,31 @@ export async function readJSON(res: Response): Promise<Record<string, unknown>> 
   }
 }
 
+/**
+ * The real client headers the browser or the Seller WebView sent (0237): the User-Agent the
+ * gateway parses into the device label and ua_hash, the proxy-written IP headers its rate limiter
+ * and session rows key on, the UA client hints, and the shell/browser device telemetry. Nothing
+ * else crosses — cookies, accept-language and every other browser header stay at this hop.
+ */
+export function forwardedClientHeaders(req: NextRequest): Record<string, string> {
+  const forwarded: Record<string, string> = {};
+  for (const name of [
+    "user-agent",
+    "cf-connecting-ip",
+    "x-forwarded-for",
+    "sec-ch-ua",
+    "sec-ch-ua-mobile",
+    "sec-ch-ua-platform",
+    "sec-ch-ua-model",
+    "sec-ch-ua-platform-version",
+    "x-faazio-device",
+  ]) {
+    const value = req.headers.get(name);
+    if (value) forwarded[name] = value;
+  }
+  return forwarded;
+}
+
 /** Request id for correlation: reuse the inbound id (or a fresh UUID) and echo it to the client. */
 export function requestID(req: NextRequest): string {
   const inbound = req.headers.get("x-request-id")?.trim();
@@ -321,8 +346,14 @@ export interface RefreshResult {
  *  call that cannot be answered is transient — never terminal. */
 const REFRESH_TIMEOUT_MS = 5000;
 
-/** Rotates the opaque refresh token through the gateway, classifying failures (see RefreshResult). */
-export async function refreshTokens(refreshToken: string, reqId = ""): Promise<RefreshResult> {
+/** Rotates the opaque refresh token through the gateway, classifying failures (see RefreshResult).
+ *  `clientHeaders` are the browser/WebView's own device+IP headers (0237) so the rotation records
+ *  the real client — never the Next.js server. */
+export async function refreshTokens(
+  refreshToken: string,
+  reqId = "",
+  clientHeaders: Record<string, string> = {},
+): Promise<RefreshResult> {
   if (!refreshToken) {
     // No cookie = nothing to keep: report terminal so routes clear (a no-op) and the client lands
     // on the sign-in gate instead of a "Reconnecting…" retry loop for a brand-new visitor.
@@ -338,6 +369,7 @@ export async function refreshTokens(refreshToken: string, reqId = ""): Promise<R
         "Content-Type": "application/json",
         Accept: "application/json",
         ...(reqId ? { "X-Request-Id": reqId } : {}),
+        ...clientHeaders,
       },
       body: JSON.stringify({ refreshToken }),
       signal: controller.signal,
@@ -377,12 +409,13 @@ export function refreshTokensSingleflight(
   refreshToken: string,
   reqId = "",
   slot = 0,
+  clientHeaders: Record<string, string> = {},
 ): Promise<RefreshResult> {
   if (!refreshToken) return refreshTokens("", reqId);
   const key = `${slot}:${createHash("sha256").update(refreshToken).digest("hex").slice(0, 16)}`;
   const inflight = singleFlight.get(key);
   if (inflight) return inflight;
-  const promise = refreshTokens(refreshToken, reqId);
+  const promise = refreshTokens(refreshToken, reqId, clientHeaders);
   singleFlight.set(key, promise);
   const ttl = setTimeout(() => {
     // Fallback sweep: drop the entry even if settle was missed. refreshTokens already aborts at 5 s,

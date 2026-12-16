@@ -4,6 +4,7 @@ import {
   activeSlot,
   clearActiveSlot,
   clearAuthCookies,
+  forwardedClientHeaders,
   getAuthCookies,
   occupiedSlots,
   portalEnabled,
@@ -47,7 +48,14 @@ export async function POST(req: NextRequest) {
     clearActiveSlot(out, null);
     return withRequestID(out, id);
   }
-  const result = await refreshTokensSingleflight(getAuthCookies(req, slot).refresh, id, slot);
+  const result = await refreshTokensSingleflight(
+    getAuthCookies(req, slot).refresh,
+    id,
+    slot,
+    // The browser/WebView's device + IP headers (0237): every rotation row must name the real
+    // client, so the devices board shows the actual surface the session is live on.
+    forwardedClientHeaders(req),
+  );
   if (!result.ok || !result.data) {
     if (!result.terminal) {
       // Transient (gateway blip / timeout): the refresh cookie is still valid — keep it.

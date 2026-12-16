@@ -3,9 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
+  Globe,
   History,
   KeyRound,
   Loader2,
+  LogOut,
   Pause,
   Pencil,
   Play,
@@ -13,6 +15,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Smartphone,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -24,11 +27,27 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { AdminCreateDrawer, type ConsoleScope } from "@/components/admin/AdminCreateDrawer";
 import { HierarchyVisualTree, type TierNode } from "@/components/admin/HierarchyVisualTree";
 import { cn } from "@/lib/utils";
+import { useSession } from "@/lib/hooks/useSession";
+import { can, type Capability } from "@/lib/auth/permissions";
+import { formatDateTime, formatRelative } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
+import {
+  fetchAdminUserDevices,
+  revokeAdminUserDevice,
+  revokeAllAdminUserDevices,
+  type PortalDevice,
+} from "@/lib/portal/deviceClient";
 import {
   adminHistory,
   deleteAdmin,
@@ -101,6 +120,12 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // 0237: the viewer's capabilities decide whether the devices pill and the remote sign-out sheet
+  // render at all — a tier without portalUsers.read never sees a control that would just 403.
+  const session = useSession();
+  const devicesAllowed = can(session, "portalUsers.read");
+  const [devicesFor, setDevicesFor] = useState<DelegatedAdmin | null>(null);
 
   const [tierFilter, setTierFilter] = useState<string>("ALL");
   const [query, setQuery] = useState("");
@@ -342,6 +367,9 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
                         <td className="px-3 py-2.5">
                           <div className="font-medium">{admin.displayName}</div>
                           <div className="text-[11.5px] text-muted-foreground">{admin.email}</div>
+                          <div className="mt-0.5">
+                            <AdminDevicePill admin={admin} enabled={devicesAllowed} />
+                          </div>
                         </td>
                         <td className="px-3 py-2.5">
                           <Badge variant="outline" className="font-normal">
@@ -384,6 +412,17 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex flex-wrap justify-end gap-1">
+                            {devicesAllowed && (
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="size-8"
+                                aria-label={`Devices for ${admin.displayName}`}
+                                onClick={() => setDevicesFor(admin)}
+                              >
+                                <Smartphone className="size-3.5" />
+                              </Button>
+                            )}
                             <Button
                               size="icon"
                               variant="ghost"
@@ -521,6 +560,229 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
           )}
         </DialogContent>
       </Dialog>
+
+      <AdminDevicesSheet
+        admin={devicesFor}
+        canManage={can(session, "portalUsers.manage")}
+        onOpenChange={(next) => {
+          if (!next) setDevicesFor(null);
+        }}
+      />
     </div>
+  );
+}
+
+/** One admin row's live device count, loaded once the roster renders. */
+function AdminDevicePill({ admin, enabled }: { admin: DelegatedAdmin; enabled: boolean }) {
+  const [count, setCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    fetchAdminUserDevices(admin.userId)
+      .then((res) => {
+        if (alive) setCount(res.total);
+      })
+      .catch(() => {
+        // 403 without portalUsers.manage on a super admin, or a transient gateway blip: show a dash.
+        if (alive) setCount(-1);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [admin.userId, enabled]);
+
+  if (!enabled) return null;
+  if (count === null) {
+    return <span className="num text-[10px] text-muted-foreground/50">devices…</span>;
+  }
+  if (count <= 0) {
+    return (
+      <span className="num rounded-full border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+        Offline
+      </span>
+    );
+  }
+  return (
+    <span className="num rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+      {count} device{count === 1 ? "" : "s"}
+    </span>
+  );
+}
+
+function deviceSource(kind: string): { label: string; icon: typeof Globe } {
+  if (kind === "ANDROID_SHELL") return { label: "Android App", icon: Smartphone };
+  if (kind === "IOS_SHELL") return { label: "iOS App", icon: Smartphone };
+  return { label: "Web Browser", icon: Globe };
+}
+
+function deviceLine(device: PortalDevice): string {
+  return (
+    [device.deviceModel, device.osInfo].filter(Boolean).join(" · ") || device.device
+  );
+}
+
+/**
+ * The Team & Access devices sheet: one admin login's active sessions (any tier), with per-device
+ * remote sign-out and the sign-out-everywhere incident response. Minimal rows, badges, no prose.
+ */
+function AdminDevicesSheet({
+  admin,
+  canManage,
+  onOpenChange,
+}: {
+  admin: DelegatedAdmin | null;
+  canManage: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [devices, setDevices] = useState<PortalDevice[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
+
+  const load = useCallback(async (userId: string) => {
+    setDevices(null);
+    try {
+      setDevices((await fetchAdminUserDevices(userId)).devices);
+    } catch (err) {
+      toast.error(errorText(err));
+      setDevices([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (admin) void load(admin.userId);
+  }, [admin, load]);
+
+  const revoke = useCallback(
+    async (sessionId: string) => {
+      if (!admin) return;
+      setBusy(sessionId);
+      try {
+        await revokeAdminUserDevice(admin.userId, sessionId);
+        toast.success("Device signed out");
+        await load(admin.userId);
+      } catch (err) {
+        toast.error(errorText(err));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [admin, load],
+  );
+
+  const revokeEverything = useCallback(async () => {
+    if (!admin) return;
+    setRevokingAll(true);
+    try {
+      await revokeAllAdminUserDevices(admin.userId);
+      toast.success("All devices signed out");
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setRevokingAll(false);
+    }
+  }, [admin, onOpenChange]);
+
+  return (
+    <Sheet open={admin !== null} onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="flex w-full flex-col gap-0 sm:max-w-lg">
+        <SheetHeader className="border-b pb-4">
+          <SheetTitle className="flex items-center gap-2 text-[15px]">
+            <Smartphone className="size-4 text-muted-foreground" />
+            Logged-in devices
+          </SheetTitle>
+          <SheetDescription className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate">{admin?.displayName}</span>
+            <span className="text-[11px] text-muted-foreground">
+              {admin ? ROLE_LABEL[admin.role] ?? admin.role : ""}
+            </span>
+          </SheetDescription>
+          {canManage && admin ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-2 w-fit text-destructive hover:bg-destructive/5 hover:text-destructive"
+              disabled={revokingAll}
+              onClick={() => void revokeEverything()}
+            >
+              {revokingAll ? (
+                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+              ) : (
+                <LogOut className="mr-1.5 size-3.5" />
+              )}
+              Sign out all devices
+            </Button>
+          ) : null}
+        </SheetHeader>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+          {devices === null ? (
+            <div className="flex items-center gap-2 py-10 text-[13px] text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> Loading devices…
+            </div>
+          ) : devices.length === 0 ? (
+            <div className="px-3 py-10 text-center">
+              <ShieldCheck className="mx-auto size-6 text-muted-foreground" />
+              <p className="mt-2 text-[13.5px] font-medium">No devices signed in</p>
+              <p className="mt-1 text-[12.5px] text-muted-foreground">
+                Every session has been signed out or has expired.
+              </p>
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {devices.map((device) => {
+                const source = deviceSource(device.clientKind);
+                const SourceIcon = source.icon;
+                return (
+                  <li
+                    key={device.sessionId}
+                    className="rounded-lg border border-border bg-card px-3 py-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <SourceIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <Badge variant="outline" className="font-normal">
+                          {source.label}
+                        </Badge>
+                        {device.isCurrentSession ? (
+                          <Badge className="font-normal">This session</Badge>
+                        ) : null}
+                      </div>
+                      {canManage ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-[12px] text-destructive hover:bg-destructive/5 hover:text-destructive"
+                          disabled={busy === device.sessionId}
+                          onClick={() => void revoke(device.sessionId)}
+                        >
+                          {busy === device.sessionId ? (
+                            <Loader2 className="mr-1 size-3 animate-spin" />
+                          ) : (
+                            <LogOut className="mr-1 size-3" />
+                          )}
+                          Sign out
+                        </Button>
+                      ) : null}
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
+                      <span className="text-muted-foreground">Device</span>
+                      <span className="truncate">{deviceLine(device)}</span>
+                      <span className="text-muted-foreground">IP</span>
+                      <span className="num">{device.ipMasked || "—"}</span>
+                      <span className="text-muted-foreground">Last active</span>
+                      <span className="num">{formatRelative(device.lastSeenAt)}</span>
+                      <span className="text-muted-foreground">Signed in</span>
+                      <span className="num">{formatDateTime(device.signedInAt)}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
