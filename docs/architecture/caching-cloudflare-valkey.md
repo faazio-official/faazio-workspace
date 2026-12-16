@@ -55,7 +55,7 @@
 
 The gateway is the only origin and is fronted by `api.faazio.com`. In the zone dashboard → Cache
 Rules, apply these edge/browser TTLs (they mirror the Valkey matrix in §5 so public reads resolve at
-the edge). Free-tier allows ~5 rules, so prefixes are combined:
+the edge). Free allows 10 rules, so prefixes are combined — the Bypass rules below take priority:
 
 | Path pattern | Edge TTL | Browser TTL | Why |
 |---|---|---|---|
@@ -66,6 +66,10 @@ the edge). Free-tier allows ~5 rules, so prefixes are combined:
 | `/media/resolve*` | 300 s | 300 s | Image registry; purge on asset status change |
 | `/coupons*`, `/promo/*`, `/ads/live*` | 300 s | 60 s | Public promo content |
 
+`Eligible for cache` automatically enables Cache Everything (JSON included) and an Edge TTL set to a
+duration is the override mode that ignores the origin's cache-control headers — deliberate for these
+public paths, and the reason the Bypass list below (and its order) is the real guard.
+
 **Never edge-cache (Bypass)** `/cart*`, `/orders*`, `/profile*`, `/checkout*`, `/favourites*`,
 `/events`, `/app-config*`, `/admin/customers`, `/api/gateway/*` — auth-scoped or a live-control value.
 `/api/gateway/*` is the portal proxy: the browser sends no `Authorization` header (the bearer token
@@ -73,11 +77,33 @@ lives in an HttpOnly cookie), so a bearer-only bypass never matches it and one s
 `/api/gateway/seller/stores` body would be replayed to the next. `/admin/customers`
 (the portal user directory) is PII-bearing and role-scoped per token, so a shared URL-keyed edge cache
 would leak one admin's scope to another; it is cached one tier down instead (Valkey + portal memory).
-Both layers enforce it in code, not only in the dashboard: the Next proxy stamps every reply with
-`Cloudflare-CDN-Cache-Control: no-store` / `CDN-Cache-Control: no-store` / `Vary: Authorization,
-Cookie, If-None-Match, Accept-Encoding`, and the gateway's auth middleware stamps the same CDN headers
-on every request that carries an `Authorization` header or a resolved identity (those headers outrank a
-Cache Rule `max-age=7200` at the edge, so a rule cannot widen it).
+
+**The Bypass Cache rule is the enforcement — origin headers do not beat an override-mode rule.**
+An Edge TTL of "Ignore cache-control header and use this TTL" ignores the response's cache-control
+header, `Cloudflare-CDN-Cache-Control` included, and Cloudflare ignores `Vary` unless the Cache Rules
+Vary setting is configured. So a Cache Rule that caches JSON by TTL will cache an authenticated reply
+no matter what the origin sends. Three requirements:
+- every rule that can match an auth-scoped path (the list above) uses **Cache eligibility: Bypass
+  cache**, or, if it must stay `Eligible for cache`, keeps Edge TTL on "Use cache-control header if
+  present" so the origin's `no-store` still counts;
+- the `/api/gateway/*` Bypass rule goes **last**: Cache Rules are stackable and the last match wins
+  (unlike the old first-match Page Rules), so a Bypass rule placed above a broader
+  `Eligible for cache` + Edge TTL rule loses to it;
+- optional second lock: Cache Rules → **Vary** with `default: { action: "bypass" }` (or `cookie:
+  bypass`), which makes any response carrying `Vary: Cookie` unstorable. Never configure
+  `normalize`/`passthrough` for `cookie`: a Cookie cache key is Enterprise-only anyway, and a
+  per-user key shards the cache.
+
+Both layers also enforce it in code, for the respect-origin / browser tier only: the Next proxy stamps
+every reply with `Cloudflare-CDN-Cache-Control: no-store` / `CDN-Cache-Control: no-store` /
+`Vary: Authorization, Cookie, If-None-Match, Accept-Encoding`, and the gateway's auth middleware
+stamps the same CDN headers on every authenticated request **outside** the public cacheable prefixes of
+the table above (`/sdui*`, `/search*`, `/product*`, `/stores`, `/store/*`, `/media/resolve`,
+`/coupons`, `/promo/*`, `/ads/live` — those stay edge-cacheable for a signed-in shopper, whose app
+attaches its bearer to them too). Proof it holds is `cf-cache-status: BYPASS` (or `DYNAMIC`) plus
+`cloudflare-cdn-cache-control: no-store` on `curl -I -H "Authorization: Bearer <token>"
+https://app.faazio.com/api/gateway/seller/stores`; the dashboard's Rules simulator shows the cache
+key and cache parameters that applied.
 Also bypass any request bearing an
 `Authorization` header or returning `Set-Cookie`, plus lat/long-dependent reads
 (`/stores/nearby*`, `/checkout/delivery-fee*`) that must reach the origin.

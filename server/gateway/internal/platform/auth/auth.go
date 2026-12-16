@@ -168,14 +168,46 @@ type Config struct {
 	Resolver UserResolver
 }
 
-// authenticatedNoStore is the header block every authenticated reply carries out of the origin. An
-// authenticated read is per-account (the seller console's boards share a URL across tenants), so a
-// proxy that stores one replays it for the next session: Cloudflare reads Cloudflare-CDN-Cache-Control
-// and CDN-Cache-Control, which outrank Cache-Control at the edge and so beat a Cache Rule's max-age.
+// authenticatedNoStore is the header block a tenant-scoped authenticated reply carries out of the
+// origin. An authenticated read is per-account (the seller console's boards share a URL across
+// tenants), so a proxy that stores one replays it for the next session. The CDN headers are the ones
+// Cloudflare evaluates, and they only count while the matching Cache Rule's Edge TTL is
+// "respect origin": an override-mode rule ("Ignore cache-control header and use this TTL") ignores
+// every origin cache-control header, Cloudflare-CDN-Cache-Control included. The guarantee is the
+// dashboard's Bypass Cache rule for the path (docs/architecture/caching-cloudflare-valkey.md §2a);
+// these headers are what stops a browser, a corporate proxy or a respect-origin rule from storing it.
 var authenticatedNoStore = map[string]string{
 	"Cache-Control":                "private, no-store, no-cache, must-revalidate",
 	"CDN-Cache-Control":            "no-store",
 	"Cloudflare-CDN-Cache-Control": "no-store",
+}
+
+// publicEdgeCacheable reports whether a path is one of the anonymous catalogue reads the zone's Cache
+// Rules serve from the edge (docs/architecture/caching-cloudflare-valkey.md §2a: /sdui*,
+// /search*, /product*, /stores, /store/*, /media/resolve, /coupons, /promo/*, /ads/live). The mobile
+// app attaches its bearer to these calls as well, so stamping no-store on every request that carries
+// an Authorization header would keep the edge from answering any signed-in shopper's home, search or
+// store read — the whole point of those rules' TTLs. Every other path is tenant-scoped and gets the
+// block, whether or not the caller was identified.
+func publicEdgeCacheable(path string) bool {
+	switch {
+	case path == "/sdui" || strings.HasPrefix(path, "/sdui/"):
+		return true
+	case path == "/search" || strings.HasPrefix(path, "/search/"):
+		return true
+	case path == "/product" || strings.HasPrefix(path, "/product/"),
+		path == "/products" || strings.HasPrefix(path, "/products/"):
+		return true
+	case path == "/stores" || strings.HasPrefix(path, "/stores/"),
+		strings.HasPrefix(path, "/store/"):
+		return true
+	case path == "/media/resolve":
+		return true
+	case path == "/coupons", strings.HasPrefix(path, "/promo/"), path == "/ads/live":
+		return true
+	default:
+		return false
+	}
 }
 
 // Middleware returns a chi-compatible middleware that attaches the caller identity to the
@@ -229,9 +261,10 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 				id.GrantVersion = claims.GrantVersion
 				id.GrantExpired = claims.grantExpired(time.Now().Unix())
 			}
-			if r.Header.Get("Authorization") != "" || id.UserID != "" || id.Role != "" || id.SellerID != "" {
-				// Authenticated reply: no proxy (Cloudflare's Cache Rule included) may store it, and
-				// Vary keeps an edge copy from being replayed for another account's credentials.
+			if (r.Header.Get("Authorization") != "" || id.UserID != "" || id.Role != "" || id.SellerID != "") && !publicEdgeCacheable(r.URL.Path) {
+				// Authenticated, tenant-scoped reply: no proxy may store it, and Vary names the
+				// credentials it would be keyed on. The public catalogue reads above are skipped so
+				// their edge rules keep answering a signed-in shopper.
 				for name, value := range authenticatedNoStore {
 					w.Header().Set(name, value)
 				}

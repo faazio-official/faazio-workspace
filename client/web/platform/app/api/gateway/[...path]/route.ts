@@ -26,11 +26,16 @@ export const maxDuration = 30;
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
 /**
- * Every reply this proxy returns is per-account. Cloudflare's Cache Rules can set a `max-age` (7200)
- * that overrides a bare `Cache-Control: no-store`, which is how the cross-tenant
- * `/api/gateway/seller/stores` read was served from the edge; `Cloudflare-CDN-Cache-Control`
- * outranks `Cache-Control` there, so the two CDN headers close that override. `Vary` names the
- * credentials too, so an edge or browser holding one account's copy never replays it for another.
+ * Every reply this proxy returns is per-account. What these headers buy is a browser, a corporate
+ * proxy, and a Cloudflare Cache Rule whose Edge TTL is "Use cache-control header if present": on
+ * those the `Cloudflare-CDN-Cache-Control: no-store` Cloudflare evaluates is honoured. They do NOT
+ * beat an override-mode rule: "Ignore cache-control header and use this TTL" ignores the
+ * response's cache-control header (`Cloudflare-CDN-Cache-Control` included), and Cloudflare ignores
+ * `Vary` unless the Cache Rules Vary setting is configured — which is how the cross-tenant
+ * `/api/gateway/seller/stores` read was served from the edge. The guarantee is the dashboard's
+ * Cache Rule with `Cache eligibility: Bypass cache` for `/api/gateway/*`, placed last (Cache Rules
+ * stack, last match wins) — see docs/architecture/caching-cloudflare-valkey.md §2a. This block
+ * stays as the respect-origin / browser tier's guard.
  */
 const NO_STORE_HEADERS: Record<string, string> = {
   "Cache-Control": "private, no-store, no-cache, must-revalidate, max-age=0",

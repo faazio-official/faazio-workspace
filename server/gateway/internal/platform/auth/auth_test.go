@@ -453,9 +453,10 @@ func TestCapabilityRegistryAndHierarchyScopes(t *testing.T) {
 }
 
 
-// TestMiddlewareAuthenticatedNoStoreHeaders covers the header block every authenticated reply
-// carries: the CDN headers are what stop Cloudflare (a Cache Rule's max-age included) from storing a
-// per-account read and replaying it for another tenant, and Vary names the credentials.
+// TestMiddlewareAuthenticatedNoStoreHeaders covers the header block a tenant-scoped authenticated
+// reply carries: the CDN headers are what Cloudflare evaluates under a respect-origin Cache Rule (the
+// Bypass Cache rule in docs/architecture/caching-cloudflare-valkey.md §2a is the hard guarantee),
+// and Vary names the credentials it would be keyed on.
 func TestMiddlewareAuthenticatedNoStoreHeaders(t *testing.T) {
 	secret := []byte("test-secret")
 	token := signHS256(t, secret, map[string]any{"sub": "auth-uid-1", "exp": time.Now().Add(time.Hour).Unix()})
@@ -470,31 +471,48 @@ func TestMiddlewareAuthenticatedNoStoreHeaders(t *testing.T) {
 		"Cloudflare-CDN-Cache-Control": "no-store",
 	}
 
-	// A live or stale bearer header both get the block (the header alone is enough for an edge to
-	// key on credentials); a guest read with no credentials at all is left alone.
-	cases := map[string]*http.Request{
-		"bearer header": func() *http.Request {
-			req := httptest.NewRequest(http.MethodGet, "/seller/stores", nil)
-			req.Header.Set("Authorization", "Bearer "+token)
-			return req
-		}(),
-		"stale bearer header": func() *http.Request {
-			req := httptest.NewRequest(http.MethodGet, "/seller/stores", nil)
-			req.Header.Set("Authorization", "Bearer not-a-token")
-			return req
-		}(),
+	// Tenant-scoped paths with a live or a stale bearer header both get the block (the header alone
+	// is enough for an edge to key on credentials).
+	tenantPaths := []string{"/seller/stores", "/admin/district/sellers", "/orders", "/cart", "/payouts"}
+	for _, path := range tenantPaths {
+		for name, bearer := range map[string]string{"live bearer": token, "stale bearer": "not-a-token"} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("Authorization", "Bearer "+bearer)
+				h.ServeHTTP(rec, req)
+				for header, value := range want {
+					if got := rec.Header().Get(header); got != value {
+						t.Fatalf("%s = %q, want %q", header, got, value)
+					}
+				}
+				if !strings.Contains(rec.Header().Get("Vary"), "Authorization") {
+					t.Fatalf("Vary = %q, want Authorization", rec.Header().Get("Vary"))
+				}
+			})
+		}
 	}
-	for name, req := range cases {
-		t.Run(name, func(t *testing.T) {
+
+	// The public catalogue reads stay edge-cacheable for a signed-in shopper: the app sends its
+	// bearer on these calls too, so a blanket no-store would defeat every rule in §2a's table.
+	publicPaths := []string{
+		"/sdui/home", "/search", "/search/voice", "/product/slug-1", "/products/nearby",
+		"/product/slug-1/reviews", "/stores", "/stores/nearby", "/stores/store-1/menu",
+		"/store/store-1", "/media/resolve", "/coupons", "/promo/active-discounts", "/ads/live",
+	}
+	for _, path := range publicPaths {
+		t.Run("public read keeps edge caching "+path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
 			h.ServeHTTP(rec, req)
-			for header, value := range want {
-				if got := rec.Header().Get(header); got != value {
-					t.Fatalf("%s = %q, want %q", header, got, value)
+			for header := range want {
+				if got := rec.Header().Get(header); got != "" {
+					t.Fatalf("%s = %q, want empty on a public read", header, got)
 				}
 			}
-			if !strings.Contains(rec.Header().Get("Vary"), "Authorization") {
-				t.Fatalf("Vary = %q, want Authorization", rec.Header().Get("Vary"))
+			if got := rec.Header().Get("Vary"); got != "" {
+				t.Fatalf("Vary = %q, want empty on a public read", got)
 			}
 		})
 	}
