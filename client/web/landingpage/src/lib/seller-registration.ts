@@ -3,6 +3,9 @@ import type { SellerApplicationInput, UploadedDocument } from "./gateway-client"
 
 export type ShopApp = "MART" | "FOOD" | "PHARMA";
 
+/** The colliding field(s) a merchant must change to register a different shop after a 409. */
+export type RecoverField = "shop_phone" | "email" | "both";
+
 /**
  * The diet a shop declares. Food shops use all three (0211); every other vertical keeps BOTH,
  * which is what "not answered" means.

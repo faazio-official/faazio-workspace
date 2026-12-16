@@ -38,6 +38,7 @@ import {
   gateway,
   type Category,
   type ContractTier,
+  type ExistingApplication,
   type GeoState,
   type SellerApplication,
   type SellerApplicationInput,
@@ -45,6 +46,7 @@ import {
   type SellerDraftDetails,
   type SellerDraftRecord,
 } from '@/services/api/GatewayClient';
+import type { TextInput } from 'react-native';
 import { deriveAccountGeo } from './sellerGeo';
 import { useAuthStore } from '@/state/authStore';
 import type { RootStackParamList } from '@/navigation/types';
@@ -70,6 +72,9 @@ import { WEB_PORTAL_URL } from '@/lib/config';
 import { portalEditPath, submissionChecks, submittedSummary } from './sellerSubmission';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SellWithUs'>;
+
+/** The colliding field(s) the "Is this a different shop?" recovery cleared. */
+type RecoverField = 'shop_phone' | 'email' | 'both';
 
 const CATEGORY_OPTIONS: { app: VendorDraft['app']; label: string }[] = [
   { app: 'MART', label: 'Mart' },
@@ -434,6 +439,13 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SellerApplication | null>(null);
+  // 409 conflict from POST /sellers: the shop phone or login email already belongs to an existing
+  // shop. Rendered as a structured card with the "Is this a different shop?" recovery instead of a
+  // flattened error string.
+  const [conflictApp, setConflictApp] = useState<ExistingApplication | null>(null);
+  const [recoverField, setRecoverField] = useState<RecoverField | null>(null);
+  const shopPhoneRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInput>(null);
   // "Register another category / shop" (0192): an existing ACTIVE or PENDING seller adds a shop for a
   // different Mart root category. The account identity (owner/KYC/bank) is already on file, so the form
   // reopens pre-filled and only the new shop's category, sub-category and details are collected.
@@ -491,15 +503,24 @@ export function SellerRegistrationScreen({ navigation }: Props) {
   const updateShopPhone = (key: string, raw: string) =>
     updateVendor(key, { shopPhone: raw.replace(/\D/g, '').slice(0, 10) });
 
+  const clearRecoverField = (field: 'shop_phone' | 'email') => {
+    setRecoverField((current) => {
+      if (current === null) return current;
+      if (current === 'both') return field === 'shop_phone' ? 'email' : 'shop_phone';
+      return current === field ? null : current;
+    });
+  };
+
   const toggleSameAsOwnerPhone = (shop: VendorDraft) => {
     const same = !shop.sameAsOwnerPhone;
     updateVendor(shop.key, {
       sameAsOwnerPhone: same,
       shopPhone: same ? ownerPhoneDigits : shop.shopPhone,
     });
+    if (same) clearRecoverField('shop_phone');
   };
 
-  // Keep a ticked shop number in step with the owner number, including while the owner edits it.
+  // Keep the ticked shop number in step with the owner number, including while the owner edits it.
   useEffect(() => {
     setVendors((prev) =>
       prev.some((v) => v.sameAsOwnerPhone && v.shopPhone !== ownerPhoneDigits)
@@ -511,6 +532,16 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         : prev,
     );
   }, [ownerPhoneDigits]);
+
+  // "Is this a different shop?" returns to step 1 with the colliding input focused and
+  // highlighted, so the merchant changes only that field and keeps everything else on file.
+  useEffect(() => {
+    if (recoverField === 'shop_phone' || recoverField === 'both') {
+      shopPhoneRef.current?.focus();
+    } else if (recoverField === 'email') {
+      emailRef.current?.focus();
+    }
+  }, [recoverField, step]);
 
   // The category pickers read the superadmin-owned taxonomy: one fetch per app brand in use, shared
   // by every shop of that app. A failure leaves the list empty and the pickers disabled with an
@@ -1149,6 +1180,8 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         ipLicenseGranted: true,
       });
       setResult(res);
+      setConflictApp(null);
+      setRecoverField(null);
       setAddingShop(false);
       setSubmittedApps(vendorPayload.map((item) => item.app).filter(Boolean));
       // The application is on the server now — the local autosaved draft is no longer needed.
@@ -1161,6 +1194,15 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       // resubmitting the same files that will fail again.
       if (err instanceof GatewayHttpError && err.code === 'shop_photo_unavailable') {
         updateVendor(shop.key, { shopPhotoUris: [] });
+      }
+      // A 409 naming an existing shop (shop phone or login email already registered) shows the
+      // structured conflict card with the "Is this a different shop?" recovery; the form state
+      // stays intact underneath it.
+      if (err instanceof GatewayHttpError && err.status === 409 && err.conflict) {
+        setConflictApp(err.conflict);
+        setRecoverField(null);
+        setError(null);
+        return;
       }
       setError(describeSubmitError(err));
     } finally {
@@ -1236,8 +1278,45 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         },
       ];
     });
+    setConflictApp(null);
+    setRecoverField(null);
     setAddingShop(true);
     setStep(1);
+    setError(null);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  // The "Is this a different shop?" recovery: keep the owner details, KYC, bank and passbook,
+  // clear only the colliding shop phone and/or login email, and return to step 1 with that input
+  // focused and highlighted.
+  const recoverDifferentShop = () => {
+    const conflict = conflictApp;
+    if (!conflict) return;
+    const matched = conflict.matchedField;
+    const clearShopPhone = matched === 'shop_phone' || matched === 'both' || matched === '';
+    const clearEmail = matched === 'email' || matched === 'login_email' || matched === 'both';
+    if (clearEmail) {
+      setForm((prev) => ({ ...prev, contactEmail: '' }));
+    }
+    if (clearShopPhone) {
+      setVendors((prev) =>
+        prev.map((v, index) =>
+          index === 0 ? { ...v, shopPhone: '', sameAsOwnerPhone: false } : v,
+        ),
+      );
+    }
+    setConflictApp(null);
+    setRecoverField(clearShopPhone && clearEmail ? 'both' : clearEmail ? 'email' : 'shop_phone');
+    setError(null);
+    setStep(1);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  // "View my existing shop": when the conflict is the shopper's own application (GET
+  // /sellers/me already returned it), dismiss the card and show the shop/status screen.
+  const viewExistingShop = () => {
+    setConflictApp(null);
+    setRecoverField(null);
     setError(null);
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
@@ -1346,6 +1425,31 @@ export function SellerRegistrationScreen({ navigation }: Props) {
       }
     });
   }, [portalEditUrl]);
+
+  const conflictMatched = conflictApp?.matchedField ?? '';
+  const conflictEmail = conflictMatched === 'email' || conflictMatched === 'login_email';
+  const conflictBoth = conflictMatched === 'both';
+  const conflictTitle = conflictEmail
+    ? 'Email already registered'
+    : conflictBoth
+      ? 'Shop phone and email already registered'
+      : 'Shop phone already registered';
+  const conflictShopValue = conflictApp?.maskedPhone || shop?.shopPhone || '';
+  const conflictValue = conflictBoth
+    ? [conflictShopValue, form.contactEmail].filter(Boolean).join(' · ')
+    : conflictEmail
+      ? form.contactEmail || 'the email you entered'
+      : conflictShopValue || 'the shop number you entered';
+  const conflictStatus =
+    (conflictApp?.status ?? '').toUpperCase() === 'ACTIVE'
+      ? 'Active'
+      : (conflictApp?.status ?? '').toUpperCase() === 'SUSPENDED'
+        ? 'Suspended'
+        : 'Under review';
+  // True when the conflict names the merchant's own application (GET /sellers/me already holds it):
+  // the secondary action then returns to the existing shop/status screen.
+  const conflictOwnShop =
+    !!conflictApp?.existingSellerId && conflictApp.existingSellerId === result?.sellerId;
 
   return (
     <View style={styles.container}>
@@ -1470,6 +1574,50 @@ export function SellerRegistrationScreen({ navigation }: Props) {
         {loadingStatus ? (
           <View style={styles.statusLoading}>
             <ActivityIndicator color={parentRamp.base} />
+          </View>
+        ) : conflictApp ? (
+          <View style={styles.conflictCard}>
+            <View style={styles.conflictHead}>
+              <AlertCircle size={ms(20)} color={semantic.warning} strokeWidth={2.2} />
+              <AppText style={styles.conflictTitle}>{conflictTitle}</AppText>
+            </View>
+            <View style={styles.conflictPill}>
+              <AppText style={styles.conflictValue} numberOfLines={2}>
+                {conflictValue}
+              </AppText>
+              {conflictApp.businessName ? (
+                <AppText style={styles.conflictShop} numberOfLines={1}>
+                  {conflictApp.businessName}
+                </AppText>
+              ) : null}
+              <AppText style={styles.conflictBadge}>{conflictStatus}</AppText>
+            </View>
+            <AppText style={styles.conflictGuidance}>
+              Your owner number can own multiple shops — just use a separate shop number and login
+              email for each shop.
+            </AppText>
+            <TouchableOpacity
+              style={styles.conflictBtn}
+              onPress={recoverDifferentShop}
+              activeOpacity={0.9}
+              accessibilityRole="button"
+              accessibilityLabel="Is this a different shop? Change shop number and email"
+            >
+              <AppText style={styles.conflictBtnText}>
+                Is this a different shop? Change shop number &amp; email
+              </AppText>
+            </TouchableOpacity>
+            {conflictOwnShop ? (
+              <TouchableOpacity
+                style={styles.conflictSecondary}
+                onPress={viewExistingShop}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="View my existing shop"
+              >
+                <AppText style={styles.conflictSecondaryText}>View my existing shop</AppText>
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : isUnderReview && !addingShop ? (
           <View style={styles.reviewCard}>
@@ -1640,11 +1788,19 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 prefix="+91"
                 placeholder="10-digit number customers can call"
                 value={shop.shopPhone}
-                onChangeText={(v) => updateShopPhone(shop.key, v)}
+                onChangeText={(v) => {
+                  updateShopPhone(shop.key, v);
+                  clearRecoverField('shop_phone');
+                }}
                 keyboardType="phone-pad"
                 maxLength={10}
                 editable={!shop.sameAsOwnerPhone}
+                inputRef={shopPhoneRef}
+                highlight={recoverField === 'shop_phone' || recoverField === 'both'}
               />
+              {recoverField === 'shop_phone' || recoverField === 'both' ? (
+                <AppText style={styles.conflictHelper}>Enter a new number for this shop</AppText>
+              ) : null}
 
               <View style={styles.samePhoneRow}>
                 <Checkbox checked={shop.sameAsOwnerPhone} onToggle={() => toggleSameAsOwnerPhone(shop)} />
@@ -1664,10 +1820,20 @@ export function SellerRegistrationScreen({ navigation }: Props) {
                 required
                 placeholder="owner@business.com"
                 value={form.contactEmail}
-                onChangeText={update('contactEmail')}
+                onChangeText={(v) => {
+                  update('contactEmail')(v);
+                  clearRecoverField('email');
+                }}
                 keyboardType="email-address"
                 autoCapitalize="none"
+                inputRef={emailRef}
+                highlight={recoverField === 'email' || recoverField === 'both'}
               />
+              {recoverField === 'email' || recoverField === 'both' ? (
+                <AppText style={styles.conflictHelper}>
+                  Enter a separate login email for this shop
+                </AppText>
+              ) : null}
 
               <PaperField
                 label="Shop address"
@@ -2510,6 +2676,99 @@ const styles = StyleSheet.create({
     color: neutral.inkMuted,
     textAlign: 'center',
     marginTop: vs(8),
+  },
+  conflictCard: {
+    backgroundColor: neutral.card,
+    borderRadius: ms(16),
+    borderWidth: 1,
+    borderColor: semantic.warning,
+    padding: hs(16),
+    marginBottom: SPACE.BLOCK,
+    alignSelf: 'stretch',
+  },
+  conflictHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: hs(8),
+  },
+  conflictTitle: {
+    flex: 1,
+    fontSize: ms(14),
+    fontWeight: '800',
+    color: neutral.ink,
+  },
+  conflictPill: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: hs(8),
+    marginTop: vs(12),
+    paddingHorizontal: hs(12),
+    paddingVertical: vs(10),
+    borderRadius: ms(12),
+    backgroundColor: semanticTint.warning,
+  },
+  conflictValue: {
+    fontSize: ms(12),
+    fontWeight: '700',
+    color: neutral.ink,
+    flexShrink: 1,
+  },
+  conflictShop: {
+    fontSize: ms(12),
+    fontWeight: '600',
+    color: neutral.inkMuted,
+    flexShrink: 1,
+  },
+  conflictBadge: {
+    marginLeft: 'auto',
+    fontSize: ms(10),
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    color: semantic.warning,
+  },
+  conflictGuidance: {
+    fontSize: ms(12),
+    color: neutral.inkMuted,
+    lineHeight: ms(18),
+    marginTop: vs(10),
+  },
+  conflictBtn: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: vs(46),
+    borderRadius: ms(12),
+    backgroundColor: parentRamp.base,
+    marginTop: vs(14),
+    paddingHorizontal: hs(16),
+  },
+  conflictBtnText: {
+    fontSize: ms(12),
+    fontWeight: '800',
+    color: parentRamp.onBase,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    textAlign: 'center',
+  },
+  conflictSecondary: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: vs(44),
+    marginTop: vs(8),
+  },
+  conflictSecondaryText: {
+    fontSize: ms(12),
+    fontWeight: '700',
+    color: parentRamp.base,
+  },
+  conflictHelper: {
+    fontSize: ms(11),
+    fontWeight: '700',
+    color: semantic.warning,
+    marginTop: vs(6),
   },
   statusLoading: { paddingVertical: vs(48), alignItems: 'center', justifyContent: 'center' },
   statusNoticeCard: {

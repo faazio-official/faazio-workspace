@@ -30,10 +30,10 @@ var ErrNotEditable = errors.New("sellers: application is not editable")
 // (migration 0068 enforces one application per lower-cased contact email).
 var ErrEmailTaken = errors.New("sellers: contact email already registered")
 
-// ErrShopPhoneTaken is returned when the shop phone already belongs to another account — as that
-// account's non-rejected shop (stores_phone_active_uniq, 0232) or as a live account's owner number.
-// One shop phone maps to one seller account, so a second shop — on this account or any other —
-// cannot claim the number. Since 0233 an owner phone may own many accounts, each with its own shop.
+// ErrShopPhoneTaken is returned when the shop phone already belongs to another account's shop
+// (stores_phone_active_uniq, 0232). One shop phone maps to one seller account, so a second shop —
+// on this account or any other — cannot claim the number. Since 0233 an owner phone may own many
+// accounts, each with its own shop phone.
 var ErrShopPhoneTaken = errors.New("sellers: shop phone already registered")
 
 type sellerPersistenceError struct {
@@ -991,9 +991,10 @@ type ExistingApplication struct {
 	BusinessName string
 	Phone        string
 	Status       string
-	// MatchedField names the submitted identifier this row matched: "shop_phone", "phone", "email",
+	// MatchedField names the submitted identifier this row matched: "shop_phone", "email",
 	// "login_email" or "both" (shop phone + email). The guard matches every column in one query, so
-	// only these booleans know which one collided — and the 409 says it.
+	// only these booleans know which one collided — and the 409 says it. The owner phone is never a
+	// match since 0233: one owner number may own many shops.
 	MatchedField string
 	// PortalLoginExists is true when the conflict is a live portal login already holding the email
 	// (matchedField "login_email"): the answer is login_email_in_use, and SellerID / UserID name the
@@ -1002,18 +1003,17 @@ type ExistingApplication struct {
 }
 
 // matchedFieldName turns the duplicate guard's match booleans into the field name the 409 carries.
-// The submitted shop phone, the owner phone and the contact email are the three identifiers a new
-// account may not reuse: each one belongs to one account, and the 409 has to name the one that
-// collided so the form can point at it. When several match, the most specific one is named (shop
-// phone first, and shop phone + email keeps the "both" the landing page already renders).
-func matchedFieldName(shopPhoneMatch, ownerPhoneMatch, emailMatch bool) string {
+// The submitted shop phone and the contact email are the two identifiers a new account may not reuse:
+// each one belongs to one shop account, and the 409 has to name the one that collided so the form can
+// point at it. When both match, "both" keeps the shop phone + email pair the landing page renders.
+// Since 0233 the owner phone is never a collision: one owner number may own many shops, each with its
+// own shop phone and login email.
+func matchedFieldName(shopPhoneMatch, emailMatch bool) string {
 	switch {
 	case shopPhoneMatch && emailMatch:
 		return "both"
 	case shopPhoneMatch:
 		return "shop_phone"
-	case ownerPhoneMatch:
-		return "phone"
 	case emailMatch:
 		return "email"
 	default:
@@ -1026,21 +1026,24 @@ func matchedFieldName(shopPhoneMatch, ownerPhoneMatch, emailMatch bool) string {
 // ever sign in to may be filed — they sign in to the console or use another address.
 const (
 	LoginEmailTakenCode    = "login_email_in_use"
-	LoginEmailTakenMessage = "This email is already registered to an existing portal login. Sign in to the Seller Console or use a different email."
+	LoginEmailTakenMessage = "This email is already registered to another shop. Sign in or use a different email for a new shop."
 )
 
-// FindActiveConflict returns the account a new submission collides with. The 1:1 identity lock
-// matches THREE identifiers against the live applications (PENDING_REVIEW, ACTIVE or SUSPENDED):
+// FindActiveConflict returns the account a new submission collides with. The identity lock matches
+// TWO identifiers against the live applications (PENDING_REVIEW, ACTIVE or SUSPENDED):
 //
 //	1. the normalised ten-digit SHOP phone (a non-rejected directory.stores.phone),
-//	2. the normalised ten-digit OWNER phone (sellers.sellers.phone),
-//	3. the lower-cased contact email (sellers.sellers.contact_email).
+//	2. the lower-cased contact email (sellers.sellers.contact_email).
 //
-// matchedField names which one collided ("shop_phone", "phone", "email", or "both" for the shop
-// phone + email), and the handler answers 409 application_already_exists instead of inserting a
-// second row for a merchant who already holds an account. Both comparisons are the normalised
+// matchedField names which one collided ("shop_phone", "email", or "both" for the shop phone +
+// email), and the handler answers 409 application_already_exists instead of inserting a second row for
+// a shop phone or login email that already belongs to a shop. Both comparisons are the normalised
 // trailing ten digits, exactly like the unique indexes, because a row written before 0197 may still
 // hold the digits as typed while the submitter sends "+91 …".
+//
+// 0233: the OWNER phone (sellers.sellers.phone) is deliberately NOT matched here — one owner number
+// may own many independent shops, each with its own shop phone, login email, KYC and payouts. A
+// second account under the same owner phone with a fresh shop phone and email is a new shop.
 //
 // The same email is then matched against admins.portal_users: a live portal login on the address
 // means the merchant already has a sign-in, so no seller row nobody could log in to may be created
@@ -1051,18 +1054,17 @@ const (
 //
 // REJECTED and PENDING_DELETION seller rows are excluded from the seller-row lookup: those are
 // resubmitted through the normal promote path.
-func (r *Repo) FindActiveConflict(ctx context.Context, shopPhone, ownerPhone, email string) (ExistingApplication, bool, error) {
+func (r *Repo) FindActiveConflict(ctx context.Context, shopPhone, email string) (ExistingApplication, bool, error) {
 	if r.pool == nil {
 		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
 	}
 	shopKey := phoneMatchKey(shopPhone)
-	ownerKey := phoneMatchKey(ownerPhone)
 	mail := strings.ToLower(strings.TrimSpace(email))
-	if shopKey == "" && ownerKey == "" && mail == "" {
+	if shopKey == "" && mail == "" {
 		return ExistingApplication{}, false, nil
 	}
 	var out ExistingApplication
-	var shopPhoneMatch, ownerPhoneMatch, emailMatch bool
+	var shopPhoneMatch, emailMatch bool
 	err := r.pool.QueryRow(ctx, `
 		select seller_id, coalesce(user_id,''), owner_name, coalesce(phone,''), status::text,
 		       coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
@@ -1071,27 +1073,25 @@ func (r *Repo) FindActiveConflict(ctx context.Context, shopPhone, ownerPhone, em
 		                             where st.seller_id = s.seller_id
 		                               and st.approval_status <> 'REJECTED'::seller_status
 		                               and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)),
-		       ($2 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2),
-		       ($3 <> '' and lower(coalesce(contact_email,'')) = $3)
+		       ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
 		  from sellers.sellers s
 		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
 		   and (($1 <> '' and exists(select 1 from directory.stores st
 		                              where st.seller_id = s.seller_id
 		                                and st.approval_status <> 'REJECTED'::seller_status
 		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1))
-		     or ($2 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)
-		     or ($3 <> '' and lower(coalesce(contact_email,'')) = $3))
+		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2))
 		 order by updated_at desc nulls last
-		 limit 1`, shopKey, ownerKey, mail).
+		 limit 1`, shopKey, mail).
 		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status,
-			&out.BusinessName, &shopPhoneMatch, &ownerPhoneMatch, &emailMatch)
+			&out.BusinessName, &shopPhoneMatch, &emailMatch)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return r.findLoginEmailConflict(ctx, mail)
 		}
 		return ExistingApplication{}, false, err
 	}
-	out.MatchedField = matchedFieldName(shopPhoneMatch, ownerPhoneMatch, emailMatch)
+	out.MatchedField = matchedFieldName(shopPhoneMatch, emailMatch)
 	return out, true, nil
 }
 
@@ -1592,11 +1592,11 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		}
 	}
 	for _, v := range vendors {
-		stage = "claim_shop_photos"
-		// One shop phone, one account (0232/0233): the number must not already belong to another
-		// seller's shop or to another live account's owner number. Checked before the insert so the
-		// merchant gets a 409 naming the field instead of a database constraint error, and the same
-		// statement the stores_phone_active_uniq index enforces is what the check reads.
+		// One shop phone, one account (0232): the number must not already belong to another seller's
+		// shop. The owner phone (0233) may own many accounts, so it is not checked here. Checked
+		// before the insert so the merchant gets a 409 naming the field instead of a database
+		// constraint error, and the same statement the stores_phone_active_uniq index enforces is
+		// what the check reads.
 		stage = "check_shop_phone"
 		if err := ensureShopPhoneFree(ctx, tx, created.SellerID, v.Phone); err != nil {
 			return Seller{}, err
@@ -4065,13 +4065,14 @@ func (r *Repo) FindConflictByShopPhone(ctx context.Context, phone string) (Exist
 	return out, true, nil
 }
 
-// ensureShopPhoneFree refuses a shop phone that already belongs to ANOTHER account: a non-rejected
-// shop of another seller (stores_phone_active_uniq, 0232) or the owner number of another live account
-// (0233 — numbers never overlap across accounts on either side). One shop phone maps to one shop and
-// to one account: a second shop — on this account or any other — cannot claim it, which is what keeps
-// duplicate accounts from being created for the same shop. The seller's own account is excluded so a
-// resubmission keeps the number it already registered (a same-account duplicate still hits the index
-// and answers 409 phone_taken). A blank or unparseable value is left to the nullable column.
+// ensureShopPhoneFree refuses a shop phone that already belongs to ANOTHER account's shop
+// (stores_phone_active_uniq, 0232). One shop phone maps to one shop and to one account: a second
+// shop — on this account or any other — cannot claim it, which is what keeps duplicate accounts for
+// the same shop from being created. The owner phone (sellers.sellers.phone) is NOT checked: since
+// 0233 one owner number may own many independent shops, each with its own shop phone and login
+// email. The seller's own account is excluded so a resubmission keeps the number it already
+// registered (a same-account duplicate still hits the index and answers 409 phone_taken). A blank or
+// unparseable value is left to the nullable column.
 func ensureShopPhoneFree(ctx context.Context, q execQuerier, sellerID, phone string) error {
 	key := phoneMatchKey(phone)
 	if key == "" {
@@ -4082,10 +4083,6 @@ func ensureShopPhoneFree(ctx context.Context, q execQuerier, sellerID, phone str
 		select exists(select 1 from directory.stores
 		               where seller_id <> $1
 		                 and approval_status <> 'REJECTED'::seller_status
-		                 and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)
-		    or exists(select 1 from sellers.sellers
-		               where seller_id <> $1
-		                 and status not in ('REJECTED'::seller_status, 'PENDING_DELETION'::seller_status)
 		                 and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)`,
 		sellerID, key).Scan(&taken); err != nil {
 		return err

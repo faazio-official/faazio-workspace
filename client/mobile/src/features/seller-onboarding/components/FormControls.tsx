@@ -1,10 +1,11 @@
 import React from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import type { TextInput } from 'react-native';
 import { Camera, BadgeCheck } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import { hs, ms, vs } from '@/utils/responsive';
-import { neutral, parentRamp } from '@/theme/brandTokens';
+import { neutral, parentRamp, semantic } from '@/theme/brandTokens';
 
 export interface TextInputFieldProps {
   label: string;
@@ -51,6 +52,10 @@ export interface PaperFieldProps extends Omit<TextInputFieldProps, 'label'> {
   hint?: string;
   /** Fixed text shown inline before the value, e.g. a `+91` dial code. */
   prefix?: string;
+  /** Lets the screen focus the colliding field when a 409 recovery returns to step 1. */
+  inputRef?: React.Ref<TextInput>;
+  /** Marks the one input a duplicate-shop 409 named. */
+  highlight?: boolean;
 }
 
 /**
@@ -69,6 +74,8 @@ export function PaperField({
   required = false,
   hint,
   prefix,
+  inputRef,
+  highlight = false,
 }: PaperFieldProps) {
   return (
     <View style={styles.paperField}>
@@ -81,10 +88,12 @@ export function PaperField({
       <View style={prefix ? styles.paperValueRow : undefined}>
         {prefix ? <AppText style={styles.paperPrefix}>{prefix}</AppText> : null}
         <AppTextInput
+          ref={inputRef}
           style={[
             styles.paperInput,
             prefix ? styles.paperInputInline : null,
             !editable && styles.paperInputReadOnly,
+            highlight && styles.paperInputHighlight,
           ]}
           placeholder={placeholder}
           placeholderTextColor={neutral.inkSubtle}
@@ -177,6 +186,7 @@ const styles = StyleSheet.create({
     color: neutral.ink,
   },
   paperInputReadOnly: { color: neutral.inkMuted },
+  paperInputHighlight: { borderBottomColor: semantic.warning, borderBottomWidth: 2 },
   paperValueRow: {
     flexDirection: 'row',
     alignItems: 'center',

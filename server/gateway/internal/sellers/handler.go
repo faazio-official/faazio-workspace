@@ -876,20 +876,16 @@ func validPublicPhone(value string) bool {
 
 // duplicateApplicationMessage is the 409 copy for the field that actually collided, so the applicant is
 // never told to change a field that is still free (the guard matches every identifier in one query).
-// The shop phone, the owner phone and the contact email each belong to one account under the 1:1
-// identity lock, and a portal login already on the email is answered with its own code and copy.
+// Since 0233 one owner phone may own many shops, so only the shop phone and the contact email
+// identify one shop account; a portal login already on the email keeps its own code.
 func duplicateApplicationMessage(matchedField string) string {
 	switch matchedField {
-	case "email":
-		return "A seller application with this email address already exists."
-	case "phone":
-		return "A seller application with this owner phone number already exists."
-	case "both":
-		return "A seller application with this shop phone number and email already exists."
-	case "login_email":
+	case "email", "login_email":
 		return LoginEmailTakenMessage
+	case "both":
+		return "This shop phone and email are already registered to an existing shop."
 	default:
-		return "A seller application for this shop phone number already exists."
+		return "This shop phone number is already registered to an existing shop."
 	}
 }
 
@@ -1358,20 +1354,21 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 		httpx.Fail(w, http.StatusBadRequest, "invalid_contract_tier", "select a valid contract tier")
 		return
 	}
-	// One shop phone, one owner phone, one contact email, one portal login: a second submission for
-	// any of them — a SHOP phone already held by a non-rejected shop, the OWNER phone, or a contact
-	// email already on a PENDING_REVIEW / ACTIVE / SUSPENDED account — is the same merchant, not a
-	// new one: answer with the application they already hold so the owner is told where to look (the
-	// console, with their sign-in) and the reviewer never sees the same shop twice. A contact email
-	// that already owns a live portal login is refused before any row is written (login_email_in_use),
-	// so no seller row nobody could sign in to is ever created. A REJECTED row is not blocked —
-	// CreateExtended promotes it back to PENDING_REVIEW in place, with the newly claimed KYC and shop
-	// media.
+	// One shop phone and one contact email per shop account: a second submission for either — a
+	// SHOP phone already held by a non-rejected shop, or a contact email already on a
+	// PENDING_REVIEW / ACTIVE / SUSPENDED account — is the same shop, not a new one: answer with
+	// the application it already holds so the owner is told where to look (the console, with their
+	// sign-in) and the reviewer never sees the same shop twice. A contact email that already owns a
+	// live portal login is refused before any row is written (login_email_in_use), so no seller row
+	// nobody could sign in to is ever created. Since 0233 the OWNER phone is not a conflict: one
+	// owner number may own many independent shops, each with its own shop phone and email. A
+	// REJECTED row is not blocked — CreateExtended promotes it back to PENDING_REVIEW in place,
+	// with the newly claimed KYC and shop media.
 	shopPhone := req.ContactPhone
 	if len(req.Vendors) > 0 && strings.TrimSpace(req.Vendors[0].Phone) != "" {
 		shopPhone = req.Vendors[0].Phone
 	}
-	existingApp, found, ferr := h.repo.FindActiveConflict(r.Context(), shopPhone, req.ContactPhone, req.ContactEmail)
+	existingApp, found, ferr := h.repo.FindActiveConflict(r.Context(), shopPhone, req.ContactEmail)
 	if ferr != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "sellers_unavailable", "sellers unavailable")
 		return
