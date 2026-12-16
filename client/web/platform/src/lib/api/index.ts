@@ -51,6 +51,7 @@ import type {
   MenuAddonRecord,
   NotificationPreferences,
   OrderRecord,
+  OrderSplitSummary,
   OrderStatus,
   PortalCredential,
   PrescriptionStatus,
@@ -2278,6 +2279,9 @@ export interface AdminOrdersFilter {
   storeId?: string | undefined;
   stateCode?: string | undefined;
   districtCode?: string | undefined;
+  jillaCode?: string | undefined;
+  zoneCode?: string | undefined;
+  paymentMode?: string | undefined;
   status?: OrderStatus | "ALL" | undefined;
   q?: string | undefined;
   from?: string | undefined;
@@ -2341,6 +2345,18 @@ export function mapAdminOrderRow(raw: Raw): OrderRecord {
   const placedAt = toStr(raw["placedAt"]);
   const placed = Date.parse(placedAt);
   const slaRaw = toStr(raw["slaDueAt"]);
+  const splits: OrderSplitSummary[] = Array.isArray(raw["splits"])
+    ? (raw["splits"] as Raw[]).map((sp) => ({
+        splitId: toStr(sp["splitId"]),
+        storeId: toStr(sp["storeId"]),
+        storeName: optStr(sp["storeName"]),
+        sellerId: optStr(sp["sellerId"]),
+        sellerName: optStr(sp["sellerName"]),
+        status: toStr(sp["status"]),
+        pickupOtp: optStr(sp["pickupOtp"]),
+        amountPaisa: Number(sp["subtotalPaisa"] ?? 0) || 0,
+      }))
+    : [];
   return {
     orderId: toStr(raw["orderId"]),
     orderNumber: optStr(raw["orderNumber"]),
@@ -2354,6 +2370,13 @@ export function mapAdminOrderRow(raw: Raw): OrderRecord {
     districtName: optStr(raw["districtName"]) ?? optStr(raw["city"]),
     stateCode: toStr(raw["stateCode"]),
     districtCode: optStr(raw["districtCode"]),
+    jillaCode: optStr(raw["jillaCode"]),
+    zoneCode: optStr(raw["zoneCode"]),
+    paymentMode: optStr(raw["paymentMode"]),
+    collectedMode: optStr(raw["collectedMode"]),
+    tipPaisa: Number(raw["tipPaisa"] ?? 0) || 0,
+    splitCount: Number(raw["splitCount"] ?? splits.length ?? 0) || 0,
+    splits,
     sector: (toStr(raw["sector"]) || "MART") as Sector,
     itemsCount: Number(raw["itemsCount"] ?? 0) || 0,
     amountPaisa: Number(raw["amountPaisa"] ?? 0) || 0,
@@ -2371,6 +2394,9 @@ function adminOrderQuery(filter: AdminOrdersFilter): Record<string, string | num
     storeId: filter.storeId,
     stateCode: filter.stateCode,
     districtCode: filter.districtCode,
+    jillaCode: filter.jillaCode,
+    zoneCode: filter.zoneCode,
+    paymentMode: filter.paymentMode,
     status: filter.status && filter.status !== "ALL" ? filter.status : undefined,
     q: filter.q,
     from: filter.from,
@@ -5511,6 +5537,8 @@ export interface MenuDto {
   imageKey?: string | undefined;
   /** Item's own IST selling windows (0195); `[]` inherits the shop window. Omitted = unchanged. */
   availabilitySlots?: { start: string; end: string }[] | undefined;
+  /** Timing-only schedule: orderable strictly inside availabilitySlots regardless of shop hours (0224). */
+  timingOnlyMode?: boolean | undefined;
   /** A freshly picked photo; already cropped to 1:1 and encoded as WebP by the picker. */
   imageFile?: File | undefined;
   /** Pixel size of that cropped square (the locked 1:1 contract sent to the media registry). */
@@ -5681,6 +5709,7 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
     ...(dto.availabilitySlots !== undefined
       ? { availabilitySlots: dto.availabilitySlots }
       : {}),
+    ...(dto.timingOnlyMode !== undefined ? { timingOnlyMode: dto.timingOnlyMode } : {}),
   };
 
   const saved = remoteConfigured()
@@ -5993,4 +6022,391 @@ export function updateRewardRates(patch: Partial<RewardsRates>): void {
     () => state().set(() => ({ rewardRates: before })),
   );
   audit({ action: "REWARDS_RATES_UPDATE", entity: "rewards.rates", entityId: "default", before, after: next });
+}
+
+/* -------------------------------- User 360 ------------------------------- */
+
+export interface User360Keyword {
+  query: string;
+  count: number;
+}
+
+export interface User360Order {
+  orderId: string;
+  placedAt: string;
+  status: string;
+  paymentMode: string;
+  totalChargedPaisa: number;
+  couponCode: string;
+  tipPaisa: number;
+}
+
+export interface User360 {
+  summary: {
+    userId: string;
+    name: string;
+    phone: string;
+    email: string;
+    joinedAt: string;
+    totalOrders: number;
+    paidOrders: number;
+    cancelledOrders: number;
+    totalPaidPaisa: number;
+  };
+  payments: { upiPaisa: number; codCashPaisa: number; codUpiPaisa: number };
+  verticals: { mart: number; food: number; pharma: number; other: number };
+  loyalty: {
+    coins: number;
+    streak: number;
+    streakTarget: number;
+    streak6AchievedCount: number;
+    streak7AchievedCount: number;
+    streak6DiscountUsedCount: number;
+    streak7DiscountUsedCount: number;
+  };
+  keywords: { mart: User360Keyword[]; food: User360Keyword[]; pharma: User360Keyword[] };
+  usedCoupons: string[];
+  orders: User360Order[];
+}
+
+export async function fetchUser360(userId: string): Promise<User360> {
+  const raw = await remote.get<Raw>(`/admin/users/${encodeURIComponent(userId)}/360`);
+  return toCamel(raw) as unknown as User360;
+}
+
+export interface AdminTipRow {
+  orderId: string;
+  customerOrderId: string;
+  riderId: string;
+  riderName?: string;
+  riderPhone?: string;
+  districtCode?: string;
+  tipPaisa: number;
+  status?: string;
+  completedAt?: string;
+}
+
+export interface AdminTipsResult {
+  tips: AdminTipRow[];
+  totalTipPaisa: number;
+  tippedOrders: number;
+  byRider: { riderId: string; riderName?: string; tipPaisa: number }[];
+}
+
+export async function fetchAdminTips(filter: {
+  district?: string;
+  state?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+} = {}): Promise<AdminTipsResult> {
+  const raw = await remote.get<Raw>("/admin/delivery/tips", {
+    query: {
+      district: filter.district,
+      state: filter.state,
+      from: filter.from,
+      to: filter.to,
+      limit: filter.limit,
+    },
+  });
+  const body = toCamel(raw) as Raw;
+  return {
+    tips: ((body["tips"] as Raw[]) ?? []).map((row) => ({
+      orderId: toStr(row["orderId"]),
+      customerOrderId: toStr(row["customerOrderId"]),
+      riderId: toStr(row["riderId"]),
+      riderName: optStr(row["riderName"]),
+      riderPhone: optStr(row["riderPhone"]),
+      districtCode: optStr(row["districtCode"]),
+      tipPaisa: Number(row["tipPaisa"] ?? 0) || 0,
+      status: optStr(row["status"]),
+      completedAt: optStr(row["completedAt"]),
+    })),
+    totalTipPaisa: Number(body["totalTipPaisa"] ?? 0) || 0,
+    tippedOrders: Number(body["tippedOrders"] ?? 0) || 0,
+    byRider: ((body["byRider"] as Raw[]) ?? []).map((row) => ({
+      riderId: toStr(row["riderId"]),
+      riderName: optStr(row["riderName"]),
+      tipPaisa: Number(row["tipPaisa"] ?? 0) || 0,
+    })),
+  };
+}
+
+export interface ProductStats {
+  productId: string;
+  soldCount: number;
+  revenuePaisa: number;
+  byOffer: { couponCode: string; sold: number }[];
+}
+
+export async function fetchProductStats(
+  productId: string,
+  period: "day" | "week" | "month" | "year" = "month",
+  filter: { state?: string; jilla?: string; district?: string; zone?: string } = {},
+): Promise<ProductStats> {
+  const raw = await remote.get<Raw>(`/admin/products/${encodeURIComponent(productId)}/stats`, {
+    query: { period, ...filter },
+  });
+  const body = toCamel(raw) as Raw;
+  return {
+    productId: toStr(body["productId"]),
+    soldCount: Number(body["soldCount"] ?? 0) || 0,
+    revenuePaisa: Number(body["revenuePaisa"] ?? 0) || 0,
+    byOffer: ((body["byOffer"] as Raw[]) ?? []).map((row) => ({
+      couponCode: toStr(row["couponCode"]),
+      sold: Number(row["sold"] ?? 0) || 0,
+    })),
+  };
+}
+
+export async function setAdminProductOverride(
+  productId: string,
+  disabled: boolean,
+  reason = "",
+): Promise<void> {
+  await writeAwaited("patch", `/admin/items/product/${encodeURIComponent(productId)}/override`, {
+    disabled,
+    ...(reason.trim() ? { reason: reason.trim() } : {}),
+  });
+}
+
+export interface SellerCombo {
+  comboId: string;
+  sellerId: string;
+  storeId: string;
+  storeName?: string;
+  sellerName?: string;
+  name: string;
+  translations?: Record<string, { name?: string }>;
+  itemIds: string[];
+  comboPricePaisa: number;
+  viewsCount: number;
+  ordersCount: number;
+  conversionPct: number;
+  active: boolean;
+  createdAt?: string;
+}
+
+function mapCombo(row: Raw): SellerCombo {
+  return {
+    comboId: toStr(row["comboId"]),
+    sellerId: toStr(row["sellerId"]),
+    storeId: toStr(row["storeId"]),
+    storeName: optStr(row["storeName"]),
+    sellerName: optStr(row["sellerName"]),
+    name: toStr(row["name"]),
+    translations: (row["translations"] as Record<string, { name?: string }> | undefined) ?? undefined,
+    itemIds: Array.isArray(row["itemIds"]) ? (row["itemIds"] as unknown[]).map((v) => toStr(v)) : [],
+    comboPricePaisa: Number(row["comboPricePaisa"] ?? 0) || 0,
+    viewsCount: Number(row["viewsCount"] ?? 0) || 0,
+    ordersCount: Number(row["ordersCount"] ?? 0) || 0,
+    conversionPct: Number(row["conversionPct"] ?? 0) || 0,
+    active: row["active"] !== false,
+    createdAt: optStr(row["createdAt"]),
+  };
+}
+
+export async function fetchSellerCombos(): Promise<SellerCombo[]> {
+  if (!remoteConfigured()) return [];
+  const raw = await remote.get<{ combos: Raw[] }>("/seller/combos");
+  const body = toCamel(raw) as Raw;
+  const rows = Array.isArray(body["combos"]) ? (body["combos"] as Raw[]) : [];
+  return rows.map(mapCombo);
+}
+
+export async function fetchAdminCombos(filter: { district?: string; state?: string } = {}): Promise<SellerCombo[]> {
+  if (!remoteConfigured()) return [];
+  const raw = await remote.get<{ combos: Raw[] }>("/admin/combos", { query: filter });
+  const body = toCamel(raw) as Raw;
+  const rows = Array.isArray(body["combos"]) ? (body["combos"] as Raw[]) : [];
+  return rows.map(mapCombo);
+}
+
+export async function createSellerCombo(input: {
+  storeId: string;
+  name: string;
+  itemIds: string[];
+  price: number;
+  active?: boolean;
+}): Promise<SellerCombo> {
+  const raw = await remote.post<Raw>("/seller/combos", input);
+  return mapCombo(toCamel(raw) as Raw);
+}
+
+
+/* ------------------------- admin gap-closure reads ------------------------- */
+
+export interface ProductStatsOffer {
+  couponCode: string;
+  sold: number;
+}
+
+/** One product's sales over a period (GET /admin/products/{id}/stats). */
+export interface ProductStats {
+  productId: string;
+  soldCount: number;
+  revenuePaisa: number;
+  byOffer: ProductStatsOffer[];
+}
+
+export async function fetchProductStats(
+  productId: string,
+  period: "day" | "week" | "month" | "year" = "week",
+): Promise<ProductStats> {
+  return remote.get<ProductStats>(
+    `/admin/products/${encodeURIComponent(productId)}/stats?period=${period}`,
+  );
+}
+
+/** Super Admin item lock: PATCH /admin/items/product/{id}/override. */
+export async function setAdminProductOverride(
+  productId: string,
+  disabled: boolean,
+  reason?: string,
+): Promise<{ id: string; disabled: boolean; reason: string }> {
+  return remote.patch<{ id: string; disabled: boolean; reason: string }>(
+    `/admin/items/product/${encodeURIComponent(productId)}/override`,
+    { disabled, reason: reason ?? "" },
+  );
+}
+
+export interface AdminTipRow {
+  orderId: string;
+  customerOrderId: string;
+  riderId: string;
+  riderName?: string;
+  riderPhone?: string;
+  districtCode?: string;
+  tipPaisa: number;
+  status?: string;
+  completedAt?: string;
+}
+
+export interface AdminTipsRider {
+  riderId: string;
+  riderName: string;
+  tipPaisa: number;
+}
+
+/** The Super Admin rider-tips ledger (GET /admin/delivery/tips). */
+export interface AdminTipsResult {
+  tips: AdminTipRow[];
+  totalTipPaisa: number;
+  tippedOrders: number;
+  byRider: AdminTipsRider[];
+}
+
+export async function fetchAdminTips(): Promise<AdminTipsResult> {
+  return remote.get<AdminTipsResult>("/admin/delivery/tips");
+}
+
+/** One seller-created combo bundle (catalog.seller_combos). */
+export interface SellerCombo {
+  comboId: string;
+  sellerId: string;
+  storeId: string;
+  storeName?: string;
+  sellerName?: string;
+  name: string;
+  translations?: Record<string, Record<string, string>>;
+  itemIds: string[];
+  comboPricePaisa: number;
+  viewsCount: number;
+  ordersCount: number;
+  conversionPct: number;
+  active: boolean;
+  createdAt?: string;
+}
+
+export async function fetchSellerCombos(): Promise<SellerCombo[]> {
+  const res = await remote.get<{ combos: SellerCombo[] }>("/seller/combos");
+  return res.combos ?? [];
+}
+
+export interface CreateSellerComboInput {
+  storeId: string;
+  name: string;
+  itemIds: string[];
+  /** Whole rupees, as the form collects it. */
+  price: number;
+}
+
+export async function createSellerCombo(input: CreateSellerComboInput): Promise<SellerCombo> {
+  return remote.post<SellerCombo>("/seller/combos", {
+    storeId: input.storeId,
+    name: input.name,
+    itemIds: input.itemIds,
+    price: input.price,
+  });
+}
+
+export interface User360Summary {
+  userId: string;
+  name: string;
+  phone: string;
+  email: string;
+  joinedAt: string;
+  totalOrders: number;
+  paidOrders: number;
+  cancelledOrders: number;
+  totalPaidPaisa: number;
+}
+
+export interface User360Payments {
+  upiPaisa: number;
+  codCashPaisa: number;
+  codUpiPaisa: number;
+}
+
+export interface User360Verticals {
+  mart: number;
+  food: number;
+  pharma: number;
+  other: number;
+}
+
+export interface User360Loyalty {
+  coins: number;
+  streak: number;
+  streakTarget: number;
+  streak6AchievedCount: number;
+  streak7AchievedCount: number;
+  streak6DiscountUsedCount: number;
+  streak7DiscountUsedCount: number;
+}
+
+export interface User360Keyword {
+  query: string;
+  count: number;
+}
+
+export interface User360Keywords {
+  mart: User360Keyword[];
+  food: User360Keyword[];
+  pharma: User360Keyword[];
+}
+
+export interface User360Order {
+  orderId: string;
+  placedAt: string;
+  status: string;
+  paymentMode: string;
+  totalChargedPaisa: number;
+  couponCode: string;
+  tipPaisa: number;
+}
+
+/** One customer's User 360 (GET /admin/users/{id}/360). */
+export interface User360 {
+  summary: User360Summary;
+  payments: User360Payments;
+  verticals: User360Verticals;
+  loyalty: User360Loyalty;
+  keywords: User360Keywords;
+  usedCoupons: string[];
+  orders: User360Order[];
+}
+
+export async function fetchUser360(userId: string): Promise<User360> {
+  return remote.get<User360>(`/admin/users/${encodeURIComponent(userId)}/360`);
 }

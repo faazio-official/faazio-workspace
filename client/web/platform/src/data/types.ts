@@ -555,6 +555,19 @@ export interface OrderRecord {
   stateCode: string;
   /** Operational district of the vendor (admin boards). */
   districtCode?: string | undefined;
+  /** Revenue jilla of the vendor's district (admin boards, 0222). */
+  jillaCode?: string | undefined;
+  /** City zone inside the district (admin boards, 0222). */
+  zoneCode?: string | undefined;
+  /** How the customer agreed to pay: UPI, COD_CASH or COD_UPI (0221). */
+  paymentMode?: string | undefined;
+  /** What the rider actually collected at the door: CASH or UPI_QR (0221). */
+  collectedMode?: string | undefined;
+  /** Customer tip on the order, in paisa (0225). */
+  tipPaisa?: number | undefined;
+  /** Number of per-seller splits on a multi-seller order (0221). */
+  splitCount?: number | undefined;
+  splits?: OrderSplitSummary[] | undefined;
   sector: Sector;
   itemsCount: number;
   amountPaisa: number;
@@ -577,6 +590,18 @@ export interface OrderLineSummary {
   qty: number;
   /** Whole rupees per unit, as the seller wire sends it. */
   unitPrice: number;
+}
+
+/** One seller's pickup leg on a multi-seller order (checkout.order_splits, 0221). */
+export interface OrderSplitSummary {
+  splitId: string;
+  storeId: string;
+  storeName?: string | undefined;
+  sellerId?: string | undefined;
+  sellerName?: string | undefined;
+  status: string;
+  pickupOtp?: string | undefined;
+  amountPaisa?: number | undefined;
 }
 
 /** payments.settlement_ledger */
@@ -653,6 +678,14 @@ export interface CouponRecord {
   maxDiscountPaisa: number;
   validTill: string;
   active: boolean;
+  /** Per-customer usage cap (0233/0223): 1 = one use per account. */
+  perUserLimit?: number | undefined;
+  /** Total platform usage ceiling; null/absent = unlimited. */
+  maxTotalUses?: number | null | undefined;
+  currentUses?: number | undefined;
+  /** Store-scoped seller offer when present (0223); null = platform-wide. */
+  storeId?: string | undefined;
+  createdByRole?: "SUPER_ADMIN" | "SELLER" | undefined;
 }
 
 /** ads.sponsored_slots */
@@ -1155,6 +1188,8 @@ export interface MenuItemRecord {
   modifierGroups?: DishOptionGroupDto[] | undefined;
   /** Dish's own IST selling windows (0195); empty/absent means it inherits the shop's hours. */
   availabilitySlots?: { start: string; end: string }[] | undefined;
+  /** True → orderable strictly inside availabilitySlots, ignoring shop hours (0224). */
+  timingOnlyMode?: boolean | undefined;
   /** The seller's In stock / Out of stock toggle for this dish. */
   inStock?: boolean | undefined;
   sellerId?: string | undefined;

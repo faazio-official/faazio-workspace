@@ -499,7 +499,7 @@ export function ProductReviewDialog({
                   onClick={() => {
                     const next = !locked;
                     setLockBusy(true);
-                    setAdminProductOverride(base.productId, next, lockReason)
+                    setAdminProductOverride(base.id, next, lockReason)
                       .then(() => {
                         setLocked(next);
                         toast.success(next ? "Item locked" : "Item unlocked");
