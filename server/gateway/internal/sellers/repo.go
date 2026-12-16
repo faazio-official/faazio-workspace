@@ -1229,7 +1229,8 @@ func (r *Repo) findEmailConflict(ctx context.Context, tx pgx.Tx, email, sellerID
 	var out EmailConflict
 	err := tx.QueryRow(ctx, `
 		select role, name, id from (
-		  select pu.role, coalesce(nullif(pu.display_name,''), pu.email), pu.user_id, 0 as rank
+		  select pu.role as role, coalesce(nullif(pu.display_name,''), pu.email) as name,
+		         pu.user_id as id, 0 as rank
 		    from admins.portal_users pu
 		   where lower(pu.email) = $1
 		     and pu.deleted_at is null
@@ -1239,7 +1240,7 @@ func (r *Repo) findEmailConflict(ctx context.Context, tx pgx.Tx, email, sellerID
 		    from admins.district_admins a
 		   where lower(a.email) = $1 and a.active
 		  union all
-		  select 'SELLER', coalesce(nullif(s.owner_name,''), s.contact_email), s.seller_id, 2
+		  select 'SELLER', coalesce(nullif(s.owner_name,''), s.contact_email, ''), s.seller_id, 2
 		    from sellers.sellers s
 		   where lower(coalesce(s.contact_email,'')) = $1 and s.seller_id <> $2
 		) c

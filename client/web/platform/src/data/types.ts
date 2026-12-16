@@ -292,7 +292,7 @@ export interface SellerProfilePatch {
   pan?: string;
   businessAddress?: string;
   contactPhone?: string;
-  contactEmail?: string;
+  contactEmail?: string | undefined;
 }
 
 export type SubUserRole = "STAFF" | "VIEWER";
