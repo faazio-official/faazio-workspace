@@ -107,10 +107,15 @@ begin
   execute 'alter table directory.dish_variants         enable row level security';
   execute 'alter table directory.dish_modifier_groups enable row level security';
   execute 'alter table directory.dish_modifiers        enable row level security';
+  execute 'drop policy if exists anon_read on directory.store_menu_sections';
   execute 'create policy anon_read on directory.store_menu_sections   for select to anon, authenticated using (true)';
+  execute 'drop policy if exists anon_read on directory.dish_variant_groups';
   execute 'create policy anon_read on directory.dish_variant_groups  for select to anon, authenticated using (true)';
+  execute 'drop policy if exists anon_read on directory.dish_variants';
   execute 'create policy anon_read on directory.dish_variants         for select to anon, authenticated using (true)';
+  execute 'drop policy if exists anon_read on directory.dish_modifier_groups';
   execute 'create policy anon_read on directory.dish_modifier_groups for select to anon, authenticated using (true)';
+  execute 'drop policy if exists anon_read on directory.dish_modifiers';
   execute 'create policy anon_read on directory.dish_modifiers        for select to anon, authenticated using (true)';
 end;
 $$;
