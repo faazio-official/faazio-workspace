@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HiOutlineArrowPath } from "react-icons/hi2";
 import { MapLocationPicker, type PickedLocation } from "./map-location-picker";
 import { MultiPickerField } from "./multi-picker-field";
@@ -12,6 +12,7 @@ import {
   withShopCategories,
   withShopLeaves,
   type BusinessDraft,
+  type RecoverField,
   type ShopApp,
   type ShopDiet,
   type VendorDraft,
@@ -46,6 +47,8 @@ export function StepBusiness({
   areaCodes,
   onAreaChange,
   onNext,
+  recoverField,
+  onRecoverFieldDone,
 }: {
   business: BusinessDraft;
   onBusinessChange: (patch: Partial<BusinessDraft>) => void;
@@ -57,12 +60,26 @@ export function StepBusiness({
   areaCodes: { stateCode: string; districtCode: string };
   onAreaChange: (patch: { stateCode?: string; districtCode?: string }) => void;
   onNext: () => void;
+  recoverField: RecoverField | null;
+  onRecoverFieldDone: (field: "shop_phone" | "email") => void;
 }) {
   const [error, setError] = useState("");
   const [categories, setCategories] = useState<ListState<Category>>(idle);
   const [subCategories, setSubCategories] = useState<ListState<Category>>(idle);
   const [categoryReload, setCategoryReload] = useState(0);
   const [subCategoryReload, setSubCategoryReload] = useState(0);
+  const shopPhoneRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+
+  // The "Is this a different shop?" recovery: the colliding input takes focus so the merchant can
+  // change just that field without re-entering the owner details, shop name, pin, photos or KYC.
+  useEffect(() => {
+    if (recoverField === "shop_phone" || recoverField === "both") {
+      shopPhoneRef.current?.focus();
+    } else if (recoverField === "email") {
+      emailRef.current?.focus();
+    }
+  }, [recoverField]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -292,6 +309,12 @@ export function StepBusiness({
             <label htmlFor="sell-shop-phone">Shop number</label>
             <input
               id="sell-shop-phone"
+              ref={shopPhoneRef}
+              className={
+                recoverField === "shop_phone" || recoverField === "both"
+                  ? "sell-recover-input"
+                  : undefined
+              }
               type="tel"
               inputMode="numeric"
               maxLength={10}
@@ -299,6 +322,7 @@ export function StepBusiness({
               value={vendor.phone.replace(/\D/g, "").slice(0, 10)}
               onChange={(event) => {
                 onVendorChange({ phone: event.target.value.replace(/\D/g, "").slice(0, 10) });
+                onRecoverFieldDone("shop_phone");
                 setError("");
               }}
             />
@@ -313,30 +337,50 @@ export function StepBusiness({
                       ? { sameAsOwnerPhone: true, phone: business.contactPhone }
                       : { sameAsOwnerPhone: false },
                   );
+                  if (event.target.checked) onRecoverFieldDone("shop_phone");
                   setError("");
                 }}
               />
               <span>Same as owner number</span>
             </label>
-            <span className="field-hint">
-              This shop&apos;s own number — no other shop on Faazio can use it.
-            </span>
+            {recoverField === "shop_phone" || recoverField === "both" ? (
+              <span className="sell-recover-hint" role="status">
+                Enter a new number for this shop.
+              </span>
+            ) : (
+              <span className="field-hint">
+                This shop&apos;s own number — no other shop on Faazio can use it.
+              </span>
+            )}
           </div>
           <div className="field">
             <label htmlFor="sell-owner-email">Contact email</label>
             <input
               id="sell-owner-email"
+              ref={emailRef}
+              className={
+                recoverField === "email" || recoverField === "both"
+                  ? "sell-recover-input"
+                  : undefined
+              }
               type="email"
               autoComplete="email"
               value={business.contactEmail}
               onChange={(event) => {
                 onBusinessChange({ contactEmail: event.target.value });
+                onRecoverFieldDone("email");
                 setError("");
               }}
             />
-            <span className="field-hint">
-              Becomes this shop&apos;s seller portal login — use an email no other application has.
-            </span>
+            {recoverField === "email" || recoverField === "both" ? (
+              <span className="sell-recover-hint" role="status">
+                Enter a separate login email for this shop.
+              </span>
+            ) : (
+              <span className="field-hint">
+                Becomes this shop&apos;s seller portal login — use an email no other shop has.
+              </span>
+            )}
           </div>
           <div className="field">
             <label htmlFor="sell-shop-address">Shop address</label>

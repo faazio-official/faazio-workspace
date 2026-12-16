@@ -18,9 +18,10 @@ export type GatewayErrorBody = Omit<Partial<GatewayErrorEnvelope>, "error"> & {
   status?: string;
   businessName?: string;
   maskedPhone?: string;
-  /** The input a duplicate application collided on: "shop_phone", "owner phone", "email",
-   *  "login_email" or "both". */
-  matchedField?: "shop_phone" | "email" | "both" | "phone" | "login_email";
+  /** The input a duplicate application collided on: "shop_phone", "email", "login_email" or
+   *  "both" (shop phone + email). Since 0233 the owner phone is never a collision: one owner
+   *  number may own many shops. */
+  matchedField?: "shop_phone" | "email" | "both" | "login_email";
   /** True when the email already owns a live portal login (code login_email_in_use). */
   portalLoginExists?: boolean;
   /** The account the live portal login belongs to, on a login_email_in_use conflict. */
@@ -33,7 +34,6 @@ export type MatchedField =
   | "shop_phone"
   | "email"
   | "both"
-  | "phone"
   | "login_email"
   | "";
 
@@ -70,7 +70,6 @@ function readMatchedField(value: string | undefined): MatchedField {
   return value === "shop_phone" ||
     value === "email" ||
     value === "both" ||
-    value === "phone" ||
     value === "login_email"
     ? value
     : "";

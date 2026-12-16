@@ -142,6 +142,40 @@ export interface SellerOrder extends OrderRow {
   rejectionReason?: string;
 }
 
+/** Which submitted field the gateway says is already taken, or "" when it did not say. */
+export type MatchedField = 'shop_phone' | 'email' | 'both' | 'login_email' | '';
+
+/** The shop account a 409 conflict names: the identifier, the shop it holds and its status. */
+export interface ExistingApplication {
+  status: string;
+  businessName: string;
+  maskedPhone: string;
+  matchedField: MatchedField;
+  /** True when the email already owns a live portal login: the merchant signs in instead. */
+  portalLoginExists: boolean;
+  /** The account that holds the colliding identifier, when the gateway named it. */
+  existingSellerId: string;
+}
+
+/** Keep only the field names the gateway may answer with; anything else means "not said". */
+function readMatchedField(value: string | undefined): MatchedField {
+  return value === 'shop_phone' ||
+    value === 'email' ||
+    value === 'both' ||
+    value === 'login_email'
+    ? value
+    : '';
+}
+
+/** The 409 codes that mean "this identifier already belongs to a shop", with the field each one
+ *  names when the body does not carry `matchedField`. `phone_taken` is the shop number (0233). */
+const conflictFields: Record<string, MatchedField> = {
+  application_already_exists: '',
+  login_email_in_use: 'login_email',
+  email_taken: 'email',
+  phone_taken: 'shop_phone',
+};
+
 /**
  * An HTTP failure carrying the server status plus the parsed `{ code, error }` body when present,
  * so callers can branch on 401/403 and map machine codes (e.g. `email_taken`, `otp_unverified`)
@@ -154,6 +188,8 @@ export class GatewayHttpError extends Error {
     message?: string,
     /** Machine-readable context from the error envelope (for example which item closed). */
     public readonly details?: Record<string, string>,
+    /** The existing shop a 409 names (shop phone / email already registered). */
+    public readonly conflict?: ExistingApplication,
   ) {
     super(message ?? `gateway ${status}`);
     this.name = 'GatewayHttpError';
@@ -1567,27 +1603,54 @@ export class GatewayClient {
     // downloading it again. That is what makes the per-focus feed and 20 s shop-status reads cheap.
     if (res.status === 304 && held) return held.body as T;
     if (!res.ok) {
-      // The gateway error envelope is { error: <message>, code: <machine_code> }. Parse it so the
-      // caller can map codes to precise copy; a non-JSON/empty body degrades to the status.
+      // The gateway error envelope has two shapes: `httpx.Fail` writes `{ error: <message>, code }`
+      // and the duplicate-application 409 nests `{ error: { code, message } }` beside the existing
+      // shop it names. Parse both so callers map codes to precise copy and the 409 card has the
+      // conflict object instead of a flattened string.
       let code: string | undefined;
       let message: string | undefined;
       let details: Record<string, string> | undefined;
+      let conflict: ExistingApplication | undefined;
       try {
         const text = await res.text();
         if (text) {
           const body = JSON.parse(text) as {
             code?: string;
-            error?: string;
+            error?: string | { code?: string; message?: string };
+            message?: string;
             details?: Record<string, string>;
+            status?: string;
+            businessName?: string;
+            maskedPhone?: string;
+            matchedField?: string;
+            portalLoginExists?: boolean;
+            existingSellerId?: string;
           };
-          code = body.code;
-          message = body.error;
+          const nested =
+            typeof body.error === 'object' && body.error !== null ? body.error : undefined;
+          code = body.code ?? nested?.code;
+          message =
+            body.message ??
+            nested?.message ??
+            (typeof body.error === 'string' ? body.error : undefined);
           details = body.details;
+          const matchedField = readMatchedField(body.matchedField);
+          const fallbackField = code ? conflictFields[code] : undefined;
+          if (res.status === 409 && fallbackField !== undefined) {
+            conflict = {
+              status: body.status ?? '',
+              businessName: body.businessName ?? '',
+              maskedPhone: body.maskedPhone ?? '',
+              matchedField: matchedField || fallbackField,
+              portalLoginExists: body.portalLoginExists === true || fallbackField === 'login_email',
+              existingSellerId: body.existingSellerId ?? '',
+            };
+          }
         }
       } catch {
         // non-JSON error body — fall through to the status-only error
       }
-      throw new GatewayHttpError(res.status, code, message, details);
+      throw new GatewayHttpError(res.status, code, message, details, conflict);
     }
     if (res.status === 204 || res.status === 205) return undefined as T;
     const body = await res.text();

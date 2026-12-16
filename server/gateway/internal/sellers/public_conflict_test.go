@@ -251,7 +251,7 @@ func TestFindConflictCoversNonGuardStatuses(t *testing.T) {
 		t.Fatalf("hold: %v", err)
 	}
 
-	if _, found, err := repo.FindActiveConflict(ctx, "9876500501", "9876500500", email); err != nil || found {
+	if _, found, err := repo.FindActiveConflict(ctx, "9876500501", email); err != nil || found {
 		t.Fatalf("guard found=%v err=%v, want the held row invisible to it", found, err)
 	}
 	byEmail, found, err := repo.FindConflictByEmail(ctx, strings.ToUpper(email))

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { HiOutlineCheckCircle } from "react-icons/hi2";
+import { HiOutlineCheckCircle, HiOutlineExclamationCircle } from "react-icons/hi2";
 import { StepBusiness } from "./step-business";
 import { StepPayout } from "./step-payout";
 import type { UploadState } from "./document-field";
@@ -19,6 +19,7 @@ import {
   writeWebDraft,
   type BusinessDraft,
   type PayoutDraft,
+  type RecoverField,
   type VendorDraft,
 } from "@/lib/seller-registration";
 import { matchShopState, resolveShopArea, type ShopArea } from "@/lib/seller-geo";
@@ -35,19 +36,6 @@ import {
   type SellerApplication,
   type StateRow,
 } from "@/lib/gateway-client";
-
-/** Merchant-facing wording for the status the gateway reported on a duplicate submission. */
-function applicationStatusLabel(status: string): string {
-  switch (status) {
-    case "ACTIVE":
-      return "active — your shop is live";
-    case "SUSPENDED":
-      return "on hold while Super Admin reviews it";
-    case "PENDING_REVIEW":
-    default:
-      return "under review";
-  }
-}
 
 /** The status of the application that already holds the identifier, as a short label. */
 function applicationStatusName(status: string): string {
@@ -99,6 +87,9 @@ export function SellerRegistration() {
   // Set when the gateway answers 409 application_already_exists: the merchant already holds an
   // application for this number, so the form is replaced by a card that says where to find it.
   const [existingApplication, setExistingApplication] = useState<ExistingApplication | null>(null);
+  // The field(s) the "Is this a different shop?" recovery cleared, so the business step focuses and
+  // highlights exactly the input(s) the merchant has to change.
+  const [recoverField, setRecoverField] = useState<RecoverField | null>(null);
   // Upload lifecycle per document field: a submission never leaves while a file is in flight or failed.
   const [docStates, setDocStates] = useState<Record<string, UploadState>>({});
   const documentsUploading = Object.values(docStates).some((state) => state === "busy");
@@ -135,6 +126,7 @@ export function SellerRegistration() {
     setSubmitError("");
     setSent(null);
     setExistingApplication(null);
+    setRecoverField(null);
     setRestoredDraft(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
@@ -344,6 +336,7 @@ export function SellerRegistration() {
         }
         if (err instanceof GatewayError && err.application) {
           setExistingApplication(err.application);
+          setRecoverField(null);
           // The application exists on the server: this draft, and every asset id in it, is spent.
           clearWebDraft();
           setRestoredDraft(false);
@@ -363,72 +356,69 @@ export function SellerRegistration() {
     }
   }
 
+  // "Is this a different shop?": keep every non-colliding answer (owner details, shop name, pin,
+  // photos, KYC, bank), clear only the field(s) the 409 named, and return to step 1 with that
+  // input focused and highlighted. The owner phone is never cleared — one owner number may own
+  // many shops since 0233.
+  function recoverDifferentShop() {
+    const matched = existingApplication?.matchedField;
+    if (!existingApplication) return;
+    const clearShopPhone = matched === "shop_phone" || matched === "both" || matched === "";
+    const clearEmail = matched === "email" || matched === "login_email" || matched === "both";
+    setBusiness((current) => (clearEmail ? { ...current, contactEmail: "" } : current));
+    setVendor((current) =>
+      clearShopPhone ? { ...current, phone: "", sameAsOwnerPhone: false } : current,
+    );
+    setExistingApplication(null);
+    setRecoverField(clearShopPhone && clearEmail ? "both" : clearEmail ? "email" : "shop_phone");
+    setSubmitError("");
+    setStep(1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   if (existingApplication) {
     const matched = existingApplication.matchedField;
-    // The rich 409 masks the number it holds; a conflict answered without one (an older gateway)
-    // still has to read as a sentence, so the copy falls back to "that phone number".
-    const signInPhone = existingApplication.maskedPhone || "that phone number";
-    // The identifier that actually collided, named as the merchant typed it: the 1:1 identity lock
-    // checks the shop phone, the owner phone and the email, and a portal login already on the email.
-    const identifierKind =
-      matched === "email" || matched === "login_email"
-        ? "Email"
-        : matched === "phone"
-          ? "Owner phone"
-          : matched === "both"
-            ? "Shop phone and email"
-            : "Shop phone";
-    const identifierValue =
-      matched === "email" || matched === "login_email"
-        ? business.contactEmail || "you entered"
-        : matched === "phone"
-          ? signInPhone
-          : matched === "both"
-            ? `${vendor.phone || "you entered"} and ${business.contactEmail || "you entered"}`
-            : vendor.phone || "you entered";
+    const emailCollision = matched === "email" || matched === "login_email";
+    const bothCollision = matched === "both";
+    const heading = emailCollision
+      ? "Email already registered"
+      : bothCollision
+        ? "Shop phone and email already registered"
+        : "Shop phone already registered";
+    const shopValue =
+      existingApplication.maskedPhone || vendor.phone || "the shop number you entered";
+    const emailValue = business.contactEmail || "the email you entered";
+    const matchedValue = bothCollision
+      ? `${shopValue} · ${emailValue}`
+      : emailCollision
+        ? emailValue
+        : shopValue;
     const status = applicationStatusName(existingApplication.status);
     return (
-      <div className="sell-done" role="status">
-        <HiOutlineCheckCircle className="sell-done-icon" aria-hidden="true" />
-        <h2>Application already submitted</h2>
-        {/* The shop name is absent only when the row could not be read back (a purge between the
-            write and the answer): the card still says what this is and what already holds it. */}
-        <p>
-          <strong>{identifierKind}</strong> <strong>{identifierValue}</strong> already belongs to{" "}
+      <div className="sell-conflict" role="status">
+        <div className="sell-conflict-head">
+          <HiOutlineExclamationCircle className="sell-conflict-icon" aria-hidden="true" />
+          <h2>{heading}</h2>
+        </div>
+        <div className="sell-conflict-pill">
+          <span className="sell-conflict-value">{matchedValue}</span>
           {existingApplication.businessName ? (
-            <>
-              the application for <strong>{existingApplication.businessName}</strong>
-            </>
-          ) : (
-            <>an existing seller application</>
-          )}
-          , which is {applicationStatusLabel(existingApplication.status)} ({status}).
+            <span className="sell-conflict-shop">{existingApplication.businessName}</span>
+          ) : null}
+          <span className="sell-conflict-badge">{status}</span>
+        </div>
+        <p className="sell-conflict-guidance">
+          Owner phone numbers can be shared across multiple shops, but each shop requires its own
+          shop phone and login email.
         </p>
-        <p>
-          Faazio seller accounts are 1:1: a shop phone, an owner phone and an email address each
-          belong to one account. Nothing was sent — there is no second application to create for this
-          {identifierKind === "Email" ? " email" : " number"}.
-        </p>
-        {existingApplication.portalLoginExists ? (
-          <p>
-            <strong>{business.contactEmail || "This email"}</strong> is already registered to an
-            existing portal login, so it cannot be reused by a new shop. Sign in to the Seller
-            Console with it instead of applying again.
-          </p>
-        ) : null}
-        <p className="sell-done-ref">
-          Every document Super Admin asks for from here appears in the app under Sell with us.
-        </p>
-        <div className="field-retry-row">
-          {/* The merchant already has an account: the console is where its shops and login live. */}
+        <div className="sell-conflict-actions">
           <a className="btn btn-primary" href={SELLER_CONSOLE_LOGIN_URL}>
             Sign in to Seller Console →
           </a>
+          <button type="button" className="field-retry" onClick={recoverDifferentShop}>
+            Is this a different shop? Change shop number &amp; email
+          </button>
         </div>
-        <p>
-          Applied with this phone number? Sign in with the same number in the Faazio Customer App to
-          view or update your application.
-        </p>
       </div>
     );
   }
@@ -482,12 +472,32 @@ export function SellerRegistration() {
                 current.sameAsOwnerPhone ? { ...current, phone: mirrored } : current,
               );
             }
+            if (patch.contactEmail !== undefined && recoverField === "email") {
+              setRecoverField(null);
+            }
             setSubmitError("");
           }}
           vendor={vendor}
           onVendorChange={(patch) => {
             setVendor((current) => ({ ...current, ...patch }));
+            if (patch.phone !== undefined && recoverField === "shop_phone") {
+              setRecoverField(null);
+            }
+            if (
+              patch.sameAsOwnerPhone !== undefined &&
+              recoverField === "shop_phone"
+            ) {
+              setRecoverField(null);
+            }
             setSubmitError("");
+          }}
+          recoverField={recoverField}
+          onRecoverFieldDone={(field) => {
+            setRecoverField((current) => {
+              if (current === null) return current;
+              if (current === "both") return field === "shop_phone" ? "email" : "shop_phone";
+              return current === field ? null : current;
+            });
           }}
           geo={geo}
           onRetryGeo={() => void loadGeo()}

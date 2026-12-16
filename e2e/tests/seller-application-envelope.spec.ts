@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 // Contract parity at the wire, through the real gateway — the same endpoint and envelope the
 // landing page posts to. Submitting one application twice must answer 201 then 409 carrying the
 // generated `code` + `matchedField` fields the form reads to show its "already registered" card.
+// 0233: the replayed shop phone is the collision ("shop_phone"); the owner phone may own many shops.
 // A skip here is reported as a skip, never a pass (`.opencode/skills/e2e-flow-verifier/SKILL.md`).
 const gateway = process.env.E2E_GATEWAY_URL;
 
@@ -40,7 +41,7 @@ test.describe("seller application duplicate envelope", () => {
       expect(replay.status()).toBe(409);
       const payload = (await replay.json()) as { code?: string; matchedField?: string };
       expect(payload.code).toBe("application_already_exists");
-      expect(["phone", "email", "both"]).toContain(payload.matchedField ?? "");
+      expect(["shop_phone", "email", "both"]).toContain(payload.matchedField ?? "");
     }
   });
 });

@@ -8386,3 +8386,125 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* ── Duplicate 409 card + "Is this a different shop?" recovery ─────────────── */
+/* One calm card: the colliding identifier, the shop that holds it, the status
+   badge and two actions. The form returns with only the colliding input(s)
+   cleared, focused and highlighted — owner details, shop name, pin, photos,
+   KYC and bank stay exactly as the merchant entered them. */
+.sell-conflict {
+  margin-top: 32px;
+  padding: 28px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-card);
+}
+
+.sell-conflict-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sell-conflict-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: var(--color-accent-foreground);
+}
+
+.sell-conflict h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--color-foreground);
+}
+
+.sell-conflict-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent);
+  color: var(--color-accent-foreground);
+}
+
+.sell-conflict-value {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sell-conflict-shop {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.sell-conflict-badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-card);
+  color: var(--color-accent-foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sell-conflict-guidance {
+  margin-top: 14px;
+  max-width: 52ch;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--color-muted-foreground);
+}
+
+.sell-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.sell-conflict-actions .btn,
+.sell-conflict-actions .field-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+}
+
+.sell-recover-input {
+  border-bottom-color: var(--color-brand-ink);
+  box-shadow: inset 0 -2px 0 var(--color-brand-line);
+}
+
+.sell-recover-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--color-brand-ink);
+}
+
+@media (max-width: 560px) {
+  .sell-conflict {
+    padding: 20px;
+  }
+
+  .sell-conflict-actions .btn,
+  .sell-conflict-actions .field-retry {
+    width: 100%;
+  }
+}

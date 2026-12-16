@@ -8,14 +8,13 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 )
 
-// TestOwnerPhoneBlocksSecondAccount pins the 1:1 seller identity lock: one shop phone, one OWNER
-// phone and one contact email each identify one account. The duplicate guard resolves a reused shop
-// phone to the account that holds it ("shop_phone"), a reused contact email ("email") and a reused
-// OWNER phone ("phone") to theirs — so a second application under the same owner number, even with
-// a fresh shop phone and a fresh contact email, is never a second account. Only a submission whose
-// three identifiers are all fresh is clear. Reusing the first account's shop phone is still refused
-// by the database with ErrShopPhoneTaken.
-func TestOwnerPhoneBlocksSecondAccount(t *testing.T) {
+// TestOwnerPhoneOwnsManyShops pins the multi-shop identity rule (0233): one shop phone and one
+// contact email each identify one shop account, but one OWNER phone may own many independent shops.
+// A second application under the same owner number — with a fresh shop phone and a fresh contact
+// email — creates a new account instead of colliding. Reusing the first account's shop phone is
+// still refused with ErrShopPhoneTaken, reusing its email still collides on "email", and the guard
+// still resolves a reused shop phone to the account that holds it ("shop_phone").
+func TestOwnerPhoneOwnsManyShops(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
 	ctx := context.Background()
@@ -50,13 +49,21 @@ func TestOwnerPhoneBlocksSecondAccount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed first account: %v", err)
 	}
-	// The same shop phone on a different email: one shop phone, one account (0232).
+	// The same shop phone on a different email: one shop phone, one shop (0232).
 	if _, err := seed(emailB, shopA); !errors.Is(err, ErrShopPhoneTaken) {
 		t.Fatalf("second account on the same shop phone = %v, want ErrShopPhoneTaken", err)
 	}
+	// The same owner phone with a fresh shop phone and a fresh email: a second, independent shop.
+	second, err := seed(emailB, shopC)
+	if err != nil {
+		t.Fatalf("second shop under the same owner phone = %v, want a new account", err)
+	}
+	if second.SellerID == first.SellerID {
+		t.Fatalf("second shop reused %q, want a new account", first.SellerID)
+	}
 
 	// The duplicate guard resolves a reused shop phone to the account that holds it and says so.
-	app, found, err := repo.FindActiveConflict(ctx, shopA, "", "")
+	app, found, err := repo.FindActiveConflict(ctx, shopA, "")
 	if err != nil || !found {
 		t.Fatalf("guard lookup found=%v err=%v, want the shop phone owner", found, err)
 	}
@@ -64,22 +71,13 @@ func TestOwnerPhoneBlocksSecondAccount(t *testing.T) {
 		t.Fatalf("guard = %+v, want the shop phone owner %q", app, first.SellerID)
 	}
 	// A submission reusing the contact email is refused on the email as well.
-	app, found, err = repo.FindActiveConflict(ctx, "", "", emailA)
+	app, found, err = repo.FindActiveConflict(ctx, "", emailA)
 	if err != nil || !found || app.MatchedField != "email" {
 		t.Fatalf("email guard = %+v found=%v err=%v, want the existing account on the email", app, found, err)
 	}
-	// A fresh shop phone and a fresh email do NOT collide — the OWNER phone is the identifier that
-	// does now, so the second account is refused on the owner phone.
-	app, found, err = repo.FindActiveConflict(ctx, shopC, ownerNo, emailC)
-	if err != nil || !found {
-		t.Fatalf("owner phone guard found=%v err=%v, want the existing account", found, err)
-	}
-	if app.MatchedField != "phone" || app.SellerID != first.SellerID {
-		t.Fatalf("owner phone guard = %+v, want the owner phone owner %q", app, first.SellerID)
-	}
-	// A submission whose three identifiers are all fresh is clear.
-	if _, found, err := repo.FindActiveConflict(ctx, "9876510012", "9876510013", "truth-new@example.com"); err != nil || found {
-		t.Fatalf("fresh shop phone + owner phone + email guard found=%v err=%v, want no conflict", found, err)
+	// The shared owner phone and a fresh shop phone + email are NOT a collision.
+	if _, found, err := repo.FindActiveConflict(ctx, "9876510012", "truth-new@example.com"); err != nil || found {
+		t.Fatalf("fresh shop phone + email guard found=%v err=%v, want no conflict", found, err)
 	}
 }
 
