@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -200,11 +199,12 @@ func hintOS(r *http.Request, ua string) string {
 var (
 	androidOSRe = regexp.MustCompile(`Android (\d+)`)
 	iOSOSRe     = regexp.MustCompile(`(?:iPhone|iPad).*OS (\d+)_(\d+)`)
-	macOSRe     = regexp.MustCompile(`Mac OS X ([\d_]+)`)
 )
 
 // osFromUA maps the UA's OS tokens to the display form ("Android 15", "iOS 18.1", "Windows",
-// "macOS"). The Windows NT → 10/11 split is ambiguous, so the plain "Windows" is kept.
+// "macOS"). The Windows NT → 10/11 split is ambiguous, so the plain "Windows" is kept; macOS
+// Safari freezes "Mac OS X 10_15_7" in its UA on every release, so a parsed version would read
+// as macOS 10.15 on macOS 15 — the plain "macOS" is kept instead.
 func osFromUA(ua string) string {
 	if m := androidOSRe.FindStringSubmatch(ua); m != nil {
 		return "Android " + m[1]
@@ -213,14 +213,6 @@ func osFromUA(ua string) string {
 		return "iOS " + m[1] + "." + m[2]
 	}
 	if strings.Contains(ua, "Macintosh") || strings.Contains(ua, "Mac OS X") {
-		if m := macOSRe.FindStringSubmatch(ua); m != nil {
-			version := strings.ReplaceAll(m[1], "_", ".")
-			major, _, _ := strings.Cut(version, ".")
-			if n, err := strconv.Atoi(major); err == nil && n >= 11 {
-				return "macOS " + strconv.Itoa(n-10) // Darwin 20 ≙ macOS 11 and onwards
-			}
-			return "macOS " + version
-		}
 		return "macOS"
 	}
 	if strings.Contains(ua, "Windows") {
