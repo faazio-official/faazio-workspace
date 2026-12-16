@@ -1,8 +1,8 @@
 "use client";
 // One-line shop status for the Orders tab: is the shop taking orders, its temporary hours override
-// (every sector) and its Food-only Kitchen Rush window, plus the two queues that are not order statuses
-// (return requests, pharmacy prescriptions). Mirrors the standalone /seller/restaurant-status screen on
-// the page the seller is already on, so pausing for a shift costs no navigation.
+// (every sector) and its Food-only Kitchen Rush window, plus the pharmacy prescriptions queue that is
+// not an order status. Mirrors the standalone /seller/restaurant-status screen on the page the seller
+// is already on, so pausing for a shift costs no navigation.
 //
 // Three statements, three sheets — never one "rush" word for all of them (0213):
 //   Pause  → why, and an optional auto-resume timer.
@@ -10,7 +10,7 @@
 //   Rush   → extra prep time during a peak, FOOD only, and only while the shop is open.
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronRight, Clock, FileText, RotateCcw, Zap } from "lucide-react";
+import { ChevronRight, Clock, FileText, Zap } from "lucide-react";
 import { RadioRow, Sheet, Toggle } from "@/components/sellers/kit";
 import { shopStatus, shopStatusLabel, NOT_LIVE_PENDING_COPY } from "@/components/sellers/shells";
 import { setStoreAvailability } from "@/lib/api";
@@ -407,14 +407,6 @@ export function ShopStatusStrip() {
             {rushLive ? `Rush · +${rushPrep}m` : "Rush · +Prep"}
           </button>
         ) : null}
-
-        <Link
-          href="/seller/returns"
-          className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
-        >
-          <RotateCcw className="h-3 w-3" />
-          Returns
-        </Link>
 
         {sector === "PHARMA" ? (
           <Link

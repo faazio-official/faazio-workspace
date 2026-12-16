@@ -1306,40 +1306,6 @@ export function useSellerSupportTickets(): {
   return { tickets, loading, reload: () => setTick((n) => n + 1) };
 }
 
-/** Returns raised against this seller's orders, read from `GET /returns`. */
-export function useSellerReturns(): {
-  returns: api.SellerReturnRow[];
-  loading: boolean;
-  reload: () => void;
-} {
-  const [returns, setReturns] = useState<api.SellerReturnRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!remoteConfigured()) {
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    api
-      .fetchSellerReturns()
-      .then((rows) => {
-        if (!cancelled) setReturns(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setReturns([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tick]);
-  return { returns, loading, reload: () => setTick((n) => n + 1) };
-}
-
 /**
  * Resolves the active vendor for the console: the persisted `activeStoreId` when it still exists among
  * the caller's vendors, else the first vendor. Returns the vendor plus a setter.

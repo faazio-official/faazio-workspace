@@ -55,7 +55,7 @@ export function sellerTabs(sector?: Sector | null): SellerTab[] {
       label: "Orders",
       icon: ClipboardList,
       to: "/seller/orders",
-      matches: ["/seller/orders", "/seller/returns", "/seller/prescriptions"],
+      matches: ["/seller/orders", "/seller/prescriptions"],
     },
     {
       key: "shop",

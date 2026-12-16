@@ -4999,35 +4999,6 @@ export async function createSellerSupportTicket(input: {
   });
 }
 
-/* ---------------------------- seller returns ----------------------------- */
-
-export type SellerReturnStatus = "REQUESTED" | "APPROVED" | "REJECTED" | "COMPLETED";
-
-export interface SellerReturnRow {
-  returnId: string;
-  orderId: string;
-  reason: string;
-  status: SellerReturnStatus;
-  createdAt: string;
-}
-
-/** Returns raised against this seller's orders, newest first. */
-export async function fetchSellerReturns(): Promise<SellerReturnRow[]> {
-  const items = await remote.get<SellerReturnRow[]>("/returns");
-  return items ?? [];
-}
-
-/**
- * Approve or decline a return. Approval also moves the order to RETURNED server-side, so the
- * customer app reflects it; the response is the updated return.
- */
-export async function decideSellerReturn(
-  returnId: string,
-  status: Extract<SellerReturnStatus, "APPROVED" | "REJECTED">,
-): Promise<SellerReturnRow> {
-  return remote.put<SellerReturnRow>(`/returns/${encodeURIComponent(returnId)}`, { status });
-}
-
 /* -------------------------------- analytics ------------------------------ */
 
 export interface AnalyticsRank {
