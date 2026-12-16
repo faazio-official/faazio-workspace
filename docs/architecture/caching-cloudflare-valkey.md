@@ -55,7 +55,8 @@
 
 The gateway is the only origin and is fronted by `api.faazio.com`. In the zone dashboard → Cache
 Rules, apply these edge/browser TTLs (they mirror the Valkey matrix in §5 so public reads resolve at
-the edge). Free allows 10 rules, so prefixes are combined — the Bypass rules below take priority:
+the edge). Free allows 10 rules, so prefixes are combined; the Bypass rules below are extra rules
+and must be placed after (below) these:
 
 | Path pattern | Edge TTL | Browser TTL | Why |
 |---|---|---|---|
