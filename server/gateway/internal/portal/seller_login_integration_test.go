@@ -176,10 +176,11 @@ func TestProvisionSellerLoginRelinksEmptyShellLogin(t *testing.T) {
 		}
 	}
 	// The newly approved account owns a shop; the shell owns none — that is what makes it a shell.
+	// The shop waits unapproved and offline (is_live is only legal on an ACTIVE shop, 0201).
 	if _, err := pool.Exec(ctx, `
-		insert into directory.stores (id, app, name, seller_id, state_code, phone, approval_status)
+		insert into directory.stores (id, app, name, seller_id, state_code, phone, approval_status, is_live)
 		values ('store-shell-relink-test-b', 'MART', 'Shell Test B Shop', $1, 'TN',
-		        '+919876599011', 'PENDING_REVIEW')`, newSeller); err != nil {
+		        '+919876599011', 'PENDING_REVIEW', false)`, newSeller); err != nil {
 		t.Fatalf("seed shop: %v", err)
 	}
 
