@@ -233,11 +233,17 @@ function pinUrl(latitude: number | undefined, longitude: number | undefined): st
 export function SellerTwoStepApplication({
   detail,
   onChanged,
+  onMerged,
   readOnly = false,
 }: {
   detail: SellerDetail;
   /** Re-read the seller (and the page's other reads) after a write actually landed. */
   onChanged: () => void | Promise<void>;
+  /**
+   * Called after the shop merged into another account: this seller row is retired, so a detail
+   * page leaves it instead of re-reading a seller the gateway no longer serves.
+   */
+  onMerged?: (() => void) | undefined;
   /** PENDING_DELETION: the account is frozen, so nothing here writes. */
   readOnly?: boolean | undefined;
 }) {
@@ -1232,6 +1238,7 @@ export function SellerTwoStepApplication({
         onResolved={() => {
           void onChanged();
         }}
+        onMerged={onMerged}
         onCredential={(minted) => setCredential(minted)}
       />
     </div>

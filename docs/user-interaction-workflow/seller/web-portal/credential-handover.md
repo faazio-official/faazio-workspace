@@ -110,6 +110,8 @@ account that holds the address (`existingSellerId`, `existingEmail`, `existingBu
    Every shop of this application moves under the existing login, published, and appears in that
    merchant's **Store Switcher**; the second application is retired (`REJECTED`, `login_state='SKIPPED'`,
    `login_block_reason='Merged store(s) into …'`). No password is reset and nothing is handed over.
+   When the merge is confirmed from the seller's detail page, the page navigates straight back to
+   `/admin/super/sellers` instead of re-reading the retired seller.
 3. **Use a different login email** — the typed address is sent as `loginEmail` on the same `PATCH`
    (or on `POST /sellers/{id}/provision-login` when the row is already `ACTIVE`); the account's
    `contact_email` is never rewritten.

@@ -134,14 +134,28 @@ export function useLiveJson<T>(
   const key = path ? `/api/gateway${path}` : null;
 
   const [cadence, setCadence] = useState(intervalMs);
+  // A terminal answer (dead session or nonexistent record) stops both the interval poll and the
+  // exponential retry: re-asking would only answer 401/403/404 forever.
+  const [terminal, setTerminal] = useState(false);
   const lastEtag = useRef<string | null>(null);
   const unchanged = useRef(0);
   const isOnline = useConnectivityStore((s) => s.isOnline);
   const offline = isOnline === false || browserOffline();
 
+  const isTerminal = (err: unknown): boolean =>
+    err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404);
+
+  // A new path (new seller id, window, filter) is a fresh question: clear the stop flag and the
+  // ETag baseline so the next read is a full GET rather than an error carried across records.
+  useEffect(() => {
+    setTerminal(false);
+    lastEtag.current = null;
+    unchanged.current = 0;
+  }, [key]);
+
   const { data, error, isLoading, isValidating, mutate } = useSWR<T>(key, liveFetcher, {
     // A function-free number keeps SWR's interval timer in sync with the stored cadence.
-    refreshInterval: poll ? cadence : 0,
+    refreshInterval: poll && !terminal ? cadence : 0,
     refreshWhenHidden: false,
     refreshWhenOffline: false,
     // Offline ticks are skipped outright: a request fired without a network can only fail.
@@ -163,9 +177,16 @@ export function useLiveJson<T>(
       unchanged.current += 1;
       if (unchanged.current >= IDLE_AFTER && cadence !== idleIntervalMs) setCadence(idleIntervalMs);
     },
+    onError: (err) => {
+      if (isTerminal(err)) setTerminal(true);
+    },
     onErrorRetry: (err, _url, _config, revalidate, { retryCount }) => {
-      // A dead or denied session never heals by polling: stop and let the auth gate take over.
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return;
+      // A dead session or a purged record never heals by polling: stop and let the caller (or
+      // the auth gate) take over. 404 joins 401/403 — the seller no longer exists.
+      if (isTerminal(err)) {
+        setTerminal(true);
+        return;
+      }
       // No network, no timer: the `online` listener below revalidates the instant it returns.
       if (browserOffline()) return;
       const base = Math.min(RETRY_CAP_MS, 2_000 * 2 ** retryCount);

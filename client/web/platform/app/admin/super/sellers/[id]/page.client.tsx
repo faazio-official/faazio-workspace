@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
@@ -44,6 +44,7 @@ import {
   type SellerLedgerStore,
 } from "@/lib/api";
 import { useLiveJson } from "@/lib/api/live";
+import { ApiError } from "@/lib/api/http";
 import type { SellerDetail, SellerStatus } from "@/data/types";
 
 /** Daily · weekly · monthly order windows, all rolling IST days the gateway counts. */
@@ -134,6 +135,7 @@ function VerificationLogCard({ detail }: { detail: SellerDetail }) {
 
 export default function SellerLedgerPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const [days, setDays] = useState<number>(30);
 
   // The application itself is the page's primary content: it is read once on mount, immediately,
@@ -143,6 +145,9 @@ export default function SellerLedgerPage() {
   const [detail, setDetail] = useState<SellerDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(true);
   const [detailError, setDetailError] = useState<string | null>(null);
+  // A seller the gateway no longer serves (404): purged or never existed. Terminal — no poll
+  // may start against a dead seller id, or the ledger and devices would retry forever.
+  const [detailMissing, setDetailMissing] = useState(false);
 
   const loadDetail = useCallback(async () => {
     if (!id) {
@@ -156,10 +161,18 @@ export default function SellerLedgerPage() {
       const next = await fetchSellerDetail(id);
       if (next) {
         setDetail(next);
+        setDetailMissing(false);
       } else {
+        setDetailMissing(true);
         setDetailError("No seller record came back for this id.");
       }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        // The seller was purged (or never existed): stop polling this id and show the
+        // unavailable state instead of a stale detail with a 404 retry storm behind it.
+        setDetail(null);
+        setDetailMissing(true);
+      }
       setDetailError(
         err instanceof Error && err.message ? err.message : "The seller could not be loaded.",
       );
@@ -178,13 +191,16 @@ export default function SellerLedgerPage() {
 
   // Live poll: the ledger re-reads on its own cadence, on focus and after any write, so there is
   // no refresh button and no skeleton flash between ticks (ETag 304s keep the same data object).
+  // A 404 on the seller itself is terminal: no ledger poll starts against a purged seller id.
   const {
     data: ledger,
     error: ledgerError,
     loading: ledgerBusy,
     refresh,
   } = useLiveJson<SellerLedger>(
-    trading && id ? `/admin/sellers/${encodeURIComponent(id)}/ledger?days=${days}` : null,
+    trading && id && !detailMissing
+      ? `/admin/sellers/${encodeURIComponent(id)}/ledger?days=${days}`
+      : null,
   );
   // Live poll: sign-ins appear and drop off on their own (the seller signs in from their phone
   // while this page is open), so this shares the ledger's polling cadence and ETag behaviour.
@@ -193,7 +209,9 @@ export default function SellerLedgerPage() {
     error: sessionsError,
     loading: sessionsLoading,
   } = useLiveJson<SellerDevices>(
-    trading && id ? `/admin/sellers/${encodeURIComponent(id)}/devices` : null,
+    trading && id && !detailMissing
+      ? `/admin/sellers/${encodeURIComponent(id)}/devices`
+      : null,
   );
 
   const [category, setCategory] = useState("ALL");
@@ -212,6 +230,12 @@ export default function SellerLedgerPage() {
     await loadDetail();
     await refresh();
   }, [loadDetail, refresh]);
+
+  // A removed or merged seller has no detail left to re-read: go back to the roster instead of
+  // calling refreshAll on a deleted/retired seller_id (which only answers 404).
+  const backToList = useCallback(() => {
+    router.replace("/admin/super/sellers");
+  }, [router]);
 
   const saveFee = useCallback(async () => {
     if (!feeStore || !id) return;
@@ -355,12 +379,16 @@ export default function SellerLedgerPage() {
 
       {closing ? (
         <>
-          <SellerTwoStepApplication detail={detail} onChanged={refreshAll} readOnly />
-          <SellerDeletionCard sellerId={detail.sellerId} onChanged={() => void refreshAll()} />
+          <SellerTwoStepApplication detail={detail} onChanged={refreshAll} onMerged={backToList} readOnly />
+          <SellerDeletionCard
+            sellerId={detail.sellerId}
+            onChanged={() => void refreshAll()}
+            onDeleted={backToList}
+          />
         </>
       ) : (
         <>
-          <SellerTwoStepApplication detail={detail} onChanged={refreshAll} />
+          <SellerTwoStepApplication detail={detail} onChanged={refreshAll} onMerged={backToList} />
 
           {trading ? (
             <>
@@ -711,7 +739,11 @@ export default function SellerLedgerPage() {
                 </DataShell>
               </SectionCard>
 
-              <SellerDeletionCard sellerId={detail.sellerId} onChanged={() => void refreshAll()} />
+              <SellerDeletionCard
+                sellerId={detail.sellerId}
+                onChanged={() => void refreshAll()}
+                onDeleted={backToList}
+              />
             </>
           ) : (
             <VerificationLogCard detail={detail} />
