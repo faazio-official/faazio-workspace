@@ -28,7 +28,6 @@ import {
   Package,
   PartyPopper,
   Receipt,
-  RotateCcw,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -88,7 +87,6 @@ export function activeNavHref(pathname: string, nav: NavItem[]) {
 export function sellerNavItems(sector?: Sector | null): NavItem[] {
   const items: NavItem[] = [
     { label: "Orders", to: "/seller/orders", icon: ShoppingCart, group: "Orders" },
-    { label: "Returns", to: "/seller/returns", icon: RotateCcw, group: "Orders" },
     ...(sector === "PHARMA"
       ? [
           {

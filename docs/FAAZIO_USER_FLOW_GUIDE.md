@@ -10,8 +10,8 @@
 | Field | Value |
 |---|---|
 | Document | Faazio User Interaction Workflow — Visual Guide |
-| Version | 1.195 |
-| Date | 15 December 2026 |
+| Version | 1.196 |
+| Date | 16 December 2026 |
 | Audience | Client stakeholders, product, design, QA, engineering, support |
 | Scope | Customer mobile app (`client/mobile`), Partner Web Portal (`client/web/platform`) + seller landing-page application (`client/web/landingpage`) |
 | Verified against | Source code — navigation graphs, screen components, sidebar nav and landing-page forms — not only older docs |
@@ -1166,7 +1166,6 @@ flowchart TD
   CAT --> OFFERS["Offers (Mart/Pharma)<br/>/seller/offers"]
 
   OPS --> ORD["Orders<br/>/seller/orders"]
-  OPS --> RET["Returns<br/>/seller/returns"]
   OPS --> RX["Prescriptions (Pharma)"]
   OPS --> PAYM["Payments<br/>/seller/payments"]
 
@@ -1184,7 +1183,6 @@ flowchart TD
 | Catalog | **Menu** (Food) | Dish sections, sub-categories, publish |
 | Catalog | **Offers** (Mart/Pharma) | Product-first offers surface |
 | Operations | **Orders** | Live order board + order detail |
-| Operations | **Returns** | Cancelled / returned orders |
 | Operations | **Prescriptions** (Pharma) | Prescription queue |
 | Operations | **Payments** | Payouts / settlements |
 | Growth | **Ads** | 3-step prepaid CPC wizard (placements → products → budget) + campaign board; views free, pay per click (banners are not sold to sellers) |
@@ -1219,15 +1217,12 @@ flowchart LR
   OUT["OUT_FOR_DELIVERY"]
   DELIVERED["DELIVERED"]
   REJECTED["REJECTED"]
-  RET["RETURNED / CANCELLED"]
 
   NEW -->|"Accept"| ACCEPTED
   ACCEPTED -->|"Mark Packed (triggers dispatch)"| PACKED
   PACKED -->|"Rider scans Pickup QR"| OUT
   OUT -->|"OTP / handover"| DELIVERED
   NEW -->|"Reject (refund)"| REJECTED
-  PACKED -->|"Cancel / return"| RET
-  DELIVERED -->|"Return"| RET
 ```
 
 | Screen | Control | Action |
@@ -1240,7 +1235,6 @@ flowchart LR
 | Orders board | **Pickup QR** | Mint a short-lived QR for the rider |
 | Orders board | **Print** | Print the order/packing slip |
 | Order detail | Status actions | Advance PACKED → OUT_FOR_DELIVERY → DELIVERED |
-| Cancelled & returns | Row action | Inspect / advance a return |
 
 > Accepting an unpaid order is blocked (`payment_pending`). The pickup QR only works once a rider is allocated.
 > In the native seller app a newly arrived order rings the phone (native alarm bridge) until the NEW queue empties.
@@ -1624,7 +1618,6 @@ flowchart LR
 | Menu (Food) | Section, leaf sub-category, dish, photo, Publish/Draft; **Menu** (floating bottom-right) opens **Jump to Menu Category**; dish drawer sections **1. Dish Specifications & Filter Tags** and **2. Paid Customer Add-Ons & Extras** |
 | Offers (Mart/Pharma) | Create offer, link products |
 | Orders | Accept (NEW → ACCEPTED), Mark Packed (→ PACKED), Reject, Pickup QR, Print, advance status; board auto-refreshes every 6 s and rings on a new order in the native app |
-| Returns | Inspect / advance return |
 | Prescriptions | Review prescription, quote |
 | Payments | View payouts |
 | Ads | 3-step CPC wizard (placements → products → budget/top-up) + **Launch**; campaign board Views (free) / Clicks / CTR / Revenue; Pause / Resume / End |

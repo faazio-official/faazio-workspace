@@ -1,7 +1,7 @@
 "use client";
 // Single-flight mutation wrapper for the seller console. Buttons disable and spin while the
 // request is in the air, and the toast fires only once the gateway has answered — never
-// optimistically. Every seller write (orders, stock, menus, pricing, ads, prescriptions, returns,
+// optimistically. Every seller write (orders, stock, menus, pricing, ads, prescriptions,
 // reviews) goes through here so a double tap cannot send two writes.
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";

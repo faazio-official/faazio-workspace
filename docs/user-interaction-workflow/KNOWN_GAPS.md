@@ -159,7 +159,7 @@ here so the folder never claims full coverage it does not have. Add a page befor
 | Settings / outlet info | `/seller/settings`, `/seller/outlet-info` | Settings = profile/bank/notifications/appearance/security + full sub-user invite lifecycle (link → accept → login → revoke) — see `seller/web-portal/settings.md` and `accept-invite.md`; outlet-info = read-only store summary |
 | Platform fee | `/seller/fee-history` | Read-only seller history of fee-change requests; filing a request was removed — see `seller/web-portal/fee-change-requests.md` |
 | Explore | `/seller/explore` | Discovery surfaces (partly local-only); `/seller/hub` is gone and redirects to `/seller/analytics` |
-| Order history / returns | `/seller/order-history`, `/seller/returns` | Referenced from `seller/orders/index.md`; no dedicated page |
+| Order history | `/seller/order-history` | Referenced from `seller/orders/index.md`; no dedicated page |
 | Product list / edit | `/seller/products`, `/seller/products/[id]/edit` | Product list and edit surface; no dedicated page |
 | Local-only seller surfaces | `/seller/support` (tickets), the `hub` checklist | Client-local; `/seller/restaurant-status` and `/seller/rush-hour` are gateway-backed, see the seller gaps table above |
 | District admin | `/admin/district/*` | Documented only where a seller flow references it (KYC review, payouts) |

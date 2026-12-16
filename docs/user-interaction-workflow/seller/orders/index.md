@@ -1,7 +1,7 @@
 # Seller orders — domain index
 
 **Status:** Shipped (seller pickup OTP + order lifecycle)
-**Routes:** portal `/seller/orders`, `/seller/orders/[id]`, `/seller/order-history`, `/seller/returns`,
+**Routes:** portal `/seller/orders`, `/seller/orders/[id]`, `/seller/order-history`,
 `/seller/payments`
 **Trigger:** New-order notification, seller console, or order board.
 

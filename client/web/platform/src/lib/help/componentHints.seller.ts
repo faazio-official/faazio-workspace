@@ -502,22 +502,6 @@ export const SELLER_COMPONENT_HINTS: Record<string, ComponentHint> = {
     app: ["consumer"],
   },
 
-  // ── /seller/returns ────────────────────────────────────────────────────────
-  "/seller/returns:approve-button": {
-    what: "Approves a return and refunds the order value.",
-    workflow: "After-sales — resolve a return.",
-    changes: "Approves the refund, taken from your next settlement cycle.",
-    example: "Approve a damaged-in-transit return.",
-    app: ["consumer"],
-  },
-  "/seller/returns:reject-button": {
-    what: "Rejects a return request and records a reason.",
-    workflow: "After-sales — exception path.",
-    changes: "Denies the refund and keeps your reason on the request.",
-    example: "Reject a return raised outside the return window.",
-    app: ["consumer"],
-  },
-
   // ── /seller/reviews ────────────────────────────────────────────────────────
   "/seller/reviews:reply-input": {
     what: "Your public reply to a shopper's review.",

@@ -22,9 +22,9 @@ import { orderStatusLabel } from "@/lib/sector";
 import { cn } from "@/lib/utils";
 import type { OrderRecord, OrderStatus } from "@/data/types";
 
-type TabKey = "NEW" | "PACKED" | "SHIPPED" | "DELIVERED" | "RETURNS";
+type TabKey = "NEW" | "PACKED" | "SHIPPED" | "DELIVERED";
 
-const TAB_KEYS: TabKey[] = ["NEW", "PACKED", "SHIPPED", "DELIVERED", "RETURNS"];
+const TAB_KEYS: TabKey[] = ["NEW", "PACKED", "SHIPPED", "DELIVERED"];
 
 /**
  * Accept is NEW → ACCEPTED; the seller then packs (ACCEPTED → PACKED), which dispatches a rider.
@@ -52,7 +52,6 @@ const TAB_STATUSES: Record<TabKey, OrderStatus[]> = {
   PACKED: ["ACCEPTED", "PACKED"],
   SHIPPED: ["SHIPPED"],
   DELIVERED: ["DELIVERED"],
-  RETURNS: ["RETURNED"],
 };
 
 /** Reject reasons conditioned on the active shop's sector — no kitchen excuses on a Mart/Pharmacy. */
@@ -235,10 +234,10 @@ function SellerOrders() {
   const matchesQuery = (o: OrderRecord) =>
     !ql || o.orderId.toLowerCase().includes(ql) || o.customerName.toLowerCase().includes(ql);
   const list = sorted.filter((o) => TAB_STATUSES[tab].includes(o.status) && matchesQuery(o));
-  // Returned orders get their own tab, so the closed strip is cancellations only.
+  // The closed strip holds cancellations only.
   const closed = sorted.filter((o) => o.status === "CANCELLED" && matchesQuery(o));
   const tabs = TAB_KEYS.map((key) => {
-    const label = key === "RETURNS" ? "Returns & RTO" : orderStatusLabel(key, sector);
+    const label = orderStatusLabel(key, sector);
     const count = orders.filter((o) => TAB_STATUSES[key].includes(o.status)).length;
     return count > 0 ? { key, label, count } : { key, label };
   });
@@ -312,7 +311,7 @@ function SellerOrders() {
 
         {closed.length > 0 && (
           <section className="pt-2">
-            <h2 className="px-1 pb-2 text-sm font-bold">Cancelled & returns</h2>
+            <h2 className="px-1 pb-2 text-sm font-bold">Cancelled</h2>
             <div className="space-y-3">
               {closed.map((o) => (
                 <Link
@@ -326,15 +325,9 @@ function SellerOrders() {
                   </span>
                   <span className="flex min-w-0 items-center gap-3">
                     <span className="truncate text-[11px] text-muted-foreground">
-                      {o.status === "CANCELLED" ? "Cancelled" : "Returned"} · {formatINR(o.amountPaisa)}
+                      Cancelled · {formatINR(o.amountPaisa)}
                     </span>
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                        o.status === "CANCELLED"
-                          ? "bg-warning-soft text-warning"
-                          : "bg-brand-soft text-brand"
-                      }`}
-                    >
+                    <span className="shrink-0 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold uppercase text-warning">
                       {o.status}
                     </span>
                   </span>
