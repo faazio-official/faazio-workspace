@@ -6078,19 +6078,19 @@ export interface AdminTipRow {
   orderId: string;
   customerOrderId: string;
   riderId: string;
-  riderName?: string;
-  riderPhone?: string;
-  districtCode?: string;
+  riderName?: string | undefined;
+  riderPhone?: string | undefined;
+  districtCode?: string | undefined;
   tipPaisa: number;
-  status?: string;
-  completedAt?: string;
+  status?: string | undefined;
+  completedAt?: string | undefined;
 }
 
 export interface AdminTipsResult {
   tips: AdminTipRow[];
   totalTipPaisa: number;
   tippedOrders: number;
-  byRider: { riderId: string; riderName?: string; tipPaisa: number }[];
+  byRider: { riderId: string; riderName?: string | undefined; tipPaisa: number }[];
 }
 
 export async function fetchAdminTips(filter: {
@@ -6174,17 +6174,17 @@ export interface SellerCombo {
   comboId: string;
   sellerId: string;
   storeId: string;
-  storeName?: string;
-  sellerName?: string;
+  storeName?: string | undefined;
+  sellerName?: string | undefined;
   name: string;
-  translations?: Record<string, { name?: string }>;
+  translations?: Record<string, { name?: string }> | undefined;
   itemIds: string[];
   comboPricePaisa: number;
   viewsCount: number;
   ordersCount: number;
   conversionPct: number;
   active: boolean;
-  createdAt?: string;
+  createdAt?: string | undefined;
 }
 
 function mapCombo(row: Raw): SellerCombo {

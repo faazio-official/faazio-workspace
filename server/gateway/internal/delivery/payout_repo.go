@@ -341,7 +341,7 @@ type AdminTipRow struct {
 
 // AdminTips lists the tipped deliveries within a district (or every district for a super admin),
 // newest first, and the per-rider totals derived from the same rows.
-func (r *Repo) AdminTips(ctx context.Context, district, state, from, to *time.Time, limit int) ([]AdminTipRow, int64, int64, error) {
+func (r *Repo) AdminTips(ctx context.Context, district, state string, from, to *time.Time, limit int) ([]AdminTipRow, int64, int64, error) {
 	if err := r.ready(); err != nil {
 		return nil, 0, 0, err
 	}

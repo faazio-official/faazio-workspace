@@ -71,9 +71,6 @@ type PortalUser struct {
 	GrantLimits     map[string]any
 	GrantedBy       string
 	Phone           string
-	MartAccess      bool
-	FoodAccess      bool
-	PharmaAccess    bool
 
 	// Seller identity joined for the superadmin credentials board only (the List/ListDeleted reads).
 	// Empty for a login with no seller_id (district/super admins) and for a seller row that is gone.

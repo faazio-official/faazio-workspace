@@ -2017,8 +2017,8 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, nil
 		}
 	}
+	newName, newDesc, newCategory := curName, curDesc, curCategory
 	if e.Name != nil || e.Description != nil || e.NameTA != nil || e.DescriptionTA != nil || e.Category != nil || e.TaxonomyCategoryID != nil || e.IsVeg != nil || e.IsPrescription != nil {
-		newName, newDesc, newCategory := curName, curDesc, curCategory
 		if e.Name != nil {
 			newName = strings.TrimSpace(*e.Name)
 		}
