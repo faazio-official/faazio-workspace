@@ -145,3 +145,22 @@ the old `heroCarousel` section plane and migrated stored posters to the canonica
 | 4 | Seed `ads.placements` rows for the three rail placements + build the seller rail-create UI (`requestAdSlot`) | ⬜ |
 | 5 | Retire the seller `CampaignWizard` hero path | 🟢 `0153` — wizard, `heroCampaigns` slice and all `/ads/campaigns*` routes deleted |
 | 6 | Update `caching-cloudflare-valkey.md` §5b ✅, `mobile-app.md` ✅, `web-portal.md` ✅, `db-schema.md` ✅, `mvp-backend.md` ✅, `monolith-breakdown.md` ✅, the workflow pages ✅ and `FAAZIO_USER_FLOW_GUIDE.md` (v1.29) ✅ | 🟢 done |
+| 6 | Update `caching-cloudflare-valkey.md` §5b ✅, `mobile-app.md` ✅, `web-portal.md` ✅, `db-schema.md` ✅, `mvp-backend.md` ✅, `monolith-breakdown.md` ✅, the workflow pages ✅ and `FAAZIO_USER_FLOW_GUIDE.md` (v1.29) ✅ | 🟢 done |
+
+---
+
+## ADMIN HIERARCHY — forensic audit (input to the console unification)
+
+Read-only inspection of the admin hierarchy / sub-admin / role-scope system across
+`client/web/platform`, `server/gateway` and `server/supabase/migrations`:
+[docs/architecture/admin-hierarchy-forensics.md](docs/architecture/admin-hierarchy-forensics.md).
+Headline findings, all 🟡 open (need a design decision first):
+
+- Four overlapping surfaces manage people (`/hierarchy`, `/district-admins`, `/credentials`,
+  `/districts`) across three gateway APIs — no single source of truth page.
+- `JILLA_ADMIN` / `ZONAL_ADMIN` (+ sub variants) exist in auth constants, capability baselines and
+  DB constraints (0222) but have **no create path** in any UI or endpoint.
+- The district-sub-admin flow dead-ends: `delegation_flags.canManageSubAdmins` is owner-settable
+  only via `PATCH /admin/hierarchy/admins/{id}` — no UI control exists.
+- Two password policies (8 vs 12 chars), no State/Jilla/Zone scope pickers, no vertical scope for
+  delegated roles, and `/admin/hierarchy/*` writes are missing from the cache-invalidation table.
