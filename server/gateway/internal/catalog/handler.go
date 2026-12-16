@@ -51,11 +51,11 @@ func (h *Handler) WithReadiness(r contracts.SellerReadinessReader) *Handler {
 	return h
 }
 
-// requireSetupComplete refuses a seller's product write while "Set up your shop" is incomplete
-// (0232): a missing GSTIN or licence, an unverified phone or an unsigned agreement means the shop
-// cannot list anything yet. Admins writing on a seller's behalf are never gated (they are the
-// reviewers). It answers 403 setup_incomplete with the readiness payload so the client can point at
-// the exact missing step, and returns false when the handler must stop.
+// requireSetupComplete refuses a seller's product write until the phone is verified and the legal
+// agreements are signed (0232): a missing GSTIN, licence or document is a reminder on the seller's
+// Notifications page, never a block on a listing. Admins writing on a seller's behalf are never gated
+// (they are the reviewers). It answers 403 setup_incomplete with the readiness payload, and returns
+// false when the handler must stop.
 func (h *Handler) requireSetupComplete(w http.ResponseWriter, r *http.Request, sellerID string) bool {
 	if h.readiness == nil || sellerID == "" || auth.Role(r.Context()) != auth.RoleSeller {
 		return true
@@ -65,10 +65,10 @@ func (h *Handler) requireSetupComplete(w http.ResponseWriter, r *http.Request, s
 		httpx.FailServer(w, r, "catalog_unavailable", "catalog unavailable", err)
 		return false
 	}
-	if readiness.SetupComplete {
+	if readiness.CreationReady {
 		return true
 	}
-	const message = "complete your shop setup before adding products"
+	const message = "verify your phone and sign the legal agreements before adding products"
 	httpx.JSON(w, http.StatusForbidden, map[string]any{
 		"error":     map[string]string{"code": "setup_incomplete", "message": message},
 		"code":      "setup_incomplete",
@@ -991,7 +991,8 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
 		return
 	}
-	// 0232: hard gate — an incomplete shop cannot create a product, whatever the form allowed.
+	// 0232: hard gate — an unverified phone or an unsigned agreement blocks a product write;
+	// a missing GSTIN, bank detail or document does not.
 	if !h.requireSetupComplete(w, r, sellerID) {
 		return
 	}

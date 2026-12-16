@@ -1208,10 +1208,16 @@ type FestivalLookup interface {
 // SellerReadiness is the computed "Set up your shop" state of one seller account (0232). It is
 // derived on every read from the seller row, its payout account, KYC documents, shops and the
 // active legal document versions — never stored as a flag — so a missing GSTIN, an unverified phone
-// or a stale agreement is reported the moment it becomes true. SetupComplete is the single gate
-// the product and menu writes read.
+// or a stale agreement is reported the moment it becomes true. SetupComplete is the full verdict
+// (no missing field or document, phone verified, agreements signed); CreationReady is the product
+// and menu write gate — the phone verified and every agreement signed — so a missing GSTIN, a
+// missing document or a bank detail never blocks a listing. The seller portal shows what is still
+// missing as a reminder on the Notifications page only.
 type SellerReadiness struct {
 	SetupComplete bool `json:"setupComplete"`
+	// CreationReady is true when the phone is verified and every active SELLER/ALL agreement is
+	// signed at its current version, regardless of missing fields or documents.
+	CreationReady bool `json:"creationReady"`
 	// MissingFields names each business or shop field still to be filled in (`gstin`, `pan`,
 	// `fssai_number`, `shop_pin`, …), in the order the setup screen renders them.
 	MissingFields []string `json:"missingFields"`

@@ -935,8 +935,9 @@ function DeductionsCard({
   );
 }
 
-// 0232: a shop that has not finished "Set up your shop" cannot create a product — the gateway
-// refuses the write with 403 setup_incomplete, and this gate says why before the form is filled in.
+// 0232: a seller whose phone is unverified or whose agreements are unsigned cannot create a product
+// — the gateway refuses the write with 403 setup_incomplete, and this gate says why before the form
+// is filled in. A missing GSTIN or document never blocks a product.
 function NewProductGated() {
   return (
     <ShopSetupGate kind="product">

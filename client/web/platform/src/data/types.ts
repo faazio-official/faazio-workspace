@@ -190,6 +190,8 @@ export interface SellerRecord {
 /** The computed "Set up your shop" state of one seller account (0232). */
 export interface SellerReadiness {
   setupComplete: boolean;
+  /** Phone verified and agreements signed — the product/dish creation gate, even with details missing. */
+  creationReady: boolean;
   /** Missing business/shop fields, e.g. `gstin`, `pan`, `fssai_number`, `shop_pin`. */
   missingFields: string[];
   /** Missing documents, e.g. `PASSBOOK`, `FSSAI`, `DRUG_LICENSE`, `SHOP_PHOTO`. */

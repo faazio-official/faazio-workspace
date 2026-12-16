@@ -111,3 +111,19 @@ The page carries no descriptive copy (titles only).
 header bell. Both read `GET /notifications/unread-count` through `useUnreadNotifications()` (60 s poll + on
 focus), so one read state backs both surfaces. See
 [seller-console.md](./seller-console.md#update-0212--notifications-is-the-4th-mobile-tab).
+
+## Update — the missing-setup reminder lives only here
+
+What is still missing from the shop setup is listed at the top of this page by `SetupReminderCard`
+(`src/components/sellers/ShopStatusStrip.tsx`), fed by the readiness of `GET /sellers/me`
+(`useSellerMe()` → `readiness`). The card names each missing field (GSTIN, PAN, bank, shop address and
+pin, FSSAI and drug licence), each missing document, an unverified phone OTP and unsigned agreements.
+
+- It is derived on every read — no stored flag — and disappears the moment `setupComplete` is true.
+- It carries no link and no button: the reminder just lists what is missing.
+- The "Set up your shop" page (`/seller/setup`) no longer asks for missing business details (only the
+  KYC documents, the phone OTP and the agreements), and the Orders tab's `ShopStatusStrip` no longer
+  shows a "Complete your shop setup" card, so this page is the only place the reminder appears.
+- Product and dish creation is gated only on `creationReady` (phone verified + agreements signed, see
+  `server/gateway/internal/contracts/contracts.go`), so a seller missing a GSTIN or a document can
+  still add a product or a dish.

@@ -1835,8 +1835,9 @@ function SellerMenus() {
   );
 }
 
-// 0232: a shop that has not finished "Set up your shop" cannot add or edit a dish — the gateway
-// refuses the write with 403 setup_incomplete, and this gate says why first.
+// 0232: a seller whose phone is unverified or whose agreements are unsigned cannot add or edit a
+// dish — the gateway refuses the write with 403 setup_incomplete, and this gate says why first. A
+// missing licence or document never blocks a dish.
 function SellerMenusGated() {
   return (
     <ShopSetupGate kind="dish">
