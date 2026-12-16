@@ -566,3 +566,74 @@ func TestPinnedFillKeepsOnlyAuthoredRows(t *testing.T) {
 		t.Fatalf("pinned store rail = %+v, want the authored store-f1 only", rows)
 	}
 }
+
+// A located request bounds every item/store rail to the 25 km service radius when the Studio left
+// MaxDistanceKm at 0, and leaves editorial rails (chips, audience grid, nearby pins) untouched. A dish
+// rail follows its venue store's distance too.
+func TestLocatedRequestDefaultsItemRailsTo25Km(t *testing.T) {
+	ctx := context.Background()
+	c, err := cache.Connect(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latNear, lngNear := 17.44, 78.38
+	// ~51 km north of the shopper: outside the 25 km default (and any authored band here).
+	latFar := 17.9
+	svc := NewService(
+		&fakeLayouts{},
+		fakeProducts{},
+		fakeStores{byID: map[string]contracts.Store{
+			"store-near": {ID: "store-near", Latitude: &latNear, Longitude: &lngNear},
+			"store-far":  {ID: "store-far", Latitude: &latFar, Longitude: &lngNear},
+		}},
+		c,
+	)
+	sections := []contracts.HomeSection{
+		{SduiSection: contracts.SduiSection{ID: "deals", Kind: "productRail", Title: "Deals"},
+			Products: []contracts.Product{{ID: "near-p", StoreID: "store-near"}, {ID: "far-p", StoreID: "store-far"}}},
+		{SduiSection: contracts.SduiSection{ID: "dining", Kind: "storeRail", Title: "Dining"},
+			Stores: []contracts.Store{{ID: "store-near"}, {ID: "store-far"}}},
+		{SduiSection: contracts.SduiSection{ID: "filterFeed", Kind: "chipGrid", Title: "Discover"},
+			Products: []contracts.Product{{ID: "near-p", StoreID: "store-near"}, {ID: "far-p", StoreID: "store-far"}}},
+	}
+	out, err := svc.applyDistance(ctx, sections, GeoPoint{Lat: latNear, Lng: lngNear})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out[0].Products; len(got) != 1 || got[0].ID != "near-p" {
+		t.Fatalf("product rail = %+v, want only the store within 25 km", got)
+	}
+	if got := out[1].Stores; len(got) != 1 || got[0].ID != "store-near" {
+		t.Fatalf("store rail = %+v, want only the store within 25 km", got)
+	}
+	if got := out[2].Products; len(got) != 2 {
+		t.Fatalf("chip grid = %+v, want the editorial rail untouched", got)
+	}
+	// An authored limit still replaces the 25 km default.
+	custom := []contracts.HomeSection{{
+		SduiSection: contracts.SduiSection{ID: "deals", Kind: "productRail", MaxDistanceKm: 5},
+		Products:    sections[0].Products,
+	}}
+	out, err = svc.applyDistance(ctx, custom, GeoPoint{Lat: latNear, Lng: lngNear})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out[0].Products; len(got) != 1 || got[0].ID != "near-p" {
+		t.Fatalf("authored 5 km rail = %+v", got)
+	}
+	// The dish rail is bounded by its venue store's distance.
+	dishSections := []contracts.HomeSection{{
+		SduiSection: contracts.SduiSection{ID: "foodSpecials", Kind: "dishRail"},
+		Dishes: []contracts.DishCard{
+			{DishID: "d-near", VenueID: "store-near"},
+			{DishID: "d-far", VenueID: "store-far"},
+		},
+	}}
+	out, err = svc.applyDistance(ctx, dishSections, GeoPoint{Lat: latNear, Lng: lngNear})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out[0].Dishes; len(got) != 1 || got[0].DishID != "d-near" {
+		t.Fatalf("dish rail = %+v, want only the dish within 25 km", got)
+	}
+}

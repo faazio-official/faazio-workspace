@@ -17,6 +17,10 @@ import {
 } from "@/components/sellers/kit";
 import { CategoryPicker } from "@/components/sellers/CategoryPicker";
 import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
+import {
+  DescriptionTranslationFields,
+  type TranslatedDescriptions,
+} from "@/components/sellers/DescriptionTranslationFields";
 import { SellerPageFrame } from "@/components/sellers/frame";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
@@ -26,6 +30,11 @@ import { useCategoryTree, useSellerScope } from "@/lib/api/hooks";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { packTypeForNetUnit } from "@/lib/productOptions";
 import { tamilFieldError } from "@/lib/tamil";
+import {
+  LOCALIZED_LANGUAGES,
+  localizedFieldError,
+  localizedTranslations,
+} from "@/lib/translationFields";
 import { cn } from "@/lib/utils";
 import { formatDate, parseRupeesToPaisa } from "@/lib/format";
 import type { NetUnit, Sector } from "@/data/types";
@@ -90,6 +99,15 @@ export default function EditProduct() {
   const [nameMl, setNameMl] = useState("");
   const [description, setDescription] = useState("");
   const [descriptionTa, setDescriptionTa] = useState("");
+  const [descriptionKn, setDescriptionKn] = useState("");
+  const [descriptionHi, setDescriptionHi] = useState("");
+  const [descriptionMl, setDescriptionMl] = useState("");
+  // The saved copy in each translated language: loaded from the listing's `translations` map so an
+  // edit never overwrites an authored Kannada/Hindi/Malayalam spelling it could not show.
+  const descriptions = useMemo<TranslatedDescriptions>(
+    () => ({ ta: descriptionTa, kn: descriptionKn, hi: descriptionHi, ml: descriptionMl }),
+    [descriptionTa, descriptionKn, descriptionHi, descriptionMl],
+  );
   const [image, setImage] = useState<string | null>(null);
   const [isVeg, setIsVeg] = useState(true);
   const [isPrescription, setIsPrescription] = useState(false);
@@ -117,9 +135,15 @@ export default function EditProduct() {
         setProduct(base);
         setPacks(group);
         setName(base.name);
-        setNameTa(base.nameTa ?? "");
+        setNameTa(base.nameTa ?? base.translations?.ta?.name ?? "");
+        setNameKn(base.translations?.kn?.name ?? "");
+        setNameHi(base.translations?.hi?.name ?? "");
+        setNameMl(base.translations?.ml?.name ?? "");
         setDescription(base.description ?? "");
-        setDescriptionTa(base.descriptionTa ?? "");
+        setDescriptionTa(base.descriptionTa ?? base.translations?.ta?.desc ?? "");
+        setDescriptionKn(base.translations?.kn?.desc ?? "");
+        setDescriptionHi(base.translations?.hi?.desc ?? "");
+        setDescriptionMl(base.translations?.ml?.desc ?? "");
         setImage(base.imageKey ? `r2:${base.imageKey}` : base.imageUrl || null);
         setIsVeg(base.isVeg !== false);
         setIsPrescription(Boolean(base.isPrescription));
@@ -174,7 +198,9 @@ export default function EditProduct() {
   }));
 
   const nameTaError = tamilFieldError(nameTa, 200);
-  const descriptionTaError = tamilFieldError(descriptionTa, 4000);
+  const descriptionErrors = LOCALIZED_LANGUAGES.map((language) =>
+    localizedFieldError(language, descriptions[language], 4000),
+  ).filter((error): error is string => Boolean(error));
   const returned = product ? RETURNED.has(product.status) : false;
 
   function changeRows(next: PackRowValue[]) {
@@ -215,17 +241,17 @@ export default function EditProduct() {
         nameTa: nameTa.trim(),
         description: description.trim(),
         descriptionTa: descriptionTa.trim(),
-        // The listing in all five languages: the four boxes were filled from the English name by
+        // The listing in all five languages: the four boxes were filled from the English copy by
         // default and stay editable, and the gateway checks each script before storing the map.
-        translations: {
-          ...(nameTa.trim() ? { ta: { name: nameTa.trim() } } : {}),
-          ...(nameKn.trim() ? { kn: { name: nameKn.trim() } } : {}),
-          ...(nameHi.trim() ? { hi: { name: nameHi.trim() } } : {}),
-          ...(nameMl.trim() ? { ml: { name: nameMl.trim() } } : {}),
-        },
+        translations: localizedTranslations(
+          { ta: nameTa, kn: nameKn, hi: nameHi, ml: nameMl },
+          descriptions,
+        ),
         ...(taxonomyCategoryId ? { taxonomyCategoryId } : {}),
-        isVeg,
-        isPrescription,
+        // Only the flag this sector's form shows is saved: editing a Mart listing never silently
+        // rewrites a vegetarian/Rx flag its form could not see.
+        ...(sector === "FOOD" ? { isVeg } : {}),
+        ...(sector === "PHARMA" ? { isPrescription } : {}),
         ...(image === null
           ? { imageKey: "" }
           : image.startsWith("r2:")
@@ -298,7 +324,7 @@ export default function EditProduct() {
     name.trim().length >= 3 &&
     packRows.every((r) => parseRupeesToPaisa(r.price) > 0) &&
     !nameTaError &&
-    !descriptionTaError;
+    descriptionErrors.length === 0;
 
   return (
     <SellerPageFrame
@@ -389,21 +415,20 @@ export default function EditProduct() {
               className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info md:text-sm"
             />
           </label>
-          <label className="block py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">
-              Tamil description
-            </span>
-            <textarea
-              rows={3}
-              lang="ta"
-              value={descriptionTa}
-              onChange={(e) => setDescriptionTa(e.target.value)}
-              className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info md:text-sm"
-            />
-            {descriptionTaError ? (
-              <span className="mt-1 block text-[11px] text-brand">{descriptionTaError}</span>
-            ) : null}
-          </label>
+          <DescriptionTranslationFields
+            baseId="product-description"
+            english={description}
+            value={descriptions}
+            onChange={(language, v) =>
+              language === "ta"
+                ? setDescriptionTa(v)
+                : language === "kn"
+                  ? setDescriptionKn(v)
+                  : language === "hi"
+                    ? setDescriptionHi(v)
+                    : setDescriptionMl(v)
+            }
+          />
           <div className="py-2">
             <span className="mb-1 block text-xs font-medium text-muted-foreground">
               Category<span className="ml-0.5 text-brand">*</span>
@@ -443,17 +468,24 @@ export default function EditProduct() {
             <span className="block text-xs font-medium text-muted-foreground">Cover photo (1:1)</span>
             <ImageUploader image={image} onChange={setImage} />
           </div>
-          <div className="flex items-center justify-between border-t border-border pt-3">
-            <span className="text-sm">Vegetarian</span>
-            <Toggle checked={isVeg} onChange={setIsVeg} label="Vegetarian" />
-          </div>
-          <div className="flex items-center justify-between border-t border-border pt-3">
-            <span className="text-sm">
-              Prescription required
-              <span className="ml-1 text-[11px] text-muted-foreground">Pharma only</span>
-            </span>
-            <Toggle checked={isPrescription} onChange={setIsPrescription} label="Prescription required" />
-          </div>
+          {/* Each sector authors only the flag its own shoppers read: a Mart listing has neither,
+              and the save payload carries only the toggle this form shows. */}
+          {sector === "FOOD" ? (
+            <div className="flex items-center justify-between border-t border-border pt-3">
+              <span className="text-sm">Vegetarian</span>
+              <Toggle checked={isVeg} onChange={setIsVeg} label="Vegetarian" />
+            </div>
+          ) : null}
+          {sector === "PHARMA" ? (
+            <div className="flex items-center justify-between border-t border-border pt-3">
+              <span className="text-sm">Prescription required</span>
+              <Toggle
+                checked={isPrescription}
+                onChange={setIsPrescription}
+                label="Prescription required"
+              />
+            </div>
+          ) : null}
         </Section>
 
         <Section

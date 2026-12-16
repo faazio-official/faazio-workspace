@@ -2544,9 +2544,10 @@ export class GatewayClient {
    */
   async getPharmaFeed(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
     return this.serverOnly(
-      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/pharma', {
-        headers: this.districtHeader(),
-      }),
+      () => this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>(
+        `/sdui/pharma${this.feedQuery()}`,
+        { headers: this.districtHeader() },
+      ),
     );
   }
 
@@ -2556,7 +2557,10 @@ export class GatewayClient {
    */
   async fetchPharmaSections(): Promise<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    return this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>('/sdui/pharma');
+    return this.http<(SduiSection & { products: ProductView[]; stores?: StoreRecord[] })[]>(
+      `/sdui/pharma${this.feedQuery()}`,
+      { headers: this.districtHeader() },
+    );
   }
 
   /**

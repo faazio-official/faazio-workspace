@@ -64,3 +64,27 @@ export function localizedFieldError(
   }
   return null;
 }
+
+/** One listing's five-language map as the gateway stores it (`{ ta: { name, desc }, … }`). */
+export type LocalizedTranslations = Partial<
+  Record<LocalizedLanguage, { name?: string; desc?: string }>
+>;
+
+/**
+ * Builds the translations map a product save posts: the name and description of each language,
+ * keyed by language. A blank language (or a blank half of one) is left out, so a form that could
+ * not fill a field never sends an empty spelling the gateway would store over an authored one.
+ */
+export function localizedTranslations(
+  names: Partial<Record<LocalizedLanguage, string>>,
+  descriptions: Partial<Record<LocalizedLanguage, string>>,
+): LocalizedTranslations {
+  const out: LocalizedTranslations = {};
+  for (const language of LOCALIZED_LANGUAGES) {
+    const name = (names[language] ?? "").trim();
+    const desc = (descriptions[language] ?? "").trim();
+    if (!name && !desc) continue;
+    out[language] = { ...(name ? { name } : {}), ...(desc ? { desc } : {}) };
+  }
+  return out;
+}

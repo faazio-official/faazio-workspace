@@ -126,7 +126,37 @@ func (r *Repo) ByID(ctx context.Context, id string) (contracts.Product, bool, er
 			p.Variants = siblings
 		}
 	}
+	// The five-language copy rides on the detail read only: the list and search projections stay
+	// slim, and the PDP shows the language the shopper picked (`kn` / `hi` / `ml` as well as `ta`).
+	translations, err := r.productTranslations(ctx, p.ID)
+	if err != nil {
+		return contracts.Product{}, false, err
+	}
+	p.Translations = translations
 	return p, true, nil
+}
+
+// productTranslations reads one row's authored language map (`ta` / `kn` / `hi` / `ml`, 0214). A
+// second tiny read keeps every list/search scan and its column count exactly as they were, so only
+// the detail read pays the jsonb. An empty map means "not translated yet": the app falls back to the
+// legacy `name_ta`/`desc_text_ta` columns and then to English.
+func (r *Repo) productTranslations(ctx context.Context, id string) (map[string]map[string]string, error) {
+	var raw []byte
+	if err := r.pool.QueryRow(ctx,
+		`select coalesce(translations, '{}'::jsonb) from catalog.products where id = $1`, id).Scan(&raw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	out := map[string]map[string]string{}
+	if len(raw) == 0 {
+		return out, nil
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Nearby returns ACTIVE products sold by live stores within radiusKm of (lat, lng), nearest first.
@@ -1082,7 +1112,11 @@ type SellerProduct struct {
 	Description    string   `json:"description,omitempty"`
 	NameTA         string   `json:"nameTa,omitempty"`
 	DescriptionTA  string   `json:"descriptionTa,omitempty"`
-	Unit           string   `json:"unit,omitempty"`
+	// Translations is the listing's name/description per language (`ta` / `kn` / `hi` / `ml`,
+	// 0214). Filled on the operator detail read only (ProductWithSiblings), so the portal edit
+	// form loads the copy that was authored in all four languages.
+	Translations map[string]map[string]string `json:"translations,omitempty"`
+	Unit         string   `json:"unit,omitempty"`
 	Emoji          string   `json:"emoji,omitempty"`
 	ImageURL       string   `json:"imageUrl,omitempty"`
 	ImageKey       string   `json:"imageKey,omitempty"`
@@ -2668,6 +2702,15 @@ func (r *Repo) ProductWithSiblings(ctx context.Context, id, sellerID, district s
 			return nil, false, nil
 		}
 		return nil, false, err
+	}
+	// The edit form loads what the seller authored in every language: the listing's own map rides
+	// on this detail read only, so the list boards keep their slim projection.
+	translations, err := r.productTranslations(ctx, base.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(translations) > 0 {
+		base.Translations = translations
 	}
 	out := []SellerProduct{base}
 	if base.VariantGroupID == "" {

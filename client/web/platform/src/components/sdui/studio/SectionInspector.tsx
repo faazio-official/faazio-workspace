@@ -464,7 +464,8 @@ export function SectionInspector({
                   <div>
                     <Label htmlFor="studio-distance">Max distance (km)</Label>
                     <p className="text-xs text-muted-foreground">
-                      Applied server-side from the shopper's location. 0 means unbounded.
+                      Applied server-side from the shopper&apos;s location on item and store rails.
+                      0 means the 25 km service radius default for located shoppers.
                     </p>
                   </div>
                   <Input

@@ -7,6 +7,7 @@ import {
   prefetchRouteData,
 } from '@/services/routePrefetchCache';
 import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
+import { useRefreshStore } from '@/state/refreshStore';
 import { fetchMartFeed, type MartFeed } from '../services/martService';
 
 const FEED_KEY = ROUTE_PREFETCH_KEYS.martFeed;
@@ -44,6 +45,17 @@ export function useMartFeed(): MartFeedState {
     const data = await prefetchRouteData(FEED_KEY, () => fetchMartFeed());
     if (mounted.current) setFeed(data);
   }, []);
+
+  // A usable fix (or a pull) bumps the shared `mart` counter: re-read with the shopper's
+  // coordinate so the 25 km radius applies the moment location access arrives (and the
+  // all-districts combined feed returns when it goes away).
+  const martTick = useRefreshStore((s) => s.mart);
+  const seenMartTick = useRef(martTick);
+  useEffect(() => {
+    if (martTick === seenMartTick.current) return;
+    seenMartTick.current = martTick;
+    void load(true);
+  }, [martTick, load]);
 
   // Attach to the in-flight tap-time prefetch (or read it synchronously) instead of refetching.
   useEffect(() => {

@@ -3438,6 +3438,15 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 	// the request waits in sellers.document_requests and the app shows it the moment the merchant signs
 	// in with their phone — GET /sellers/me claims the row (callerSeller). Record that state so Super
 	// Admin sees the queue is waiting on a sign-in rather than silently "sent".
+	title := "Faazio has requested a document"
+	body := "Please upload your " + documentLabel(docType) + " in Sell with us."
+	data := map[string]any{
+		"kind":      "SELLER_DOC_REQUEST",
+		"screen":    "SellWithUs",
+		"docType":   docType,
+		"requestId": created.RequestID,
+		"sellerId":  s.SellerID,
+	}
 	delivery := "queued_unclaimed"
 	userID, uerr := h.repo.UserID(r.Context(), s.SellerID)
 	if uerr != nil {
@@ -3448,15 +3457,7 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 		delivery = "pushed"
 		if h.notifier != nil {
 			if err := h.notifier.Enqueue(r.Context(), userID, "SELLER_DOC_REQUEST",
-				"Faazio has requested a document",
-				"Please upload your "+documentLabel(docType)+" in Sell with us.",
-				map[string]any{
-					"kind":      "SELLER_DOC_REQUEST",
-					"screen":    "SellWithUs",
-					"docType":   docType,
-					"requestId": created.RequestID,
-					"sellerId":  s.SellerID,
-				}); err != nil {
+				title, body, data); err != nil {
 				delivery = "push_failed"
 			}
 		}
@@ -3467,6 +3468,13 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 			"phone":     maskPhone(s.ContactPhone),
 			"source":    s.Source,
 		})
+	}
+	// The seller's owner portal login(s) get the same request in the web portal's notification
+	// inbox. EnqueueSellerAccount is keyed by seller, not by store, so it reaches an account whose
+	// shop is not published yet; it is best-effort — the request row is persisted either way.
+	if h.notifier != nil {
+		_ = h.notifier.EnqueueSellerAccount(r.Context(), s.SellerID, "SELLER_DOC_REQUEST",
+			title, body, data)
 	}
 	detail, _, _ := h.repo.DetailByID(r.Context(), s.SellerID)
 	// documentRequestDelivery tells the portal whether the merchant can already see the request

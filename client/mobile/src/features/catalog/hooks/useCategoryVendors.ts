@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Product, StoreProfile } from '@data/types';
 import { gateway } from '@/services/api/GatewayClient';
-import { withLiveDistance, withinServiceRadius } from '@/utils/distance';
+import { withLiveDistance } from '@/utils/distance';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import { useActiveDiscounts, applyActiveDiscounts } from '@/services/pricing';
 import {
   invalidateRouteData,
@@ -57,6 +58,7 @@ export function useCategoryVendors(
   const [refreshing, setRefreshing] = useState(false);
   const [nonce, setNonce] = useState(0);
   const origin = useLiveOrigin();
+  const storeDistances = useStoreDistanceMap(APP_BRAND[app]);
   // True only for a pull (nonce) re-run — a category/query change must never keep the previous
   // category's rows on failure, but a pull must never blank the body.
   const isRefresh = useRef(false);
@@ -160,15 +162,16 @@ export function useCategoryVendors(
           ...vendor,
           store: withLiveDistance(vendor.store, origin) as StoreProfile,
         }))
-        // 25 km service radius: a store outside it never lists on this page. An unknown distance
-        // (no coordinates, no fix, failed read) stays visible — the radius never blanks the page.
-        .filter((vendor) => withinServiceRadius(vendor.store.distanceKm))
+        // 25 km service radius: with a live fix a store outside it, or one whose distance is
+        // unknown, never lists on this page. With no fix there is no filter — every district
+        // combined is shown until location access arrives.
+        .filter((vendor) => storeDistances.isWithinRadius(vendor.store.id))
         .sort((a, b) => {
           const da = a.store.distanceKm ?? Number.POSITIVE_INFINITY;
           const db = b.store.distanceKm ?? Number.POSITIVE_INFINITY;
           return da - db;
         }),
-    [vendors, origin],
+    [vendors, origin, storeDistances],
   );
 
   // Overlay server festival discounts on the whole resolved pool (no-op offline / none apply).

@@ -46,15 +46,17 @@ export const MAX_DISPLAY_KM = 20;
 export const SERVICE_RADIUS_KM = 25;
 
 /**
- * True when a distance is inside the service radius. An unknown distance (`undefined` / `NaN`) is
- * treated as inside: a row whose shop has no coordinates, or a directory read that failed, must
- * never blank a page.
+ * True when a distance is known and inside the service radius. With a live fix, an unknown distance
+ * (`undefined` / `NaN`) is outside: a shop with no coordinates, a store id the directory cannot
+ * place, or a failed read is not "probably close enough" — the row is dropped. With no fix there is
+ * no filter at all: the caller skips this predicate and shows the all-districts combined feed until
+ * location access arrives.
  */
 export function withinServiceRadius(
   km: number | undefined,
   radiusKm: number = SERVICE_RADIUS_KM,
 ): boolean {
-  if (km === undefined || !Number.isFinite(km)) return true;
+  if (km === undefined || !Number.isFinite(km)) return false;
   return km <= radiusKm;
 }
 

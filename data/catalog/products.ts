@@ -36,6 +36,12 @@ export interface CatalogEntry {
   nameTa?: string;
   /** Tamil display description (server translation, 0107). Empty/absent → fall back to `desc`. */
   descTa?: string;
+  /**
+   * The entry's name/description in Tamil, Kannada, Hindi and Malayalam, keyed by language
+   * (migration 0214). Server-set on the detail read only; the display helpers read it before the
+   * legacy `nameTa`/`descTa` columns and fall back to English.
+   */
+  translations?: Record<string, { name?: string; desc?: string } | string | undefined>;
   badge?: string;
   shop?: string;
   reviewsCount?: number;

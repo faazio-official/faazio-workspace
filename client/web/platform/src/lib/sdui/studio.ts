@@ -381,9 +381,16 @@ export function makeSection(
     storeIds: [],
     chips: [],
     campaigns: [],
-    // The nearby rail's radius is the section's own `maxDistanceKm` (the compile pass applies it),
-    // so a new geo rail starts inside the 25 km the native preset draws.
-    ...(kind === "geoRail" ? { maxDistanceKm: 25 } : {}),
+    // Every item/store rail is bounded by the 25 km service radius: the compile pass applies it
+    // when `maxDistanceKm` is 0, and a new rail starts with the value already authored (the nearby
+    // rail keeps its own explicit 25). The Studio shows one number for every surface it creates.
+    ...(kind === "productRail" ||
+    kind === "dishRail" ||
+    kind === "storeRail" ||
+    kind === "recentRail" ||
+    kind === "geoRail"
+      ? { maxDistanceKm: 25 }
+      : {}),
   };
 }
 
