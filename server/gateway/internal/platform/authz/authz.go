@@ -155,8 +155,7 @@ func build() map[string]string {
 	add("catalog.delete", "DELETE /categories/{id}/permanent")
 	add("districtAdmins.read", "GET /admin/district-payout-accounts")
 	add("districtAdmins.manage", "PATCH /admin/district-payout-accounts/{id}")
-	add("items.override", "PATCH /admin/items/product/{id}/override",
-		"PATCH /admin/items/menu/{venueId}/{dishId}/override")
+	add("items.override", "PATCH /admin/items/product/{id}/override")
 	add("sellers.manage", "DELETE /admin/sellers/{id}/devices/{sessionId}")
 
 	add("content.manage", "PUT /media/{id}/status", "DELETE /media/{id}", "POST /media/gc")
