@@ -1335,10 +1335,17 @@ func isJSON(r *http.Request) bool {
 	return strings.HasPrefix(ct, "application/json")
 }
 
-// clientIP resolves the end-client address behind the Render/Cloudflare chain. The origin only
-// accepts Cloudflare traffic (render.yaml hardening), so both headers are proxy-written; the raw
-// RemoteAddr would otherwise be the proxy itself and collapse every user into one rate-limit bucket.
+// clientIP resolves the end-client address behind the Render/Cloudflare chain. The Next.js portal
+// sends the real visitor as X-Faazio-Client-IP (never CF-Connecting-IP / X-Forwarded-For, which the
+// Cloudflare edge rejects). Direct Cloudflare traffic still carries CF-Connecting-IP; both headers
+// are proxy-written, so the raw RemoteAddr would otherwise be the proxy itself and collapse every
+// user into one rate-limit bucket.
 func clientIP(r *http.Request) string {
+	if raw := strings.TrimSpace(r.Header.Get("X-Faazio-Client-IP")); raw != "" {
+		if ip := net.ParseIP(raw); ip != nil {
+			return ip.String()
+		}
+	}
 	if ip := firstIP(r.Header.Get("CF-Connecting-IP")); ip != "" {
 		return ip
 	}

@@ -108,8 +108,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   let rotated: { accessToken: string; refreshToken: string } | null = null;
 
   // Only these client headers ride upstream (0237): the User-Agent the gateway parses into the
-  // device label, the proxy-written IP headers its rate limiter keys on, the UA client hints and
-  // the shell/browser device telemetry. Cookies never cross — auth is the bearer token below.
+  // device label, `x-faazio-client-ip` for the visitor's real IP (never the Cloudflare-rejected
+  // cf-connecting-ip / x-forwarded-for), the UA client hints and the shell/browser device
+  // telemetry. Cookies never cross — auth is the bearer token below.
   const clientHeaders = forwardedClientHeaders(req);
 
   const call = (token: string) => {
