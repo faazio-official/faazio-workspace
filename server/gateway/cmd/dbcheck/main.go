@@ -52,7 +52,10 @@ func main() {
 		{"0234 directory.dish_variants", `select count(*)::text from information_schema.tables where table_schema='directory' and table_name='dish_variants'`, "1"},
 		{"0234 directory.dish_modifier_groups", `select count(*)::text from information_schema.tables where table_schema='directory' and table_name='dish_modifier_groups'`, "1"},
 		{"0234 directory.dish_modifiers", `select count(*)::text from information_schema.tables where table_schema='directory' and table_name='dish_modifiers'`, "1"},
-		{"0234 menu tables RLS", `select (count(*)=5)::text from pg_tables where schemaname='directory' and tablename in ('store_menu_sections','dish_variant_groups','dish_variants','dish_modifier_groups','dish_modifiers') and rowsecurity`, "true"},
+		// RLS is a Supabase-only concern: 0234 enables it inside the auth-schema guard, so a plain
+		// Postgres test database (no auth schema) legitimately has it off. Require all five tables
+		// to carry RLS only where Supabase's auth schema exists.
+		{"0234 menu tables RLS", `select (case when not exists (select 1 from pg_namespace where nspname='auth') then true else (select count(*)=5 from pg_tables where schemaname='directory' and tablename in ('store_menu_sections','dish_variant_groups','dish_variants','dish_modifier_groups','dish_modifiers') and rowsecurity) end)::text`, "true"},
 		{"0195 is_item_available_ist()", `select (count(*)=1)::text from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='is_item_available_ist'`, "true"},
 		{"0196 catalog.products.variant_group_id", `select (count(*)=1)::text from information_schema.columns where table_schema='catalog' and table_name='products' and column_name='variant_group_id'`, "true"},
 		{"0199 directory.stores manual close + rush", `select (count(*)=3)::text from information_schema.columns where table_schema='directory' and table_name='stores' and column_name in ('manual_closed','manual_close_reason','rush_until')`, "true"},
