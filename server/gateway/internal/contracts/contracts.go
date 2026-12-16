@@ -367,6 +367,40 @@ type DishAttribute struct {
 	NameTa    string `json:"nameTa,omitempty"`
 }
 
+// DishOption is one selectable choice inside a variant or modifier group. PriceDelta is the additive
+// paisa delta on top of the dish price (variants: Half = -4000 for a ₹120/₹200 dish; modifiers: +₹30).
+type DishOption struct {
+	ID         string `json:"id"`
+	Label      string `json:"label"`
+	LabelTa    string `json:"labelTa,omitempty"`
+	PriceDelta int64  `json:"priceDelta"`
+	IsVeg      bool   `json:"isVeg"`
+	IsDefault  bool   `json:"isDefault,omitempty"`
+}
+
+// DishOptionGroup is one Swiggy/Zomato-style customisation group on a dish: a variant group
+// (Half / Full, single-select) or a modifier / add-on group (Extra Cheese, min 0 max 3).
+type DishOptionGroup struct {
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	NameTa    string       `json:"nameTa,omitempty"`
+	MinSelect int          `json:"minSelect"`
+	MaxSelect int          `json:"maxSelect"`
+	Required  bool         `json:"required"`
+	Options   []DishOption `json:"options"`
+}
+
+// StoreMenuSection is a seller-owned storefront section ("Starters", "Biryani & Combos"). It is
+// independent of the platform taxonomy section headers.
+type StoreMenuSection struct {
+	SectionID string `json:"sectionId"`
+	StoreID   string `json:"storeId"`
+	Name      string `json:"name"`
+	NameTa    string `json:"nameTa,omitempty"`
+	SortOrder int    `json:"sortOrder"`
+	IsActive  bool   `json:"isActive"`
+}
+
 // MenuDish is one directory.menus row (a vendor menu item; price in rupees). The display fields
 // (Description/Emoji/DeliveryTime) mirror the app's SpecialDish card so the Food restaurant
 // screens can leave the `@data/food/menus.ts` fixture (migration 0019). OriginalPrice is the MRP
@@ -404,6 +438,13 @@ type MenuDish struct {
 	// group's then the option's display order, so the app renders specification badges without a
 	// second taxonomy read. Empty = the dish carries no facet tags.
 	Attributes []DishAttribute `json:"attributes,omitempty"`
+	// StoreSectionID/Name place the dish in the shop's own menu section ("Starters"), ordered before
+	// the taxonomy grouping on the customer menu.
+	StoreSectionID   string `json:"storeSectionId,omitempty"`
+	StoreSectionName string `json:"storeSectionName,omitempty"`
+	// VariantGroups (Half / Full) and ModifierGroups (add-ons) are the dish's customisation groups.
+	VariantGroups  []DishOptionGroup `json:"variantGroups,omitempty"`
+	ModifierGroups []DishOptionGroup `json:"modifierGroups,omitempty"`
 	// InStock mirrors the seller's In stock / Out of stock toggle. The app disables ordering when false.
 	InStock bool `json:"inStock"`
 }

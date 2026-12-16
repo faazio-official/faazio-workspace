@@ -541,6 +541,18 @@ export interface MenuDish {
   attributes?: DishAttribute[];
   /** The seller's In stock toggle: `false` = on the menu but sold out (and refused at checkout). */
   inStock?: boolean;
+  /** Seller-owned storefront section (0234). */
+  storeSectionId?: string;
+  storeSectionName?: string;
+  /** Seller-defined portion and add-on groups (0234); `priceDelta` is in paisa. */
+  variantGroups?: import('@data/types').DishOptionGroup[];
+  modifierGroups?: import('@data/types').DishOptionGroup[];
+}
+
+/** Public dish option groups (`GET /stores/{id}/menu/{dishId}/options`). */
+export interface DishOptionsResponse {
+  variantGroups: import('@data/types').DishOptionGroup[];
+  modifierGroups: import('@data/types').DishOptionGroup[];
 }
 
 /** One approved add-on linked to a dish (customer-facing, whole rupees). */
@@ -2289,6 +2301,17 @@ export class GatewayClient {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DishAddon[]>(
       `/venues/${encodeURIComponent(venueId)}/menu/${encodeURIComponent(dishId)}/addons`,
+    );
+  }
+
+  /**
+   * Seller-defined variant + modifier groups for one dish (0234). Server-only: an offline read
+   * throws so the caller can fall back to the base dish.
+   */
+  async getDishOptions(venueId: string, dishId: string): Promise<DishOptionsResponse> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DishOptionsResponse>(
+      `/stores/${encodeURIComponent(venueId)}/menu/${encodeURIComponent(dishId)}/options`,
     );
   }
 

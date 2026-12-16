@@ -139,12 +139,20 @@
   characters); a gateway rejection surfaces its message and the optimistic row is rolled back.
 - **Empty:** "No dishes yet — add a dish under a sub-category, or change the status filter".
 
+## Store sections & dish customisation (0234)
+
+- The **Sections** tab (`StoreSectionsEditor`) on `/seller/menus` manages the shop's own storefront
+  sections (`GET/POST /seller/menu-sections`, `PUT/DELETE /seller/menu-sections/{sectionId}`).
+- The dish drawer gains a **Storefront section** select and a **Portions & add-ons** block
+  (`DishOptionsEditor`): variant groups (Half / Full, picked-one) and modifier groups (bounded
+  multi-select with `+₹` deltas, Veg marker), with 1-click presets loaded from the taxonomy facet
+  groups (`GET /seller/menu-presets?subCategoryId=`). Saves through `POST/PUT /seller/menus` with
+  `storeSectionId`, `variantGroups`, `modifierGroups`.
+
 ## Known gaps
 
 - Publishing is a two-call sequence (create as DRAFT → set ACTIVE). A single create-with-status would
   save a round trip; the current split keeps the gateway's insert contract unchanged.
-- The customer mobile app renders the section/sub-category fields only after it adopts them; until then
-  it keeps its existing ordering.
 
 ## Linked docs
 

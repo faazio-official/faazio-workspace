@@ -1,8 +1,10 @@
 import React from 'react';
 import AddonPickerSheet from '@/features/food/components/AddonPickerSheet';
+import DishOptionsSheet from '@/features/food/components/DishOptionsSheet';
 import VariantPickerSheet from '@/components/shared/VariantPickerSheet';
 import {
   confirmAddons,
+  confirmDishOptions,
   confirmVariants,
   useQuickAddStore,
 } from '@/services/quickAdd';
@@ -14,8 +16,10 @@ import {
 export default function QuickAddOverlay() {
   const addonPrompt = useQuickAddStore((s) => s.addonPrompt);
   const variantPrompt = useQuickAddStore((s) => s.variantPrompt);
+  const dishOptionsPrompt = useQuickAddStore((s) => s.dishOptionsPrompt);
   const clearAddons = useQuickAddStore((s) => s.setAddonPrompt);
   const clearVariants = useQuickAddStore((s) => s.setVariantPrompt);
+  const clearDishOptions = useQuickAddStore((s) => s.setDishOptionsPrompt);
 
   return (
     <>
@@ -33,6 +37,15 @@ export default function QuickAddOverlay() {
         variants={variantPrompt?.variants ?? []}
         onClose={() => clearVariants(null)}
         onConfirm={confirmVariants}
+      />
+      <DishOptionsSheet
+        visible={Boolean(dishOptionsPrompt)}
+        dishName={dishOptionsPrompt?.item.name ?? ''}
+        basePrice={dishOptionsPrompt?.item.price ?? 0}
+        variantGroups={dishOptionsPrompt?.variantGroups ?? []}
+        modifierGroups={dishOptionsPrompt?.modifierGroups ?? []}
+        onClose={() => clearDishOptions(null)}
+        onConfirm={confirmDishOptions}
       />
     </>
   );

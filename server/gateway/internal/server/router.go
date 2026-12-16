@@ -409,6 +409,7 @@ var writeInvalidation = []struct {
 		// projection a customer screen polls (which embeds the live flag and the menu hours).
 		match: []string{
 			"/seller/stores", "/admin/seller-stores", "/seller/menus",
+			"/seller/menu-sections",
 		},
 		purge: []string{
 			cache.SellerStoresPrefix(), cache.SellerMenusPrefix(),

@@ -5523,6 +5523,112 @@ export interface MenuDto {
    * Chicken, Bun: Brioche. Absent leaves an existing dish's tags unchanged; [] clears them.
    */
   attributeOptionIds?: string[] | undefined;
+  /** Seller-owned storefront section (0233). Empty/omitted clears the dish's section link. */
+  storeSectionId?: string | undefined;
+  /** Variant groups (Half / Full) — replaced on the server when present; omitted leaves them. */
+  variantGroups?: DishOptionGroupDto[] | undefined;
+  /** Modifier / add-on groups — replaced on the server when present; omitted leaves them. */
+  modifierGroups?: DishOptionGroupDto[] | undefined;
+}
+
+/**
+ * One selectable choice inside a variant or modifier group (0233). `priceDelta` is rupees added to
+ * the base dish price (can be negative for a Half portion).
+ */
+export interface DishOptionDto {
+  id: string;
+  label: string;
+  labelTa?: string;
+  priceDelta: number;
+  isVeg: boolean;
+  isDefault?: boolean;
+}
+
+/** A variant group (Half / Full, single-select) or modifier group (add-ons, min 0..n). */
+export interface DishOptionGroupDto {
+  id: string;
+  name: string;
+  nameTa?: string;
+  minSelect: number;
+  maxSelect: number;
+  required?: boolean;
+  options: DishOptionDto[];
+}
+
+/** A seller-owned storefront menu section ("Starters") — directory.store_menu_sections (0233). */
+export interface StoreMenuSectionDto {
+  sectionId: string;
+  storeId: string;
+  name: string;
+  nameTa?: string;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+/** Public customisation payload of one live dish (`GET /stores/{id}/menu/{dishId}/options`). */
+export interface DishOptionsDto {
+  variantGroups: DishOptionGroupDto[];
+  modifierGroups: DishOptionGroupDto[];
+}
+
+/** Lists the storefront sections of one shop, in display order. */
+export async function listMenuSections(venueId: string): Promise<StoreMenuSectionDto[]> {
+  if (!remoteConfigured()) return [];
+  return toCamel(
+    await remote.get<StoreMenuSectionDto[]>(
+      `/seller/menu-sections?venueId=${encodeURIComponent(venueId)}`,
+    ),
+  ) as StoreMenuSectionDto[];
+}
+
+/** Creates (no sectionId) or updates one storefront section of the shop. */
+export async function saveMenuSection(
+  venueId: string,
+  section: Pick<StoreMenuSectionDto, "sectionId" | "name" | "sortOrder" | "isActive"> & {
+    nameTa?: string;
+  },
+): Promise<StoreMenuSectionDto> {
+  const body = {
+    storeId: venueId,
+    sectionId: section.sectionId || undefined,
+    name: section.name.trim(),
+    ...(section.nameTa?.trim() ? { nameTa: section.nameTa.trim() } : {}),
+    sortOrder: section.sortOrder,
+    isActive: section.isActive,
+  };
+  const saved = section.sectionId
+    ? await remote.put<Record<string, unknown>>(
+        `/seller/menu-sections/${encodeURIComponent(section.sectionId)}`,
+        body,
+      )
+    : await remote.post<Record<string, unknown>>("/seller/menu-sections", body);
+  return toCamel(saved) as unknown as StoreMenuSectionDto;
+}
+
+/** Deletes a storefront section; dishes keep existing with no section. */
+export async function deleteMenuSection(venueId: string, sectionId: string): Promise<void> {
+  await remote.delete(
+    `/seller/menu-sections/${encodeURIComponent(sectionId)}?venueId=${encodeURIComponent(venueId)}`,
+  );
+}
+
+/** Reusable customisation presets for one leaf dish type, from the seeded taxonomy facet groups. */
+export async function listMenuPresets(subCategoryId: string): Promise<DishOptionGroupDto[]> {
+  if (!remoteConfigured()) return [];
+  return toCamel(
+    await remote.get<DishOptionGroupDto[]>(
+      `/seller/menu-presets?subCategoryId=${encodeURIComponent(subCategoryId)}`,
+    ),
+  ) as DishOptionGroupDto[];
+}
+
+/** Reads one live dish's variant and modifier groups (public, customer-app contract). */
+export async function fetchDishOptions(venueId: string, dishId: string): Promise<DishOptionsDto> {
+  return toCamel(
+    await remote.get<DishOptionsDto>(
+      `/stores/${encodeURIComponent(venueId)}/menu/${encodeURIComponent(dishId)}/options`,
+    ),
+  ) as DishOptionsDto;
 }
 
 /**
@@ -5569,6 +5675,9 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
     ...(dto.attributeOptionIds !== undefined
       ? { attributeOptionIds: dto.attributeOptionIds }
       : {}),
+    ...(dto.storeSectionId !== undefined ? { storeSectionId: dto.storeSectionId } : {}),
+    ...(dto.variantGroups !== undefined ? { variantGroups: dto.variantGroups } : {}),
+    ...(dto.modifierGroups !== undefined ? { modifierGroups: dto.modifierGroups } : {}),
     ...(dto.availabilitySlots !== undefined
       ? { availabilitySlots: dto.availabilitySlots }
       : {}),
@@ -5613,6 +5722,9 @@ export async function upsertMenu(dto: MenuDto): Promise<MenuItemRecord> {
     ...(dto.rating != null ? { rating: dto.rating } : {}),
     ...(imageKey ? { imageKey } : {}),
     attributeOptionIds: dto.attributeOptionIds ?? existing?.attributeOptionIds,
+    storeSectionId: dto.storeSectionId ?? existing?.storeSectionId,
+    variantGroups: dto.variantGroups ?? existing?.variantGroups,
+    modifierGroups: dto.modifierGroups ?? existing?.modifierGroups,
     sellerId: dto.sellerId ?? existing?.sellerId,
     status: (saved?.["status"] as ProductStatus | undefined) ?? existing?.status ?? dto.status ?? "DRAFT",
   };

@@ -4283,3 +4283,19 @@ open_override_until)` is **replaced in place** (one `pg_proc` row, the three new
 so every 3- and 4-argument caller keeps working and `cmd/dbcheck` still asserts exactly one function.
 The order of the rule is pause → hours override → store window → item slots, matching
 `internal/platform/storehours.IsOpen` / `IsItemAvailable` argument for argument.
+
+### 12.63 Enterprise Food menu — store sections, dish variants & modifiers (migration `0234`)
+
+**Authority:** `server/supabase/migrations/0234_enterprise_food_menu_system.sql`,
+`server/gateway/cmd/dbcheck/main.go`, `server/gateway/internal/directory/repo.go`.
+
+- `directory.store_menu_sections` (`section_id` PK, `store_id` → `directory.stores` cascade, `name`,
+  `name_ta`, `sort_order`, `is_active`) — seller-owned storefront sections ("Starters", "Biryani &
+  Combos") independent of the superadmin taxonomy.
+- `directory.menus.store_section_id` → `store_menu_sections.section_id` (`ON DELETE SET NULL`): a dish
+  links to its shop's section; the public menu returns `storeSectionId`/`storeSectionName`.
+- `directory.dish_variant_groups` + `directory.dish_variants` (portion choices such as Half / Full,
+  `min_select`, `max_select`, `sort_order`, `price_delta_paisa`, `is_default`, `is_veg`).
+- `directory.dish_modifier_groups` + `directory.dish_modifiers` (paid add-ons, same bounds and delta).
+- RLS: sellers manage only sections/groups for their own store; public reads are through the gateway.
+- `dbcheck` probes assert the new tables, `menus.store_section_id` and indexes exist.

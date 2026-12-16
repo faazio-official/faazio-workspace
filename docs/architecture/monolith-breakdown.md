@@ -545,3 +545,12 @@ handler then purges `faazio:v1:sellers:*`, `faazio:v1:directory:seller-stores:*`
 and `directory:store-status:{id}` and writes `SELLER_CHANGE_REQUEST_APPROVED` to `admins.audit_logs`.
 Extraction follows the sellers context (Postgres, no cache key of its own); the directory write is the
 same context boundary as `PUT /seller/stores/{id}/availability`.
+
+## 0234 — storefront menu sections, dish variants & modifier presets (directory context)
+
+| Context | Table / column | Endpoints |
+|---|---|---|
+| directory | `directory.store_menu_sections`, `directory.menus.store_section_id`, `directory.dish_variant_groups` / `dish_variants`, `directory.dish_modifier_groups` / `dish_modifiers` (`0234`) | `GET/POST /seller/menu-sections`, `PUT/DELETE /seller/menu-sections/{sectionId}`; `GET /seller/menu-presets?subCategoryId=` (auto groups from the taxonomy facet facets as 1-click presets); `GET /stores/{id}/menu/{dishId}/options` (public variant + modifier groups); `POST/PUT /seller/menus` accept `storeSectionId`, `variantGroups`, `modifierGroups`; `GET /stores/{id}/menu` and `GET /seller/menus` return them |
+
+Cache: no new key; menu writes keep invalidating `faazio:v1:directory:menu:{venueId}`. No extraction
+trigger (same directory context, Postgres).

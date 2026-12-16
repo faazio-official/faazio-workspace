@@ -172,3 +172,14 @@
 - `docs/architecture/mobile-app.md`
 - `docs/architecture/monolith-breakdown.md` (catalog/directory rows)
 - `docs/architecture/caching-cloudflare-valkey.md`
+
+## Store sections, dish variants & modifiers (0234)
+
+- A FOOD restaurant's sections come from the seller's `store_menu_sections` (`storeSectionName` on the
+  dish wins over the taxonomy heading in `getMenuSections`).
+- Tapping **Add** on a dish that has variant groups (Half / Full) or modifier groups (paid extras)
+  opens the **dish options sheet** (`DishOptionsSheet`): single-choice variant, bounded multi-choice
+  modifiers, required groups block confirm, each option shows its `+₹` delta and the button totals
+  base + deltas. Confirming adds the line with the chosen options as its add-on summary and price
+  delta, in both the restaurant profile/menu and the quick-add overlay (which reads
+  `GET /stores/{id}/menu/{dishId}/options`).

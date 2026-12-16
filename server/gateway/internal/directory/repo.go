@@ -325,16 +325,18 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		       coalesce(st.open_time, ''), coalesce(st.close_time, ''),
 		       coalesce(m.availability_slots, '[]'::jsonb),
 		       coalesce(m.timing_only_mode, false),
-		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until
+		       coalesce(st.manual_closed, false), st.paused_until, st.open_override_until,
+		       coalesce(m.store_section_id, ''), coalesce(ss.name, ''), coalesce(ss.sort_order, 2147483647)
 		  from directory.menus m
 		  join directory.stores st on st.id = m.venue_id
 		  left join taxonomy.categories sub on sub.id = m.sub_category_id
 		  left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)
+		  left join directory.store_menu_sections ss on ss.section_id = m.store_section_id and ss.is_active
 		 where m.venue_id = $1 and m.status = 'ACTIVE'::product_status
 		   and st.app = 'FOOD'::app_brand
 		   and st.is_live
 		   and st.approval_status = 'ACTIVE'
-		 order by coalesce(sec.sort_order, 0) asc, coalesce(sub.sort_order, 0) asc, m.rating desc nulls last, m.name asc`, venueID)
+		 order by ss.sort_order asc nulls last, coalesce(sec.sort_order, 0) asc, coalesce(sub.sort_order, 0) asc, m.rating desc nulls last, m.name asc`, venueID)
 	if err != nil {
 		return nil, err
 	}
@@ -342,30 +344,32 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 	out := []contracts.MenuDish{}
 	for rows.Next() {
 		var (
-			d         contracts.MenuDish
-			mrp       *int64
-			isVeg     *bool
-			cuisine   *string
-			rating    *float64
-			desc      *string
-			emoji     *string
-			delivery  *string
-			imageKey  *string
-			openTime  string
-			closeTime string
-			slotsRaw  []byte
+			d          contracts.MenuDish
+			mrp        *int64
+			isVeg      *bool
+			cuisine    *string
+			rating     *float64
+			desc       *string
+			emoji      *string
+			delivery   *string
+			imageKey   *string
+			openTime   string
+			closeTime  string
+			slotsRaw   []byte
 			timingOnly bool
 			// 0213: the venue's pause and its hours override, so a dish's selling window is judged
 			// against the shop the shopper would actually order from.
 			manualOut         bool
 			pausedUntil       *time.Time
 			openOverrideUntil *time.Time
+			storeSort         int
 		)
 		if err := rows.Scan(&d.ID, &d.Name, &d.Price, &mrp, &isVeg, &cuisine, &rating, &d.Image, &imageKey, &desc, &emoji, &delivery,
 			&d.NameTA, &d.DescriptionTA,
 			&d.SectionID, &d.SubCategoryID, &d.SectionName, &d.SubCategoryName, &d.DietaryType,
 			&d.AttributeOptionIDs, &d.InStock, &openTime, &closeTime, &slotsRaw, &timingOnly,
-			&manualOut, &pausedUntil, &openOverrideUntil); err != nil {
+			&manualOut, &pausedUntil, &openOverrideUntil,
+			&d.StoreSectionID, &d.StoreSectionName, &storeSort); err != nil {
 			return nil, err
 		}
 		d.AvailabilitySlots, d.IsAvailableNow, d.NextAvailableAt = dishAvailability(openTime, closeTime, slotsRaw, manualOut, pausedUntil, openOverrideUntil, timingOnly)
@@ -391,12 +395,41 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
 	// Resolve the facet tags to their group + label for the whole menu in one read (never one query
 	// per dish), so a card can badge a dish without a second taxonomy call.
 	if err := r.attachMenuAttributes(ctx, venueID, out); err != nil {
 		return nil, err
 	}
+	if err := r.attachPublicOptionGroups(ctx, venueID, out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// attachPublicOptionGroups fills MenuDish.VariantGroups/ModifierGroups for the whole menu in two
+// grouped reads (never one query per dish).
+func (r *Repo) attachPublicOptionGroups(ctx context.Context, venueID string, dishes []contracts.MenuDish) error {
+	if len(dishes) == 0 {
+		return nil
+	}
+	variantByDish, err := r.readOptionGroups(ctx, r.pool, venueID, "variant")
+	if err != nil {
+		return err
+	}
+	modifierByDish, err := r.readOptionGroups(ctx, r.pool, venueID, "modifier")
+	if err != nil {
+		return err
+	}
+	for i := range dishes {
+		if g, ok := variantByDish[dishes[i].ID]; ok {
+			dishes[i].VariantGroups = g
+		}
+		if g, ok := modifierByDish[dishes[i].ID]; ok {
+			dishes[i].ModifierGroups = g
+		}
+	}
+	return nil
 }
 
 // attachMenuAttributes fills MenuDish.Attributes from directory.menu_item_attributes, joining the
@@ -497,16 +530,16 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 	out := []contracts.DishCard{}
 	for rows.Next() {
 		var (
-			d         contracts.DishCard
-			price     int64
-			mrp       *int64
-			imageKey  string
-			imageOld  string
-			isVeg     *bool
-			rating    *float64
-			openTime  string
-			closeTime string
-			slotsRaw  []byte
+			d                 contracts.DishCard
+			price             int64
+			mrp               *int64
+			imageKey          string
+			imageOld          string
+			isVeg             *bool
+			rating            *float64
+			openTime          string
+			closeTime         string
+			slotsRaw          []byte
 			manualOut         bool
 			rushUntil         *time.Time
 			live              bool
@@ -739,17 +772,17 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 	out := []contracts.Product{}
 	for rows.Next() {
 		var (
-			p         contracts.Product
-			price     int64
-			mrp       *int64
-			isVeg     *bool
-			rating    *float64
-			cuisine   string
-			imageKey  string
-			imageOld  string
-			openTime  string
-			closeTime string
-			slotsRaw  []byte
+			p                 contracts.Product
+			price             int64
+			mrp               *int64
+			isVeg             *bool
+			rating            *float64
+			cuisine           string
+			imageKey          string
+			imageOld          string
+			openTime          string
+			closeTime         string
+			slotsRaw          []byte
 			manualOut         bool
 			rushUntil         *time.Time
 			live              bool
@@ -1486,7 +1519,7 @@ type VendorInput struct {
 	SellerSubCategoryIDs []string
 	// DietaryMode is the FOOD shop's diet (VEG / NON_VEG / BOTH). Empty keeps the stored value and
 	// a new store starts at BOTH; every other vertical stays BOTH.
-	DietaryMode       string
+	DietaryMode      string
 	FSSAINumber      string
 	FSSAICertKey     string
 	FSSAICertAssetID string
@@ -1843,18 +1876,25 @@ type SellerMenu struct {
 	SubCategoryID string `json:"subCategoryId,omitempty"`
 	DietaryType   string `json:"dietaryType,omitempty"`
 	// Display names resolved from the taxonomy tree, so the portal groups the list without a 2nd read.
-	SectionName     string   `json:"sectionName,omitempty"`
-	SubCategoryName string   `json:"subCategoryName,omitempty"`
-	Price           int64    `json:"price"`         // rupees
-	MRP             *int64   `json:"mrp,omitempty"` // rupees; list price (strike), never below price
-	IsVeg           *bool    `json:"isVeg,omitempty"`
-	Cuisine         string   `json:"cuisine,omitempty"`
-	Rating          *float64 `json:"rating,omitempty"`
-	Image           string   `json:"image,omitempty"`
-	ImageAssetID    string   `json:"imageAssetId,omitempty"`
-	ImageKey        string   `json:"imageKey,omitempty"`
-	SellerID        string   `json:"sellerId,omitempty"`
-	Status          string   `json:"status"`
+	SectionName     string `json:"sectionName,omitempty"`
+	SubCategoryName string `json:"subCategoryName,omitempty"`
+	// StoreSectionID/Name is the seller-owned storefront section this dish sits under.
+	StoreSectionID   string `json:"storeSectionId"`
+	StoreSectionName string `json:"storeSectionName"`
+	// VariantGroups / ModifierGroups persist in directory.dish_variant_groups and
+	// directory.dish_modifier_groups. nil on a write leaves the stored groups unchanged.
+	VariantGroups  []contracts.DishOptionGroup `json:"variantGroups"`
+	ModifierGroups []contracts.DishOptionGroup `json:"modifierGroups"`
+	Price          int64                       `json:"price"`         // rupees
+	MRP            *int64                      `json:"mrp,omitempty"` // rupees; list price (strike), never below price
+	IsVeg          *bool                       `json:"isVeg,omitempty"`
+	Cuisine        string                      `json:"cuisine,omitempty"`
+	Rating         *float64                    `json:"rating,omitempty"`
+	Image          string                      `json:"image,omitempty"`
+	ImageAssetID   string                      `json:"imageAssetId,omitempty"`
+	ImageKey       string                      `json:"imageKey,omitempty"`
+	SellerID       string                      `json:"sellerId,omitempty"`
+	Status         string                      `json:"status"`
 	// InStock is the seller's In stock / Out of stock toggle for this dish.
 	InStock bool `json:"inStock"`
 	// AvailabilitySlots are the dish's IST selling windows (0195). nil on a write means "leave
@@ -1889,6 +1929,7 @@ const sellerMenuSelect = `
 select m.venue_id, m.dish_id, m.name, coalesce(m.description, ''), coalesce(m.section_id, ''),
        coalesce(m.sub_category_id, ''), coalesce(m.dietary_type, ''),
        coalesce(sec.name, ''), coalesce(sub.name, ''),
+       coalesce(m.store_section_id, ''), coalesce(ss.name, ''),
        m.price_paisa, m.mrp_paisa, m.is_veg, m.cuisine, m.rating,
        m.image, m.image_key, coalesce(st.seller_id,''), m.status::text,
        coalesce(m.name_ta, ''), coalesce(m.description_ta, ''),
@@ -1900,7 +1941,8 @@ select m.venue_id, m.dish_id, m.name, coalesce(m.description, ''), coalesce(m.se
 from directory.menus m
 left join directory.stores st on st.id = m.venue_id
 left join taxonomy.categories sub on sub.id = m.sub_category_id
-left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)`
+left join taxonomy.categories sec on sec.id = coalesce(m.section_id, sub.parent_id)
+left join directory.store_menu_sections ss on ss.section_id = m.store_section_id`
 
 // TaxonomyLeafCategory reports whether a taxonomy.categories id is a selectable leaf for a dish:
 // an active FOOD-app row that has a parent (a parent category is a section header, never selectable).
@@ -1977,10 +2019,13 @@ func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID stri
 		)
 		if err := rows.Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID,
 			&m.DietaryType, &m.SectionName, &m.SubCategoryName,
+			&m.StoreSectionID, &m.StoreSectionName,
 			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
 			&m.NameTA, &m.DescriptionTA, &m.NameKn, &m.NameHi, &m.NameMl, &m.InStock, &m.AttributeOptionIDs); err != nil {
 			return nil, err
 		}
+		m.VariantGroups = []contracts.DishOptionGroup{}
+		m.ModifierGroups = []contracts.DishOptionGroup{}
 		if imageKey != nil {
 			m.ImageKey = *imageKey
 			if *imageKey != "" && r.cdnBase != "" {
@@ -1996,7 +2041,14 @@ func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID stri
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := r.attachSellerOptionGroups(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // UpsertMenu inserts (owner = sellerID) or updates a dish. A non-admin may only update their own
@@ -2054,7 +2106,7 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 			with leaf as (
 				select c.id from taxonomy.categories c
 				 where c.id = $18 and c.parent_id is not null and c.is_active and c.app::text = 'FOOD')
-			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock, availability_slots, translations)
+			insert into directory.menus (venue_id, dish_id, name, name_ta, description_ta, description, section_id, sub_category_id, dietary_type, price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key, image_asset_id, status, phonetic_aliases, in_stock, availability_slots, translations, store_section_id)
 			select $1,$2,$3,$14,$15,$16,
 			       -- A dish always sits under the real parent of the sub-category it was validated
 			       -- against: the caller's sectionId is never trusted, so a dish can not be filed
@@ -2063,14 +2115,18 @@ func (r *Repo) UpsertMenu(ctx context.Context, m SellerMenu, sellerID string, al
 			       coalesce((select c.parent_id from taxonomy.categories c where c.id = (select id from leaf)), nullif($17,'')),
 			       (select id from leaf),
 			       nullif($19,''),
-			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true), coalesce($22, '[]'::jsonb), coalesce($23::jsonb, '{}'::jsonb)
+			       $4,$5,$6,$7,$8,$9,$10,$11,'DRAFT',$20, coalesce($21, true), coalesce($22, '[]'::jsonb), coalesce($23::jsonb, '{}'::jsonb), nullif($24, '')
 
 		 where (select count(*) from leaf) = 1
 		   and ($12 or exists (
 		         select 1 from directory.stores st
 		          where st.id = $1 and st.seller_id = $13 and st.app::text = 'FOOD'))
+		   and ($24 = '' or exists (
+		         select 1 from directory.store_menu_sections s
+		          where s.section_id = $24 and s.store_id = $1))
 on conflict (venue_id, dish_id) do update
-   set name = excluded.name, name_ta = excluded.name_ta, description_ta = excluded.description_ta,
+   set store_section_id = excluded.store_section_id,
+       name = excluded.name, name_ta = excluded.name_ta, description_ta = excluded.description_ta,
        description = excluded.description, section_id = excluded.section_id, sub_category_id = excluded.sub_category_id,
        dietary_type = excluded.dietary_type, price_paisa = excluded.price_paisa, mrp_paisa = excluded.mrp_paisa,
        is_veg = excluded.is_veg, cuisine = excluded.cuisine, rating = excluded.rating,
@@ -2093,7 +2149,7 @@ on conflict (venue_id, dish_id) do update
 		nameTA, strings.TrimSpace(m.DescriptionTA),
 		strings.TrimSpace(m.Description), strings.TrimSpace(m.SectionID),
 		strings.TrimSpace(m.SubCategoryID), strings.TrimSpace(m.DietaryType),
-		translit.Aliases(m.Name, nameTA), inStock, slotsParam, translationsJSON(m.Translations)).
+		translit.Aliases(m.Name, nameTA), inStock, slotsParam, translationsJSON(m.Translations), strings.TrimSpace(m.StoreSectionID)).
 		Scan(&out.VenueID, &out.DishID, &out.Name, &out.Description, &out.SectionID, &out.SubCategoryID,
 			&out.DietaryType, &out.Price, &mrp, &isVeg, &cuisine, &rating, &out.Image, &imageKey,
 			&out.SellerID, &out.Status, &out.NameTA, &out.DescriptionTA, &out.InStock, &slotsRaw)
@@ -2112,6 +2168,19 @@ on conflict (venue_id, dish_id) do update
 	}
 	out.AttributeOptionIDs, err = menuAttributeIDs(ctx, tx, out.VenueID, out.DishID)
 	if err != nil {
+		return SellerMenu{}, false, err
+	}
+	if m.VariantGroups != nil {
+		if err := replaceDishOptionGroups(ctx, tx, out.VenueID, out.DishID, "variant", m.VariantGroups); err != nil {
+			return SellerMenu{}, false, err
+		}
+	}
+	if m.ModifierGroups != nil {
+		if err := replaceDishOptionGroups(ctx, tx, out.VenueID, out.DishID, "modifier", m.ModifierGroups); err != nil {
+			return SellerMenu{}, false, err
+		}
+	}
+	if err := fillSellerMenuOptions(ctx, tx, &out); err != nil {
 		return SellerMenu{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -2456,4 +2525,379 @@ func (r *Repo) TimingOnlyModes(ctx context.Context, productIDs, venueDishIDs []s
 // listing/detail here, checkout via the parent wiring) enforces the identical rule.
 func IsItemOrderable(manualClosed bool, pausedUntil, openOverrideUntil *time.Time, open, close string, slots []storehours.TimeSlot, timingOnly bool, now time.Time) (bool, string) {
 	return storehours.IsItemAvailableTimed(manualClosed, pausedUntil, openOverrideUntil, open, close, slots, timingOnly, now)
+}
+
+// ErrInvalidDishOption is returned when a variant/modifier payload breaks the group contract (empty
+// name/label, no options, min > max or min above the option count). The handler maps it to a 400.
+var ErrInvalidDishOption = errors.New("directory: invalid dish option group")
+
+type rowQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func (r *Repo) attachSellerOptionGroups(ctx context.Context, items []SellerMenu) error {
+	if len(items) == 0 {
+		return nil
+	}
+	byVenue := map[string]map[string][]contracts.DishOptionGroup{}
+	_ = byVenue
+	variants := map[string]map[string][]contracts.DishOptionGroup{}
+	modifiers := map[string]map[string][]contracts.DishOptionGroup{}
+	venues := map[string]struct{}{}
+	for i := range items {
+		items[i].VariantGroups = []contracts.DishOptionGroup{}
+		items[i].ModifierGroups = []contracts.DishOptionGroup{}
+		venues[items[i].VenueID] = struct{}{}
+	}
+	for venue := range venues {
+		v, err := r.readOptionGroups(ctx, r.pool, venue, "variant")
+		if err != nil {
+			return err
+		}
+		m, err := r.readOptionGroups(ctx, r.pool, venue, "modifier")
+		if err != nil {
+			return err
+		}
+		variants[venue] = v
+		modifiers[venue] = m
+	}
+	for i := range items {
+		if g, ok := variants[items[i].VenueID][items[i].DishID]; ok {
+			items[i].VariantGroups = g
+		}
+		if g, ok := modifiers[items[i].VenueID][items[i].DishID]; ok {
+			items[i].ModifierGroups = g
+		}
+	}
+	return nil
+}
+
+func fillSellerMenuOptions(ctx context.Context, q rowQuerier, m *SellerMenu) error {
+	groups, err := readOptionGroupsFrom(ctx, q, m.VenueID, "variant")
+	if err != nil {
+		return err
+	}
+	mods, err := readOptionGroupsFrom(ctx, q, m.VenueID, "modifier")
+	if err != nil {
+		return err
+	}
+	m.VariantGroups = groups[m.DishID]
+	if m.VariantGroups == nil {
+		m.VariantGroups = []contracts.DishOptionGroup{}
+	}
+	m.ModifierGroups = mods[m.DishID]
+	if m.ModifierGroups == nil {
+		m.ModifierGroups = []contracts.DishOptionGroup{}
+	}
+	return q.QueryRow(ctx, `
+		select coalesce(ss.name, '')
+		  from directory.menus m
+		  left join directory.store_menu_sections ss on ss.section_id = m.store_section_id
+		 where m.venue_id = $1 and m.dish_id = $2`, m.VenueID, m.DishID).Scan(&m.StoreSectionName)
+}
+
+func (r *Repo) readOptionGroups(ctx context.Context, q rowQuerier, venueID, kind string) (map[string][]contracts.DishOptionGroup, error) {
+	return readOptionGroupsFrom(ctx, q, venueID, kind)
+}
+
+// readOptionGroupsFrom reads every active group + option for a venue in one query and groups them by
+// dish id, preserving group and option sort order.
+func readOptionGroupsFrom(ctx context.Context, q rowQuerier, venueID, kind string) (map[string][]contracts.DishOptionGroup, error) {
+	var rows pgx.Rows
+	var err error
+	if kind == "variant" {
+		rows, err = q.Query(ctx, `
+			select g.group_id, g.dish_id, g.name, g.min_select, g.max_select,
+			       o.variant_id, o.label, ''::text, o.price_delta_paisa, true, o.is_default
+			  from directory.dish_variant_groups g
+			  left join directory.dish_variants o on o.group_id = g.group_id and o.is_active
+			 where g.venue_id = $1 and g.is_active
+			 order by g.dish_id, g.sort_order, g.created_at, o.sort_order, o.created_at`, venueID)
+	} else {
+		rows, err = q.Query(ctx, `
+			select g.group_id, g.dish_id, g.name, g.min_select, g.max_select,
+			       o.modifier_id, o.label, o.label_ta, o.price_delta_paisa, o.is_veg, false
+			  from directory.dish_modifier_groups g
+			  left join directory.dish_modifiers o on o.group_id = g.group_id and o.is_active
+			 where g.venue_id = $1 and g.is_active
+			 order by g.dish_id, g.sort_order, g.created_at, o.sort_order, o.created_at`, venueID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]contracts.DishOptionGroup{}
+	index := map[string]int{}
+	for rows.Next() {
+		var (
+			gid, dishID, name string
+			minSel, maxSel    int
+			optID, label, lta *string
+			delta             *int64
+			isVeg, isDefault  *bool
+		)
+		if err := rows.Scan(&gid, &dishID, &name, &minSel, &maxSel, &optID, &label, &lta, &delta, &isVeg, &isDefault); err != nil {
+			return nil, err
+		}
+		key := dishID + "|" + gid
+		idx, ok := index[key]
+		if !ok {
+			out[dishID] = append(out[dishID], contracts.DishOptionGroup{
+				ID: gid, Name: name, MinSelect: minSel, MaxSelect: maxSel, Required: minSel > 0,
+				Options: []contracts.DishOption{},
+			})
+			idx = len(out[dishID]) - 1
+			index[key] = idx
+		}
+		if optID != nil && label != nil {
+			opt := contracts.DishOption{ID: *optID, Label: *label}
+			if lta != nil {
+				opt.LabelTa = *lta
+			}
+			if delta != nil {
+				opt.PriceDelta = *delta
+			}
+			if isVeg != nil {
+				opt.IsVeg = *isVeg
+			}
+			if isDefault != nil {
+				opt.IsDefault = *isDefault
+			}
+			out[dishID][idx].Options = append(out[dishID][idx].Options, opt)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// replaceDishOptionGroups rewrites one dish's variant or modifier groups inside the caller's tx.
+func replaceDishOptionGroups(ctx context.Context, tx pgx.Tx, venueID, dishID, kind string, groups []contracts.DishOptionGroup) error {
+	groupTable := "directory.dish_modifier_groups"
+	if kind == "variant" {
+		groupTable = "directory.dish_variant_groups"
+	}
+	if _, err := tx.Exec(ctx, `delete from `+groupTable+` where venue_id = $1 and dish_id = $2`, venueID, dishID); err != nil {
+		return err
+	}
+	for gi, g := range groups {
+		name := strings.TrimSpace(g.Name)
+		if octetLen(name) < 1 || octetLen(name) > 80 || len(g.Options) == 0 {
+			return ErrInvalidDishOption
+		}
+		minSel, maxSel := g.MinSelect, g.MaxSelect
+		if kind == "variant" {
+			if minSel < 1 {
+				minSel = 1
+			}
+		} else if minSel < 0 {
+			minSel = 0
+		}
+		if maxSel < minSel {
+			maxSel = minSel
+		}
+		if maxSel > len(g.Options) {
+			maxSel = len(g.Options)
+		}
+		if minSel > len(g.Options) {
+			return ErrInvalidDishOption
+		}
+		gid := "sg-" + storeID()
+		if _, err := tx.Exec(ctx, `
+			insert into `+groupTable+` (group_id, venue_id, dish_id, name, min_select, max_select, sort_order)
+			values ($1,$2,$3,$4,$5,$6,$7)`, gid, venueID, dishID, name, minSel, maxSel, gi); err != nil {
+			return err
+		}
+		for oi, o := range g.Options {
+			label := strings.TrimSpace(o.Label)
+			if octetLen(label) < 1 || octetLen(label) > 80 {
+				return ErrInvalidDishOption
+			}
+			oid := "so-" + storeID()
+			if kind == "variant" {
+				_, err := tx.Exec(ctx, `
+					insert into directory.dish_variants (variant_id, group_id, label, price_delta_paisa, is_default, sort_order)
+					values ($1,$2,$3,$4,$5,$6)`, oid, gid, label, o.PriceDelta, o.IsDefault, oi)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			_, err := tx.Exec(ctx, `
+				insert into directory.dish_modifiers (modifier_id, group_id, label, label_ta, price_delta_paisa, is_veg, sort_order)
+				values ($1,$2,$3,$4,$5,$6,$7)`, oid, gid, label, strings.TrimSpace(o.LabelTa), o.PriceDelta, o.IsVeg, oi)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func octetLen(s string) int { return len([]byte(s)) }
+
+// StoreMenuSections lists the seller-owned storefront sections of one venue (or the venues in scope).
+func (r *Repo) StoreMenuSections(ctx context.Context, venueID string) ([]contracts.StoreMenuSection, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("directory: database not configured")
+	}
+	rows, err := r.pool.Query(ctx, `
+		select section_id, store_id, name, name_ta, sort_order, is_active
+		  from directory.store_menu_sections
+		 where store_id = $1
+		 order by sort_order asc, created_at asc`, venueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []contracts.StoreMenuSection{}
+	for rows.Next() {
+		var s contracts.StoreMenuSection
+		if err := rows.Scan(&s.SectionID, &s.StoreID, &s.Name, &s.NameTa, &s.SortOrder, &s.IsActive); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// UpsertStoreMenuSection creates (empty SectionID) or updates a store menu section.
+func (r *Repo) UpsertStoreMenuSection(ctx context.Context, s contracts.StoreMenuSection) (contracts.StoreMenuSection, error) {
+	if r.pool == nil {
+		return contracts.StoreMenuSection{}, fmt.Errorf("directory: database not configured")
+	}
+	name := strings.TrimSpace(s.Name)
+	if octetLen(name) < 1 || octetLen(name) > 80 {
+		return contracts.StoreMenuSection{}, ErrInvalidStoreSection
+	}
+	if strings.TrimSpace(s.SectionID) == "" {
+		s.SectionID = "sms-" + storeID()
+	}
+	if s.SortOrder < 0 {
+		s.SortOrder = 0
+	}
+	err := r.pool.QueryRow(ctx, `
+		insert into directory.store_menu_sections (section_id, store_id, name, name_ta, sort_order, is_active)
+		values ($1,$2,$3,$4,$5,$6)
+		on conflict (section_id) do update
+		   set name = excluded.name, name_ta = excluded.name_ta, sort_order = excluded.sort_order,
+		       is_active = excluded.is_active, updated_at = now()
+		 where directory.store_menu_sections.store_id = excluded.store_id
+		returning section_id, store_id, name, name_ta, sort_order, is_active`,
+		s.SectionID, s.StoreID, name, strings.TrimSpace(s.NameTa), s.SortOrder, s.IsActive).
+		Scan(&s.SectionID, &s.StoreID, &s.Name, &s.NameTa, &s.SortOrder, &s.IsActive)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return contracts.StoreMenuSection{}, ErrInvalidStoreSection
+	}
+	return s, err
+}
+
+// DeleteStoreMenuSection removes a section owned by venueID; dishes keep existing with a null section.
+func (r *Repo) DeleteStoreMenuSection(ctx context.Context, venueID, sectionID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("directory: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		delete from directory.store_menu_sections
+		 where section_id = $1 and store_id = $2`, sectionID, venueID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ErrInvalidStoreSection is returned for a bad section name or a section that is not the store's.
+var ErrInvalidStoreSection = errors.New("directory: invalid store menu section")
+
+// MenuPresets turns the seeded taxonomy facet groups (ag-* / ao-*) of one leaf dish type into
+// reusable customisation presets: single_select groups become a single-choice variant preset,
+// multi_select groups become an add-on modifier preset (all price deltas start at 0).
+func (r *Repo) MenuPresets(ctx context.Context, subCategoryID string) ([]contracts.DishOptionGroup, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("directory: database not configured")
+	}
+	rows, err := r.pool.Query(ctx, `
+		select g.id, g.display_name, g.input_type,
+		       o.id, o.label, o.display_order
+		  from taxonomy.subcategory_attribute_groups g
+		  left join taxonomy.attribute_options o on o.group_id = g.id
+		 where g.subcategory_id = $1
+		 order by g.display_order asc, g.id asc, o.display_order asc, o.id asc`, subCategoryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []contracts.DishOptionGroup{}
+	idx := map[string]int{}
+	for rows.Next() {
+		var gid, name, inputType string
+		var oid, label *string
+		var order *int
+		if err := rows.Scan(&gid, &name, &inputType, &oid, &label, &order); err != nil {
+			return nil, err
+		}
+		i, ok := idx[gid]
+		if !ok {
+			g := contracts.DishOptionGroup{ID: "preset-" + gid, Name: name, Options: []contracts.DishOption{}}
+			if inputType == "single_select" {
+				g.MinSelect, g.MaxSelect, g.Required = 1, 1, true
+			} else {
+				g.MinSelect, g.MaxSelect = 0, 5
+			}
+			out = append(out, g)
+			i = len(out) - 1
+			idx[gid] = i
+		}
+		if oid != nil && label != nil {
+			out[i].Options = append(out[i].Options, contracts.DishOption{ID: "preset-" + *oid, Label: *label, IsVeg: true})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].MaxSelect > len(out[i].Options) && len(out[i].Options) > 0 {
+			out[i].MaxSelect = len(out[i].Options)
+		}
+	}
+	return out, nil
+}
+
+// DishOptions returns the active public variant/modifier groups of one live dish.
+func (r *Repo) DishOptions(ctx context.Context, venueID, dishID string) ([]contracts.DishOptionGroup, []contracts.DishOptionGroup, bool, error) {
+	if r.pool == nil {
+		return nil, nil, false, fmt.Errorf("directory: database not configured")
+	}
+	var exists bool
+	if err := r.pool.QueryRow(ctx, `
+		select exists (
+			select 1 from directory.menus m
+			  join directory.stores st on st.id = m.venue_id
+			 where m.venue_id = $1 and m.dish_id = $2
+			   and m.status = 'ACTIVE'::product_status and st.is_live
+			   and st.approval_status = 'ACTIVE' and st.app = 'FOOD'::app_brand)`,
+		venueID, dishID).Scan(&exists); err != nil {
+		return nil, nil, false, err
+	}
+	if !exists {
+		return nil, nil, false, nil
+	}
+	v, err := r.readOptionGroups(ctx, r.pool, venueID, "variant")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	m, err := r.readOptionGroups(ctx, r.pool, venueID, "modifier")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	variants, mods := v[dishID], m[dishID]
+	if variants == nil {
+		variants = []contracts.DishOptionGroup{}
+	}
+	if mods == nil {
+		mods = []contracts.DishOptionGroup{}
+	}
+	return variants, mods, true, nil
 }

@@ -1,6 +1,8 @@
 // Provenance: mirrors Faazio DB schema. TS camelCase <-> DB snake_case.
 // money = integer paisa, ids = stable slugs, enums UPPERCASE, timestamps ISO.
 
+import type { DishOptionGroupDto } from "@/lib/api";
+
 // The gateway's error envelope and upload response are generated from the Go wire structs
 // (server/gateway/cmd/contractgen) and re-exported here so portal code types against the real
 // contract, not a hand copy.
@@ -1141,6 +1143,12 @@ export interface MenuItemRecord {
   dietaryType?: "VEG" | "NON_VEG" | "EGG" | undefined;
   /** Optional facet tags applied to the dish (superadmin-defined attribute options). */
   attributeOptionIds?: string[] | undefined;
+  /** Seller-owned storefront section the dish sits under (0233, read-only on the record). */
+  storeSectionId?: string | undefined;
+  storeSectionName?: string | undefined;
+  /** The dish's variant and modifier groups as stored (0233). */
+  variantGroups?: DishOptionGroupDto[] | undefined;
+  modifierGroups?: DishOptionGroupDto[] | undefined;
   /** Dish's own IST selling windows (0195); empty/absent means it inherits the shop's hours. */
   availabilitySlots?: { start: string; end: string }[] | undefined;
   /** The seller's In stock / Out of stock toggle for this dish. */
