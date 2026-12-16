@@ -203,18 +203,6 @@ func (v *PortalVerifier) Verify(ctx context.Context, token string) (jwtClaims, e
 		if claims.ParentUserID == "" {
 			return jwtClaims{}, errors.New("portal zonal-sub token missing parent_user_id")
 		}
-	case RoleDistrictSubAdmin:
-		// Delegated child of a district admin: hard district scope plus a parent link, and grant
-		// expiry (if minted) is enforced by the identity resolver, not here — an expired grant
-		// keeps the session alive at the role baseline rather than logging the user out mid-shift.
-		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
-		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
-			return jwtClaims{}, errors.New("portal district-sub token missing district_code")
-		}
-		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
-		if claims.ParentUserID == "" {
-			return jwtClaims{}, errors.New("portal district-sub token missing parent_user_id")
-		}
 	default:
 		return jwtClaims{}, errors.New("portal token role not allowed")
 	}
