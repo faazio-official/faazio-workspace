@@ -101,7 +101,11 @@ every reply with `Cloudflare-CDN-Cache-Control: no-store` / `CDN-Cache-Control: 
 stamps the same CDN headers on every authenticated request **outside** the public cacheable prefixes of
 the table above (`/sdui*`, `/search*`, `/product*`, `/stores`, `/store/*`, `/media/resolve`,
 `/coupons`, `/promo/*`, `/ads/live` — those stay edge-cacheable for a signed-in shopper, whose app
-attaches its bearer to them too). Proof it holds is `cf-cache-status: BYPASS` (or `DYNAMIC`) plus
+attaches its bearer to them too). One deliberate exception: `httpx.ConditionalJSON` sets its own
+`Cache-Control: private, no-cache` for the console's conditional polls, which replaces the
+middleware's `no-store` on the browser tier; `Cloudflare-CDN-Cache-Control: no-store` still stands,
+and the portal's own clients read the proxy, which never forwards an upstream `Cache-Control`.
+Proof it holds is `cf-cache-status: BYPASS` (or `DYNAMIC`) plus
 `cloudflare-cdn-cache-control: no-store` on `curl -I -H "Authorization: Bearer <token>"
 https://app.faazio.com/api/gateway/seller/stores`; the dashboard's Rules simulator shows the cache
 key and cache parameters that applied.
