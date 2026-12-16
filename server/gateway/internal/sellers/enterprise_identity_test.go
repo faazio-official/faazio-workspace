@@ -98,6 +98,11 @@ func cleanupMerchantAccounts(t *testing.T, pool *pgxpool.Pool, emails ...string)
 // email already owns another seller's portal login must NOT activate the seller into a doomed SKIPPED
 // login. The 409 names the account that holds the address, the seller stays in review, and the merge
 // then moves the new shop onto that account so the merchant keeps the ONE sign-in they already have.
+//
+// The submission itself is refused on that email now (409 login_email_in_use), so the row this test
+// approves is one filed BEFORE the address was taken — the shape an older gateway left behind: it
+// is created on its own email and its contact_email is then pointed at the address that owns the
+// holder's live login.
 func TestApprovalRefusesLoginEmailCollision(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := provisionRouter(t, pool)
@@ -105,10 +110,11 @@ func TestApprovalRefusesLoginEmailCollision(t *testing.T) {
 	const (
 		sharedEmail    = "enterprise-shared@example.com"
 		rotatedEmail   = "enterprise-rotated@example.com"
+		applicantEmail = "enterprise-applicant@example.com"
 		holderPhone    = "9876500301"
 		applicantPhone = "9876500302"
 	)
-	cleanupMerchantAccounts(t, pool, sharedEmail, rotatedEmail)
+	cleanupMerchantAccounts(t, pool, sharedEmail, rotatedEmail, applicantEmail)
 
 	holder := createTestSellerBody(t, h, "user-enterprise-holder", holderPhone,
 		merchantBody(holderPhone, sharedEmail, "Enterprise Holder"))
@@ -123,9 +129,16 @@ func TestApprovalRefusesLoginEmailCollision(t *testing.T) {
 	}
 
 	applicant := createTestSellerBody(t, h, "user-enterprise-applicant", applicantPhone,
-		merchantBody(applicantPhone, sharedEmail, "Enterprise Applicant"))
+		merchantBody(applicantPhone, applicantEmail, "Enterprise Applicant"))
 	if applicant.Status != "PENDING_REVIEW" {
 		t.Fatalf("applicant status = %q, want PENDING_REVIEW", applicant.Status)
+	}
+	// The address is now taken by the holder's live login: the submission would be refused today
+	// (login_email_in_use), so this is the legacy row an older gateway filed — its contact email
+	// points at the address that already owns another account's sign-in.
+	if _, err := pool.Exec(ctx, `update sellers.sellers set contact_email = $2 where seller_id = $1`,
+		applicant.SellerID, sharedEmail); err != nil {
+		t.Fatalf("point applicant at the taken email: %v", err)
 	}
 
 	// Approving the second application is the collision: the address it would mint on already has a
@@ -244,6 +257,10 @@ func TestApprovalRefusesLoginEmailCollision(t *testing.T) {
 // TestApprovalForceOverrideTransfersCollidedLogin pins the third fix on the collision dialog: the
 // superadmin's deliberate override activates the applicant AND repoints the existing login onto it, so
 // the approved seller can sign in — while the account that lost it records the skip (0209).
+//
+// The holder owns a shop (the collision guard only holds for a working account), so the applicant
+// row is created on its own email and its contact_email is then pointed at the taken address — the
+// pre-lock shape, since a submission on that address is refused today (login_email_in_use).
 func TestApprovalForceOverrideTransfersCollidedLogin(t *testing.T) {
 	pool := testenv.Pool(t)
 	h := provisionRouter(t, pool)
@@ -251,10 +268,11 @@ func TestApprovalForceOverrideTransfersCollidedLogin(t *testing.T) {
 	const (
 		sharedEmail    = "enterprise-override@example.com"
 		rotatedEmail   = "enterprise-override-rotated@example.com"
+		applicantEmail = "enterprise-override-applicant@example.com"
 		holderPhone    = "9876500311"
 		applicantPhone = "9876500312"
 	)
-	cleanupMerchantAccounts(t, pool, sharedEmail, rotatedEmail)
+	cleanupMerchantAccounts(t, pool, sharedEmail, rotatedEmail, applicantEmail)
 
 	holder := createTestSellerBody(t, h, "user-enterprise-override-holder", holderPhone,
 		merchantBody(holderPhone, sharedEmail, "Override Holder"))
@@ -266,7 +284,11 @@ func TestApprovalForceOverrideTransfersCollidedLogin(t *testing.T) {
 		t.Fatalf("rotate holder email: %v", err)
 	}
 	applicant := createTestSellerBody(t, h, "user-enterprise-override-applicant", applicantPhone,
-		merchantBody(applicantPhone, sharedEmail, "Override Applicant"))
+		merchantBody(applicantPhone, applicantEmail, "Override Applicant"))
+	if _, err := pool.Exec(ctx, `update sellers.sellers set contact_email = $2 where seller_id = $1`,
+		applicant.SellerID, sharedEmail); err != nil {
+		t.Fatalf("point applicant at the taken email: %v", err)
+	}
 
 	rec := do(t, h, http.MethodPatch, "/sellers/"+applicant.SellerID+"/status",
 		`{"status":"ACTIVE","forceOverride":true}`,

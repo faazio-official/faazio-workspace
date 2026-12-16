@@ -1329,6 +1329,17 @@ export function useActiveStore(): {
   const sellerId = usePortalStore((s) => s.session?.sellerId ?? "");
   const storeScopeVersion = usePortalStore((s) => s.storeScopeVersion);
   const setActiveStoreId = usePortalStore((s) => s.setActiveStoreId);
+  // A session that names another seller is a different account: the shop chosen for the seller
+  // who left must never scope the console for the new one. The chosen shop is reset the moment
+  // the session's seller changes (sign-in, account switch, sign-out), BEFORE the new seller's
+  // shop list is read, so the console always scopes to the seller the session belongs to.
+  const scopedSeller = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = scopedSeller.current;
+    scopedSeller.current = sellerId;
+    if (previous === null || previous === sellerId) return;
+    setActiveStoreId(null);
+  }, [sellerId, setActiveStoreId]);
   // Only the signed-in seller's own shops. A row that names another seller — a read that landed
   // across a switch, a list replayed from before it — is never offered as this console's scope nor
   // allowed to name this account's card; a row with no owner is kept (an older gateway build does

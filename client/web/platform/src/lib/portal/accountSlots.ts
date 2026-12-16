@@ -16,6 +16,7 @@ import { switchPortalSession } from "@/lib/portal/auth";
 import { usePortalStore } from "@/lib/api/store";
 import {
   resetAccountScopedCaches,
+  subscribeServerResetOtherSlots,
   subscribeServerSlotCleared,
 } from "@/lib/portal/slotEvents";
 
@@ -388,17 +389,59 @@ export function healActiveAccountCard(facts: AccountCardFacts): void {
  * another tab, a password change). `activeSlot` is the server's pointer, written here too: a browser
  * whose `faazio_active_slot` cookie was dropped can never keep naming an account it lost, and a
  * pointer the server no longer has can never keep this console reading another slot's rows.
+ *
+ * `sellerId` / `accountId` / `email` are the live session's own identity (from that answer). When
+ * the only server session is slot 0 and its saved card names ANOTHER seller, the browser was left
+ * with a previous account's console state: every saved card is purged and replaced with the single
+ * card the live session belongs to, so a reload can never boot into the account that signed in
+ * earlier.
  */
 export function reconcileAccountSlots(input: {
   activeSlot: number | null;
   validSlots: readonly number[];
+  sellerId?: string | undefined;
+  accountId?: string | undefined;
+  email?: string | undefined;
 }): void {
   const valid = new Set(input.validSlots.filter((slot) => isSlot(slot)));
   for (const card of readAccounts()) {
     if (!valid.has(card.slot)) removeAccount(card.slot);
   }
-  setActiveSlot(input.activeSlot !== null && valid.has(input.activeSlot) ? input.activeSlot : null);
+  const activeSlot = input.activeSlot !== null && valid.has(input.activeSlot) ? input.activeSlot : null;
+  setActiveSlot(activeSlot);
+  const liveSeller = sellerKey(input.sellerId);
+  if (liveSeller === "" || activeSlot !== 0 || valid.size !== 1 || !valid.has(0)) return;
+  const card = readAccounts().find((a) => a.slot === 0);
+  if (card && sellerKey(card.sellerId) === liveSeller) return;
+  // A clean sign-in leaves ONE slot (slot 0) signed in the server: a slot-0 card naming another
+  // seller is the previous account's card, so it is replaced with the live session's own.
+  clearAccounts();
+  upsertAccountSlot({
+    slot: 0,
+    accountId: input.accountId ?? "",
+    sellerId: liveSeller,
+    email: input.email ?? "",
+  });
+  setActiveSlot(0);
 }
+
+/**
+ * A clean sign-in replaced every slot on the server (`X-Portal-Reset-Other-Slots: 1`): the login
+ * route cleared slots 0..4, wrote the new session to slot 0 and pointed the active slot there, so
+ * every saved card is stale. Only the card of the slot the console is showing survives — and when
+ * the pointer names none yet, all of them go; the new sign-in records its own card right after.
+ */
+function applyServerResetOtherSlots(): void {
+  const slot = activeAccountSlot();
+  const keep = slot === null ? undefined : readAccounts().find((a) => a.slot === slot);
+  if (keep) {
+    writeAccounts([keep]);
+    return;
+  }
+  clearAccounts();
+}
+
+subscribeServerResetOtherSlots(applyServerResetOtherSlots);
 
 /**
  * A route dropped the active-slot pointer and said which slot it cleared (`X-Portal-Slot-Cleared`):

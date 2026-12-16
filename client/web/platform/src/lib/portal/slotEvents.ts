@@ -14,10 +14,20 @@
 /** Set by a route that cleared the active-slot pointer; its value is the slot index or "all". */
 export const SLOT_CLEARED_HEADER = "X-Portal-Slot-Cleared";
 
+/**
+ * Set by a clean sign-in that replaced every slot: the login route cleared every other slot,
+ * wrote the new session to slot 0 and pointed `faazio_active_slot` at it. The console purges every
+ * saved card but the one the session belongs to, so a reload can never boot into the account that
+ * signed in earlier.
+ */
+export const RESET_OTHER_SLOTS_HEADER = "X-Portal-Reset-Other-Slots";
+
 type SlotClearedListener = (value: string) => void;
+type SlotResetListener = () => void;
 
 const clearedListeners = new Set<SlotClearedListener>();
-const resetListeners = new Set<() => void>();
+const resetListeners = new Set<SlotResetListener>();
+const cacheResetListeners = new Set<() => void>();
 
 /** Called for every response carrying `X-Portal-Slot-Cleared`, with the value it carried. */
 export function subscribeServerSlotCleared(listener: SlotClearedListener): () => void {
@@ -27,22 +37,36 @@ export function subscribeServerSlotCleared(listener: SlotClearedListener): () =>
   };
 }
 
-/** Called whenever the console changes account, so a cache holding the old account's bodies clears. */
-export function onAccountScopedCacheReset(listener: () => void): () => void {
+/** Called for every clean sign-in that replaced every slot (`X-Portal-Reset-Other-Slots`). */
+export function subscribeServerResetOtherSlots(listener: SlotResetListener): () => void {
   resetListeners.add(listener);
   return () => {
     resetListeners.delete(listener);
   };
 }
 
-/** Reads the header off a response and publishes it. A response without one is a no-op. */
+/** Called whenever the console changes account, so a cache holding the old account's bodies clears. */
+export function onAccountScopedCacheReset(listener: () => void): () => void {
+  cacheResetListeners.add(listener);
+  return () => {
+    cacheResetListeners.delete(listener);
+  };
+}
+
+/** Reads the headers off a response and publishes them. A response without one is a no-op. */
 export function noteServerSlotCleared(res: Response): void {
   const value = res.headers.get(SLOT_CLEARED_HEADER) ?? "";
-  if (!value) return;
-  for (const listener of clearedListeners) listener(value);
+  if (value) {
+    for (const listener of clearedListeners) listener(value);
+  }
+  // A clean sign-in replaced every slot: every card saved for the previous accounts is stale, so
+  // the console keeps only the one card the new session belongs to.
+  if (res.headers.get(RESET_OTHER_SLOTS_HEADER) === "1") {
+    for (const listener of resetListeners) listener();
+  }
 }
 
 /** Drop every cache that holds a body read as the account that just left. */
 export function resetAccountScopedCaches(): void {
-  for (const listener of resetListeners) listener();
+  for (const listener of cacheResetListeners) listener();
 }

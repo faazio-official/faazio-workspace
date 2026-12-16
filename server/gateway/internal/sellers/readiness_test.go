@@ -8,13 +8,14 @@ import (
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 )
 
-// TestOwnerPhoneMayOwnManyAccounts pins the 0233 identity rule: one SHOP phone belongs to one seller
-// account, while an OWNER phone may own many accounts — a second application under the same owner
-// number with a fresh shop phone and a fresh contact email is its own account (its own portal login
-// and payouts). Reusing the first account's shop phone is still refused with ErrShopPhoneTaken, and
-// the duplicate guard names the colliding field as the shop phone (or the email), never the owner
-// phone.
-func TestOwnerPhoneMayOwnManyAccounts(t *testing.T) {
+// TestOwnerPhoneBlocksSecondAccount pins the 1:1 seller identity lock: one shop phone, one OWNER
+// phone and one contact email each identify one account. The duplicate guard resolves a reused shop
+// phone to the account that holds it ("shop_phone"), a reused contact email ("email") and a reused
+// OWNER phone ("phone") to theirs — so a second application under the same owner number, even with
+// a fresh shop phone and a fresh contact email, is never a second account. Only a submission whose
+// three identifiers are all fresh is clear. Reusing the first account's shop phone is still refused
+// by the database with ErrShopPhoneTaken.
+func TestOwnerPhoneBlocksSecondAccount(t *testing.T) {
 	pool := testenv.Pool(t)
 	repo := New(pool)
 	ctx := context.Background()
@@ -53,30 +54,32 @@ func TestOwnerPhoneMayOwnManyAccounts(t *testing.T) {
 	if _, err := seed(emailB, shopA); !errors.Is(err, ErrShopPhoneTaken) {
 		t.Fatalf("second account on the same shop phone = %v, want ErrShopPhoneTaken", err)
 	}
-	// The same OWNER phone with a fresh shop phone and email: a second, separate account (0233).
-	second, err := seed(emailC, shopC)
-	if err != nil {
-		t.Fatalf("second account on the same owner phone: %v", err)
-	}
-	if second.SellerID == first.SellerID {
-		t.Fatalf("second application rewrote account %q instead of creating a new one", first.SellerID)
-	}
 
 	// The duplicate guard resolves a reused shop phone to the account that holds it and says so.
-	app, found, err := repo.FindActiveConflict(ctx, shopA, "")
+	app, found, err := repo.FindActiveConflict(ctx, shopA, "", "")
 	if err != nil || !found {
 		t.Fatalf("guard lookup found=%v err=%v, want the shop phone owner", found, err)
 	}
-	if app.MatchedField != "shop_phone" {
-		t.Fatalf("matchedField = %q, want shop_phone", app.MatchedField)
+	if app.MatchedField != "shop_phone" || app.SellerID != first.SellerID {
+		t.Fatalf("guard = %+v, want the shop phone owner %q", app, first.SellerID)
 	}
 	// A submission reusing the contact email is refused on the email as well.
-	if _, found, err := repo.FindActiveConflict(ctx, "", emailA); err != nil || !found {
-		t.Fatalf("email guard found=%v err=%v, want the existing account", found, err)
+	app, found, err = repo.FindActiveConflict(ctx, "", "", emailA)
+	if err != nil || !found || app.MatchedField != "email" {
+		t.Fatalf("email guard = %+v found=%v err=%v, want the existing account on the email", app, found, err)
 	}
-	// A fresh shop phone and a fresh email do not collide, even though the owner phone is taken.
-	if _, found, err := repo.FindActiveConflict(ctx, "9876510012", "truth-new@example.com"); err != nil || found {
-		t.Fatalf("fresh shop phone + email guard found=%v err=%v, want no conflict", found, err)
+	// A fresh shop phone and a fresh email do NOT collide — the OWNER phone is the identifier that
+	// does now, so the second account is refused on the owner phone.
+	app, found, err = repo.FindActiveConflict(ctx, shopC, ownerNo, emailC)
+	if err != nil || !found {
+		t.Fatalf("owner phone guard found=%v err=%v, want the existing account", found, err)
+	}
+	if app.MatchedField != "phone" || app.SellerID != first.SellerID {
+		t.Fatalf("owner phone guard = %+v, want the owner phone owner %q", app, first.SellerID)
+	}
+	// A submission whose three identifiers are all fresh is clear.
+	if _, found, err := repo.FindActiveConflict(ctx, "9876510012", "9876510013", "truth-new@example.com"); err != nil || found {
+		t.Fatalf("fresh shop phone + owner phone + email guard found=%v err=%v, want no conflict", found, err)
 	}
 }
 

@@ -115,6 +115,38 @@ describe("submitSellerApplication error envelope", () => {
       businessName: "Owner Mart",
       maskedPhone: "+91 98****3210",
       matchedField: "shop_phone",
+      portalLoginExists: false,
+      existingSellerId: "",
+    });
+  });
+
+  it("reads the login_email_in_use 409 as the portal-login conflict", async () => {
+    failWith(409, {
+      error: {
+        code: "login_email_in_use",
+        message:
+          "This email is already registered to an existing portal login. Sign in to the Seller Console or use a different email.",
+      },
+      code: "login_email_in_use",
+      message:
+        "This email is already registered to an existing portal login. Sign in to the Seller Console or use a different email.",
+      status: "ACTIVE",
+      businessName: "Owner Mart",
+      maskedPhone: "+91 98****3210",
+      matchedField: "login_email",
+      portalLoginExists: true,
+      existingSellerId: "sel-holder",
+      existingUserId: "pu-holder",
+    });
+    const err = await rejection();
+    expect(err.code).toBe("login_email_in_use");
+    expect(err.application).toEqual({
+      status: "ACTIVE",
+      businessName: "Owner Mart",
+      maskedPhone: "+91 98****3210",
+      matchedField: "login_email",
+      portalLoginExists: true,
+      existingSellerId: "sel-holder",
     });
   });
 

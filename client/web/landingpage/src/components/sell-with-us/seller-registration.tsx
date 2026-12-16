@@ -22,7 +22,7 @@ import {
   type VendorDraft,
 } from "@/lib/seller-registration";
 import { matchShopState, resolveShopArea, type ShopArea } from "@/lib/seller-geo";
-import { SELLER_CONSOLE_STORES_URL } from "@/lib/site";
+import { SELLER_CONSOLE_LOGIN_URL } from "@/lib/site";
 import {
   GatewayError,
   fetchContractTiers,
@@ -46,6 +46,19 @@ function applicationStatusLabel(status: string): string {
     case "PENDING_REVIEW":
     default:
       return "under review";
+  }
+}
+
+/** The status of the application that already holds the identifier, as a short label. */
+function applicationStatusName(status: string): string {
+  switch (status) {
+    case "ACTIVE":
+      return "Active";
+    case "SUSPENDED":
+      return "Suspended";
+    case "PENDING_REVIEW":
+    default:
+      return "Under review";
   }
 }
 
@@ -350,92 +363,72 @@ export function SellerRegistration() {
     }
   }
 
-  /**
-   * Back to Step 1 with the collided field cleared and focused. The gateway names the input that is
-   * already taken — the shop number or the contact email (0233: an owner number may own many
-   * accounts, so it is never the conflict) — and the merchant changes that one instead of guessing.
-   */
-  function changeCollidedField(field: "email" | "shop_phone") {
-    setExistingApplication(null);
-    setSubmitError("");
-    setStep(1);
-    if (field === "email") {
-      setBusiness((current) => ({ ...current, contactEmail: "" }));
-    } else {
-      setVendor((current) => ({ ...current, sameAsOwnerPhone: false, phone: "" }));
-    }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    // Step 1's inputs are mounted after this render: focus the one the fix belongs in.
-    window.setTimeout(() => {
-      document
-        .getElementById(field === "email" ? "sell-owner-email" : "sell-shop-phone")
-        ?.focus();
-    }, 0);
-  }
-
   if (existingApplication) {
     const matched = existingApplication.matchedField;
     // The rich 409 masks the number it holds; a conflict answered without one (an older gateway)
     // still has to read as a sentence, so the copy falls back to "that phone number".
     const signInPhone = existingApplication.maskedPhone || "that phone number";
-    const collided = matched === "email" ? "email" : "shop_phone";
+    // The identifier that actually collided, named as the merchant typed it: the 1:1 identity lock
+    // checks the shop phone, the owner phone and the email, and a portal login already on the email.
+    const identifierKind =
+      matched === "email" || matched === "login_email"
+        ? "Email"
+        : matched === "phone"
+          ? "Owner phone"
+          : matched === "both"
+            ? "Shop phone and email"
+            : "Shop phone";
+    const identifierValue =
+      matched === "email" || matched === "login_email"
+        ? business.contactEmail || "you entered"
+        : matched === "phone"
+          ? signInPhone
+          : matched === "both"
+            ? `${vendor.phone || "you entered"} and ${business.contactEmail || "you entered"}`
+            : vendor.phone || "you entered";
+    const status = applicationStatusName(existingApplication.status);
     return (
       <div className="sell-done" role="status">
         <HiOutlineCheckCircle className="sell-done-icon" aria-hidden="true" />
         <h2>Application already submitted</h2>
         {/* The shop name is absent only when the row could not be read back (a purge between the
-            write and the answer): the card still says what this is and keeps its two actions. */}
+            write and the answer): the card still says what this is and what already holds it. */}
         <p>
+          <strong>{identifierKind}</strong> <strong>{identifierValue}</strong> already belongs to{" "}
           {existingApplication.businessName ? (
             <>
-              Your application for <strong>{existingApplication.businessName}</strong> is already{" "}
-              {applicationStatusLabel(existingApplication.status)}.
+              the application for <strong>{existingApplication.businessName}</strong>
             </>
           ) : (
-            <>Your application is already {applicationStatusLabel(existingApplication.status)}.</>
+            <>an existing seller application</>
           )}
+          , which is {applicationStatusLabel(existingApplication.status)} ({status}).
         </p>
-        {matched === "email" ? (
+        <p>
+          Faazio seller accounts are 1:1: a shop phone, an owner phone and an email address each
+          belong to one account. Nothing was sent — there is no second application to create for this
+          {identifierKind === "Email" ? " email" : " number"}.
+        </p>
+        {existingApplication.portalLoginExists ? (
           <p>
-            That application already uses{" "}
-            <strong>{business.contactEmail || "this email address"}</strong> as its contact email.
-            Sign in to the Faazio app with <strong>{signInPhone}</strong> to view status or upload any
-            requested documents.
+            <strong>{business.contactEmail || "This email"}</strong> is already registered to an
+            existing portal login, so it cannot be reused by a new shop. Sign in to the Seller
+            Console with it instead of applying again.
           </p>
-        ) : matched === "both" ? (
-          <p>
-            That application already has both this shop number and this email address on it. Sign in to
-            the Faazio app with <strong>{signInPhone}</strong> to view status or upload any requested
-            documents.
-          </p>
-        ) : (
-          <p>
-            That application is already registered with the shop number{" "}
-            <strong>{vendor.phone || "you entered"}</strong>. Sign in to the Faazio app with{" "}
-            <strong>{signInPhone}</strong> to view status or upload any requested documents.
-          </p>
-        )}
+        ) : null}
         <p className="sell-done-ref">
           Every document Super Admin asks for from here appears in the app under Sell with us.
         </p>
-        <p>
-          One owner number can run many shops on Faazio: each shop is its own account with its own
-          login and payouts. To open another shop under the same owner number, apply again with a shop
-          number no other shop uses and a contact email that is not already on an application.
-        </p>
         <div className="field-retry-row">
           {/* The merchant already has an account: the console is where its shops and login live. */}
-          <a className="btn btn-primary" href={SELLER_CONSOLE_STORES_URL}>
+          <a className="btn btn-primary" href={SELLER_CONSOLE_LOGIN_URL}>
             Sign in to Seller Console →
           </a>
-          <button
-            type="button"
-            className="field-retry"
-            onClick={() => changeCollidedField(collided)}
-          >
-            {collided === "email" ? "Use a different email" : "Use a different shop number"}
-          </button>
         </div>
+        <p>
+          Applied with this phone number? Sign in with the same number in the Faazio Customer App to
+          view or update your application.
+        </p>
       </div>
     );
   }

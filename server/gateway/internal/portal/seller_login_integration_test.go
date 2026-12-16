@@ -28,6 +28,10 @@ func TestProvisionSellerLoginForceOverrideReassigns(t *testing.T) {
 			[]string{email, spareEmail}); err != nil {
 			t.Errorf("cleanup portal logins: %v", err)
 		}
+		if _, err := pool.Exec(ctx, `delete from directory.stores where seller_id = any($1)`,
+			[]string{fromSeller, toSeller}); err != nil {
+			t.Errorf("cleanup stores: %v", err)
+		}
 		if _, err := pool.Exec(ctx, `delete from sellers.sellers where seller_id = any($1)`,
 			[]string{fromSeller, toSeller}); err != nil {
 			t.Errorf("cleanup sellers: %v", err)
@@ -47,6 +51,14 @@ func TestProvisionSellerLoginForceOverrideReassigns(t *testing.T) {
 			values ($1, $2, 'TN')`, s.id, s.owner); err != nil {
 			t.Fatalf("seed seller %s: %v", s.id, err)
 		}
+	}
+	// The holder owns a shop: a login pointing at a WORKING account is the collision the force
+	// override resolves (an empty 0-store shell is re-linked automatically instead).
+	if _, err := pool.Exec(ctx, `
+		insert into directory.stores (id, app, name, seller_id, state_code, phone, approval_status)
+		values ('store-override-test-a', 'MART', 'Override Test A Shop', $1, 'TN',
+		        '+919876599001', 'ACTIVE')`, fromSeller); err != nil {
+		t.Fatalf("seed holder shop: %v", err)
 	}
 
 	seeded, err := p.ProvisionSellerLogin(ctx, fromSeller, email, "Override Test A", false)
@@ -119,5 +131,123 @@ func TestProvisionSellerLoginForceOverrideReassigns(t *testing.T) {
 	}
 	if !fresh.Created || fresh.UserID == seeded.UserID || fresh.Email != spareEmail {
 		t.Fatalf("previous owner: want a new login, got %+v", fresh)
+	}
+}
+
+// TestProvisionSellerLoginRelinksEmptyShellLogin pins the approval reconciliation for an EMPTY
+// account shell: a live seller login that points only at a seller owning 0 directory.stores rows is
+// re-linked to the newly approved seller instead of being refused as a collision. The merchant keeps
+// the password they already have (no reset, no temporary password), the shell is retired as REJECTED
+// with the skipped login verdict, and the read-only conflict check agrees — an empty shell is not a
+// conflict, so the approval may commit.
+func TestProvisionSellerLoginRelinksEmptyShellLogin(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	p := NewSellerLoginProvisioner(repo, NewHasher("test-pepper"))
+	ctx := context.Background()
+	const (
+		shellSeller = "sel-shell-relink-test-a"
+		newSeller   = "sel-shell-relink-test-b"
+		email       = "shell-relink-test@faazio.in"
+	)
+	cleanup := func() {
+		if _, err := pool.Exec(ctx, `delete from admins.portal_users where lower(email) = $1`, email); err != nil {
+			t.Errorf("cleanup portal logins: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `delete from directory.stores where seller_id = $1`, newSeller); err != nil {
+			t.Errorf("cleanup stores: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `delete from sellers.sellers where seller_id = any($1)`,
+			[]string{shellSeller, newSeller}); err != nil {
+			t.Errorf("cleanup sellers: %v", err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	for _, s := range []struct{ id, owner, status string }{
+		{shellSeller, "Shell Test A", "ACTIVE"},
+		{newSeller, "Shell Test B", "PENDING_REVIEW"},
+	} {
+		if _, err := pool.Exec(ctx, `
+			insert into sellers.sellers (seller_id, owner_name, state_code, status)
+			values ($1, $2, 'TN', $3::seller_status)`, s.id, s.owner, s.status); err != nil {
+			t.Fatalf("seed seller %s: %v", s.id, err)
+		}
+	}
+	// The newly approved account owns a shop; the shell owns none — that is what makes it a shell.
+	// The shop waits unapproved and offline (is_live is only legal on an ACTIVE shop, 0201).
+	if _, err := pool.Exec(ctx, `
+		insert into directory.stores (id, app, name, seller_id, state_code, phone, approval_status, is_live)
+		values ('store-shell-relink-test-b', 'MART', 'Shell Test B Shop', $1, 'TN',
+		        '+919876599011', 'PENDING_REVIEW', false)`, newSeller); err != nil {
+		t.Fatalf("seed shop: %v", err)
+	}
+
+	seeded, err := p.ProvisionSellerLogin(ctx, shellSeller, email, "Shell Test A", false)
+	if err != nil {
+		t.Fatalf("seed login: %v", err)
+	}
+	if !seeded.Created || seeded.UserID == "" || seeded.TemporaryPassword == "" {
+		t.Fatalf("seed login: want a fresh credential, got %+v", seeded)
+	}
+
+	// The read-only half agrees: an empty shell is not a conflict, so the approval may proceed.
+	conflict, err := p.CheckSellerLoginConflict(ctx, newSeller, email)
+	if err != nil {
+		t.Fatalf("conflict check: %v", err)
+	}
+	if conflict.Skipped || conflict.ExistingSellerID != "" || conflict.ExistingUserID != "" {
+		t.Fatalf("empty shell reported as a conflict: %+v", conflict)
+	}
+
+	relinked, err := p.ProvisionSellerLogin(ctx, newSeller, email, "Shell Test B", false)
+	if err != nil {
+		t.Fatalf("relink: %v", err)
+	}
+	if relinked.Skipped || relinked.Created || relinked.TemporaryPassword != "" {
+		t.Fatalf("relink: want the existing login reused without a reset, got %+v", relinked)
+	}
+	if relinked.UserID != seeded.UserID || relinked.Email != email ||
+		relinked.RelinkedFromSellerID != shellSeller {
+		t.Fatalf("relink: want the same row moved from %q, got %+v", shellSeller, relinked)
+	}
+
+	row, ok, err := repo.ByID(ctx, seeded.UserID)
+	if err != nil || !ok {
+		t.Fatalf("re-read login: ok=%v err=%v", ok, err)
+	}
+	if row.SellerID != newSeller || row.DisplayName != "Shell Test B" {
+		t.Fatalf("want the row repointed at %q, got %+v", newSeller, row)
+	}
+	if !row.Active || row.FailedAttempts != 0 || row.LockedUntil != nil {
+		t.Fatalf("want active with no lockout, got %+v", row)
+	}
+	// The password is the one the merchant already had: the relink never resets it.
+	sealed, found, err := repo.PasswordView(ctx, seeded.UserID)
+	if err != nil || !found {
+		t.Fatalf("want the display copy kept: found=%v err=%v", found, err)
+	}
+	shown, err := NewVault("test-pepper").Open(sealed)
+	if err != nil || shown != seeded.TemporaryPassword {
+		t.Fatalf("want the same password kept, got %q (err %v)", shown, err)
+	}
+
+	// The empty shell is retired as REJECTED and records the skipped login verdict.
+	var shellStatus, shellLoginState string
+	if err := pool.QueryRow(ctx, `
+		select status::text, login_state from sellers.sellers where seller_id = $1`,
+		shellSeller).Scan(&shellStatus, &shellLoginState); err != nil {
+		t.Fatal(err)
+	}
+	if shellStatus != "REJECTED" || shellLoginState != "SKIPPED" {
+		t.Fatalf("shell verdict = %q/%q, want REJECTED/SKIPPED", shellStatus, shellLoginState)
+	}
+	// The login is reachable from the approved seller only — never from the retired shell.
+	if _, ok, err := repo.BySellerID(ctx, shellSeller); err != nil || ok {
+		t.Fatalf("shell still owns a login: ok=%v err=%v", ok, err)
+	}
+	if owner, ok, err := repo.BySellerID(ctx, newSeller); err != nil || !ok || owner.UserID != seeded.UserID {
+		t.Fatalf("approved seller login: ok=%v err=%v owner=%+v", ok, err, owner)
 	}
 }

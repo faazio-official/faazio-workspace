@@ -274,7 +274,13 @@ export async function restoreSession(): Promise<SessionRestore> {
     // The server's own account state wins on every boot, reload and expiry recovery: a card whose
     // slot holds no cookie any more is dropped, and the pointer is written from the slot the gateway
     // actually answered for — never from whatever this browser still had in localStorage.
-    reconcileAccountSlots({ activeSlot: outcome.slot, validSlots: outcome.validSlots });
+    reconcileAccountSlots({
+      activeSlot: outcome.slot,
+      validSlots: outcome.validSlots,
+      sellerId: outcome.user.sellerId ?? "",
+      accountId: outcome.user.accountId,
+      email: outcome.user.email,
+    });
     state().set(() => ({ session: outcome.user, sessionStatus: "signed-in" }));
     const slot = outcome.slot ?? activeAccountSlot();
     if (slot !== null) {
