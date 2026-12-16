@@ -34,9 +34,10 @@ func menuReadinessRouter(t *testing.T, pool *pgxpool.Pool, r contracts.SellerRea
 	return router
 }
 
-// TestUpsertMenuRefusedWhileSetupIncomplete is the 0232 gate on the Food menu: an incomplete shop is
-// refused 403 setup_incomplete before any dish is written, and the same seller adds the dish once
-// setup is complete.
+// TestUpsertMenuRefusedWhileSetupIncomplete is the 0232 gate on the Food menu: an unverified
+// phone or unsigned agreement is refused 403 setup_incomplete before any dish is written; a seller
+// missing only a licence or a document adds the dish normally (the missing details are a reminder on
+// the Notifications page, not a block); a complete shop adds the dish too.
 func TestUpsertMenuRefusedWhileSetupIncomplete(t *testing.T) {
 	pool := testenv.Pool(t)
 	ctx := context.Background()
@@ -66,6 +67,7 @@ func TestUpsertMenuRefusedWhileSetupIncomplete(t *testing.T) {
 
 	incomplete := contracts.SellerReadiness{
 		SetupComplete:         false,
+		CreationReady:         false,
 		MissingFields:         []string{"fssai_number"},
 		MissingDocuments:      []string{"FSSAI"},
 		PhoneVerified:         false,
@@ -87,8 +89,30 @@ func TestUpsertMenuRefusedWhileSetupIncomplete(t *testing.T) {
 		t.Fatalf("403 body = %s, want setup_incomplete", rec.Body.String())
 	}
 
+	// Missing a licence and a document, phone verified + agreements signed: the dish is written.
+	detailsPending := menuReadinessRouter(t, pool, contracts.SellerReadiness{
+		SetupComplete:         false,
+		CreationReady:         true,
+		MissingFields:         []string{"fssai_number"},
+		MissingDocuments:      []string{"FSSAI"},
+		PhoneVerified:         true,
+		AgreementsSigned:      true,
+		PendingAgreementSlugs: []string{},
+	})
+	req = httptest.NewRequest(http.MethodPost, "/seller/menus", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Dev-Role", "SELLER")
+	req.Header.Set("X-Dev-Seller", sellerID)
+	req.Header.Set("X-Dev-User", sellerID)
+	rec = httptest.NewRecorder()
+	detailsPending.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("missing-details-only status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+
 	ready := menuReadinessRouter(t, pool, contracts.SellerReadiness{
 		SetupComplete:         true,
+		CreationReady:         true,
 		MissingFields:         []string{},
 		MissingDocuments:      []string{},
 		PhoneVerified:         true,

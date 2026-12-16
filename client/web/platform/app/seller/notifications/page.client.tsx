@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 import { EmptyState } from "@/components/sellers/kit";
 import { SellerPageFrame } from "@/components/sellers/frame";
-import { useNotifications } from "@/lib/api/hooks";
+import { SetupReminderCard } from "@/components/sellers/ShopStatusStrip";
+import { useNotifications, useSellerMe } from "@/lib/api/hooks";
 import { listMyDocumentRequests, type PortalNotification } from "@/lib/api";
 import type { SellerDocumentRequest } from "@/data/types";
 import { cn } from "@/lib/utils";
@@ -121,6 +122,9 @@ function stamp(iso: string): string {
 
 function Notifications() {
   const { items, loading, markRead, markAllRead, reload } = useNotifications();
+  // What is still missing from the shop setup is only listed here (no link): the setup page
+  // and the Orders tab no longer ask, and the notice disappears once setup completes.
+  const { me } = useSellerMe();
   const [pendingDocs, setPendingDocs] = useState<SellerDocumentRequest[]>([]);
   // Read state for the rows derived from a still-open request (they have no outbox id to mark).
   const [readDocs, setReadDocs] = useState<Set<string>>(new Set());
@@ -224,6 +228,7 @@ function Notifications() {
         </button>
       }
     >
+      <SetupReminderCard readiness={me?.readiness} />
       {loading && rows.length === 0 ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card" aria-busy="true">
           {[0, 1, 2, 3].map((i) => (

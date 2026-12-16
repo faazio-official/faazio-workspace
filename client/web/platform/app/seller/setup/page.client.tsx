@@ -1,15 +1,16 @@
 "use client";
-// "Set up your shop" (0232). The one screen that turns an approved account into a selling one: the
-// missing business details, the missing KYC documents, the Firebase phone-OTP proof and the legal
-// agreements, each read from the server's computed readiness (GET /sellers/me) instead of a local
-// guess. Every completed step re-reads the readiness, and the product/menu gates stay closed until
-// it reports setupComplete.
+// "Set up your shop" (0232). What turns an approved account into a selling one — the missing KYC
+// documents, the Firebase phone-OTP proof and the legal agreements — each read from the server's
+// computed readiness (GET /sellers/me) instead of a local guess. Missing business details (GSTIN,
+// PAN, bank, shop address, licences) are not asked here: they are edited in settings, and a reminder
+// on the Notifications page lists what is still missing. Product and dish creation needs only a
+// verified phone and signed agreements (readiness.creationReady).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { BadgeCheck, Check, FileUp, ShieldCheck } from "lucide-react";
-import { PageHeader, Card, TextField } from "@/components/sellers/kit";
+import { PageHeader, Card } from "@/components/sellers/kit";
 import { AgreementViewerDialog } from "@/components/sellers/AgreementViewerDialog";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import {
@@ -18,10 +19,7 @@ import {
   listMyDocumentRequests,
   listPublicLegal,
   signSellerAgreements,
-  updateSeller,
-  updateSellerStore,
   uploadSellerDocument,
-  upsertBankAccount,
   verifySellerPhone,
 } from "@/lib/api";
 import { uploadPrivateDocument } from "@/lib/media/kyc";
@@ -32,24 +30,8 @@ import type {
   KycDocument,
   LegalDocument,
   SellerDocumentRequest,
-  SellerProfilePatch,
   SellerRecord,
 } from "@/data/types";
-
-const FIELD_LABELS: Record<string, string> = {
-  ownerName: "Owner name",
-  gstin: "GSTIN (15 characters)",
-  pan: "PAN (e.g. ABCDE1234F)",
-  businessAddress: "Registered business address",
-  bank_name: "Bank name",
-  bank_account: "Bank account number",
-  bank_ifsc: "IFSC (e.g. HDFC0001234)",
-  bank_beneficiary: "Account holder name",
-  shop_address: "Shop address",
-  shop_pin: "Shop map pin",
-  fssai_number: "FSSAI licence number (14 digits)",
-  drug_license_number: "Drug licence number",
-};
 
 const DOC_LABELS: Record<string, string> = {
   GSTIN: "GSTIN certificate",
@@ -62,46 +44,18 @@ const DOC_LABELS: Record<string, string> = {
   SHOP_LICENSE: "Shop registration certificate",
 };
 
-const PROFILE_FIELDS = ["ownerName", "gstin", "pan", "businessAddress"] as const;
-const BANK_FIELDS = ["bank_name", "bank_account", "bank_ifsc", "bank_beneficiary"] as const;
-
-/** The business-profile fields the setup screen can fill in (PATCH /sellers/{id}). */
-interface ProfileForm {
-  ownerName: string;
-  gstin: string;
-  pan: string;
-  businessAddress: string;
-}
-
 function needsReady(me: SellerRecord | null): boolean {
   return Boolean(me?.readiness);
 }
 
 export default function SellerSetupPage() {
   const router = useRouter();
-  const { activeStore, stores } = useSellerScope();
+  const { stores } = useSellerScope();
   const [me, setMe] = useState<SellerRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [docs, setDocs] = useState<LegalDocument[]>([]);
   const [requests, setRequests] = useState<SellerDocumentRequest[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-
-  const [profile, setProfile] = useState<ProfileForm>({
-    ownerName: "",
-    gstin: "",
-    pan: "",
-    businessAddress: "",
-  });
-  const [bank, setBank] = useState({
-    bankName: "",
-    accountNumber: "",
-    ifsc: "",
-    beneficiaryName: "",
-  });
-  const [shopAddress, setShopAddress] = useState("");
-  const [pin, setPin] = useState({ lat: "", lng: "" });
-  const [licences, setLicences] = useState({ fssai: "", drug: "" });
-  const [licenceFiles, setLicenceFiles] = useState<{ fssai?: File | undefined; drug?: File | undefined }>({});
 
   const [otp, setOtp] = useState("");
   const [sessionInfo, setSessionInfo] = useState<string | null>(null);
@@ -128,15 +82,7 @@ export default function SellerSetupPage() {
       setMe(row);
       setDocs(legal);
       setRequests(open);
-      if (row) {
-        setProfile({
-          ownerName: row.ownerName ?? "",
-          gstin: row.gstin ?? "",
-          pan: row.pan ?? "",
-          businessAddress: row.businessAddress ?? "",
-        });
-        setPhoneVerifiedLocal(Boolean(row.otpVerified));
-      }
+      if (row) setPhoneVerifiedLocal(Boolean(row.otpVerified));
       setLoading(false);
     })();
   }, []);
@@ -151,13 +97,6 @@ export default function SellerSetupPage() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [reload]);
 
-  useEffect(() => {
-    if (activeStore?.address) setShopAddress((cur) => cur || activeStore.address || "");
-    if (activeStore?.latitude && activeStore?.longitude) {
-      setPin((cur) => (cur.lat ? cur : { lat: String(activeStore.latitude), lng: String(activeStore.longitude) }));
-    }
-  }, [activeStore?.address, activeStore?.latitude, activeStore?.longitude]);
-
   const readiness = me?.readiness;
   const pendingRequests = useMemo(
     () => requests.filter((request) => request.status === "PENDING"),
@@ -170,7 +109,6 @@ export default function SellerSetupPage() {
       "",
     [stores],
   );
-  const missingFields = useMemo(() => readiness?.missingFields ?? [], [readiness]);
   const missingDocs = useMemo(() => readiness?.missingDocuments ?? [], [readiness]);
   const phoneVerified = phoneVerifiedLocal || Boolean(readiness?.phoneVerified);
 
@@ -179,16 +117,6 @@ export default function SellerSetupPage() {
     [me?.legalVersionsAccepted],
   );
   const allAgreed = docs.length > 0 && docs.every((d) => signedFor(d) || agreed[d.slug] === true);
-
-  const has = (field: string) => missingFields.includes(field);
-  const showProfile = PROFILE_FIELDS.some((f) => has(f));
-  const showBank = BANK_FIELDS.some((f) => has(f));
-  const showShopAddress = has("shop_address");
-  const showPin = has("shop_pin");
-  const showFssai = has("fssai_number");
-  const showDrug = has("drug_license_number");
-  const showDetails =
-    showProfile || showBank || showShopAddress || showPin || showFssai || showDrug;
 
   async function run(key: string, fn: () => Promise<void>, success: string) {
     setBusy(key);
@@ -201,97 +129,6 @@ export default function SellerSetupPage() {
     } finally {
       setBusy(null);
     }
-  }
-
-  async function saveProfile() {
-    if (!me) return;
-    const patch: SellerProfilePatch = {};
-    if (has("ownerName")) patch.ownerName = profile.ownerName.trim();
-    if (has("gstin")) patch.gstin = profile.gstin.trim();
-    if (has("pan")) patch.pan = profile.pan.trim();
-    if (has("businessAddress")) patch.businessAddress = profile.businessAddress.trim();
-    if (patch.gstin !== undefined && patch.gstin !== "" && patch.gstin.length !== 15) {
-      toast.error("GSTIN must be 15 characters");
-      return;
-    }
-    await run(
-      "profile",
-      async () => {
-        await updateSeller(me.sellerId, patch);
-      },
-      "Business details saved",
-    );
-  }
-
-  async function saveBank() {
-    if (!me) return;
-    if (!bank.bankName.trim() || !bank.accountNumber.trim() || !bank.ifsc.trim() || !bank.beneficiaryName.trim()) {
-      toast.error("Enter the bank name, account number, IFSC and account holder name");
-      return;
-    }
-    await run(
-      "bank",
-      async () => {
-        await upsertBankAccount(me.sellerId, {
-          bankName: bank.bankName.trim(),
-          accountNumber: bank.accountNumber.trim(),
-          ifsc: bank.ifsc.trim().toUpperCase(),
-          beneficiaryName: bank.beneficiaryName.trim(),
-        });
-      },
-      "Payout account saved",
-    );
-  }
-
-  async function saveShopLocation() {
-    if (!activeStore) return;
-    const lat = Number(pin.lat);
-    const lng = Number(pin.lng);
-    if (showPin && (pin.lat.trim() === "" || pin.lng.trim() === "" || Number.isNaN(lat) || Number.isNaN(lng))) {
-      toast.error("Enter the shop latitude and longitude");
-      return;
-    }
-    await run(
-      "shop",
-      async () => {
-        await updateSellerStore(activeStore.storeId, {
-          ...(showShopAddress ? { address: shopAddress.trim() } : {}),
-          ...(showPin ? { latitude: lat, longitude: lng } : {}),
-        });
-      },
-      "Shop location saved",
-    );
-  }
-
-  async function saveLicence(kind: "fssai" | "drug") {
-    if (!activeStore) return;
-    const number = (kind === "fssai" ? licences.fssai : licences.drug).trim();
-    const file = kind === "fssai" ? licenceFiles.fssai : licenceFiles.drug;
-    if (!number) {
-      toast.error("Enter the licence number");
-      return;
-    }
-    if (kind === "fssai" && !/^[0-9]{14}$/.test(number)) {
-      toast.error("The FSSAI number is 14 digits");
-      return;
-    }
-    if (!file) {
-      toast.error("Attach the licence certificate image");
-      return;
-    }
-    await run(
-      kind,
-      async () => {
-        const upload = await uploadPrivateDocument(file);
-        await updateSellerStore(
-          activeStore.storeId,
-          kind === "fssai"
-            ? { fssaiNumber: number, fssaiFileKey: upload.key, fssaiAssetId: upload.assetId }
-            : { drugLicenseNumber: number, drugLicenseFileKey: upload.key, drugLicenseAssetId: upload.assetId },
-        );
-      },
-      "Licence saved",
-    );
   }
 
   async function uploadDoc(docType: string, file: File | undefined) {
@@ -412,7 +249,7 @@ export default function SellerSetupPage() {
         sub={
           setupDone
             ? "Your shop is fully set up — you can add products and dishes."
-            : "Complete every item below to unlock adding products and dishes."
+            : "Upload your documents, verify your phone and sign the agreements."
         }
       />
 
@@ -480,170 +317,10 @@ export default function SellerSetupPage() {
         </Card>
       ) : null}
 
-      {/* ------------------------------------------------ 1. missing details */}
-      {showDetails ? (
-        <Card>
-          <p className="text-sm font-bold">1. Missing shop &amp; business details</p>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {missingFields.map((f) => (
-              <span
-                key={f}
-                className="rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground"
-              >
-                {FIELD_LABELS[f] ?? f}
-              </span>
-            ))}
-          </div>
-
-          {showProfile ? (
-            <div className="mt-3 space-y-1">
-              {has("ownerName") ? (
-                <TextField
-                  label="Owner name"
-                  value={profile.ownerName}
-                  onChange={(v) => setProfile((p) => ({ ...p, ownerName: v }))}
-                />
-              ) : null}
-              {has("gstin") ? (
-                <TextField
-                  label="GSTIN (15 characters)"
-                  value={profile.gstin}
-                  onChange={(v) => setProfile((p) => ({ ...p, gstin: v.toUpperCase() }))}
-                />
-              ) : null}
-              {has("pan") ? (
-                <TextField
-                  label="PAN (e.g. ABCDE1234F)"
-                  value={profile.pan}
-                  onChange={(v) => setProfile((p) => ({ ...p, pan: v.toUpperCase() }))}
-                />
-              ) : null}
-              {has("businessAddress") ? (
-                <TextField
-                  label="Registered business address"
-                  value={profile.businessAddress}
-                  onChange={(v) => setProfile((p) => ({ ...p, businessAddress: v }))}
-                />
-              ) : null}
-              <button
-                type="button"
-                disabled={busy === "profile"}
-                onClick={() => void saveProfile()}
-                className="mt-2 min-h-11 w-full rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
-              >
-                {busy === "profile" ? "Saving…" : "Save business details"}
-              </button>
-            </div>
-          ) : null}
-
-          {showBank ? (
-            <div className="mt-4 space-y-1 border-t border-dashed border-border pt-3">
-              <p className="text-xs font-semibold text-muted-foreground">Payout bank account</p>
-              <TextField label="Bank name" value={bank.bankName} onChange={(v) => setBank((b) => ({ ...b, bankName: v }))} />
-              <TextField
-                label="Account number"
-                value={bank.accountNumber}
-                onChange={(v) => setBank((b) => ({ ...b, accountNumber: v }))}
-              />
-              <TextField label="IFSC" value={bank.ifsc} onChange={(v) => setBank((b) => ({ ...b, ifsc: v.toUpperCase() }))} />
-              <TextField
-                label="Account holder name"
-                value={bank.beneficiaryName}
-                onChange={(v) => setBank((b) => ({ ...b, beneficiaryName: v }))}
-              />
-              <button
-                type="button"
-                disabled={busy === "bank"}
-                onClick={() => void saveBank()}
-                className="mt-2 min-h-11 w-full rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
-              >
-                {busy === "bank" ? "Saving…" : "Save bank account"}
-              </button>
-            </div>
-          ) : null}
-
-          {showShopAddress || showPin ? (
-            <div className="mt-4 space-y-1 border-t border-dashed border-border pt-3">
-              {showShopAddress ? (
-                <TextField label="Shop address" value={shopAddress} onChange={setShopAddress} />
-              ) : null}
-              {showPin ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <TextField label="Latitude" value={pin.lat} onChange={(v) => setPin((p) => ({ ...p, lat: v }))} />
-                  <TextField label="Longitude" value={pin.lng} onChange={(v) => setPin((p) => ({ ...p, lng: v }))} />
-                </div>
-              ) : null}
-              <button
-                type="button"
-                disabled={busy === "shop" || !activeStore}
-                onClick={() => void saveShopLocation()}
-                className="mt-2 min-h-11 w-full rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
-              >
-                {busy === "shop" ? "Saving…" : "Save shop location"}
-              </button>
-            </div>
-          ) : null}
-
-          {showFssai ? (
-            <div className="mt-4 space-y-1 border-t border-dashed border-border pt-3">
-              <TextField
-                label="FSSAI licence number (14 digits)"
-                value={licences.fssai}
-                onChange={(v) => setLicences((l) => ({ ...l, fssai: v.replace(/\D/g, "").slice(0, 14) }))}
-              />
-              <label className="block py-1 text-xs font-medium text-muted-foreground">
-                FSSAI certificate
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  className="mt-1 block w-full text-xs"
-                  onChange={(e) => setLicenceFiles((f) => ({ ...f, fssai: e.target.files?.[0] }))}
-                />
-              </label>
-              <button
-                type="button"
-                disabled={busy === "fssai" || !activeStore}
-                onClick={() => void saveLicence("fssai")}
-                className="mt-2 min-h-11 w-full rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
-              >
-                {busy === "fssai" ? "Saving…" : "Save FSSAI licence"}
-              </button>
-            </div>
-          ) : null}
-
-          {showDrug ? (
-            <div className="mt-4 space-y-1 border-t border-dashed border-border pt-3">
-              <TextField
-                label="Drug licence number"
-                value={licences.drug}
-                onChange={(v) => setLicences((l) => ({ ...l, drug: v }))}
-              />
-              <label className="block py-1 text-xs font-medium text-muted-foreground">
-                Drug licence certificate
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  className="mt-1 block w-full text-xs"
-                  onChange={(e) => setLicenceFiles((f) => ({ ...f, drug: e.target.files?.[0] }))}
-                />
-              </label>
-              <button
-                type="button"
-                disabled={busy === "drug" || !activeStore}
-                onClick={() => void saveLicence("drug")}
-                className="mt-2 min-h-11 w-full rounded-xl bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-40"
-              >
-                {busy === "drug" ? "Saving…" : "Save drug licence"}
-              </button>
-            </div>
-          ) : null}
-        </Card>
-      ) : null}
-
-      {/* ------------------------------------------------ 2. missing documents */}
+      {/* ------------------------------------------------ 1. missing documents */}
       {missingDocs.length > 0 ? (
         <Card>
-          <p className="text-sm font-bold">2. Missing KYC &amp; shop documents</p>
+          <p className="text-sm font-bold">1. Missing KYC &amp; shop documents</p>
           <div className="mt-2 space-y-2">
             {missingDocs.map((docType) => (
               <label
@@ -673,9 +350,9 @@ export default function SellerSetupPage() {
         </Card>
       ) : null}
 
-      {/* ------------------------------------------------ 3. phone OTP */}
+      {/* ------------------------------------------------ 2. phone OTP */}
       <Card className={cn(phoneVerified && "border-success/40")}>
-        <p className="text-sm font-bold">3. Verify your registered phone</p>
+        <p className="text-sm font-bold">2. Verify your registered phone</p>
         {phoneVerified ? (
           <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-1 text-xs font-semibold text-success">
             <Check className="h-3.5 w-3.5" /> Phone Verified ✓
@@ -731,9 +408,9 @@ export default function SellerSetupPage() {
         )}
       </Card>
 
-      {/* ------------------------------------------------ 4. legal agreements */}
+      {/* ------------------------------------------------ 3. legal agreements */}
       <Card>
-        <p className="text-sm font-bold">4. Legal agreements</p>
+        <p className="text-sm font-bold">3. Legal agreements</p>
         <p className="mt-1 text-xs text-muted-foreground">
           Read each agreement to the end and tick the box to sign it. Signing needs your phone to be verified.
         </p>

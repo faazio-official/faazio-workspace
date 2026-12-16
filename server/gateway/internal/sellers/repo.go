@@ -3974,8 +3974,10 @@ var fssaiNumberPattern = fssaiPattern
 // stored flag — every read recomputes it, so a correction made a second ago is on the next read.
 //
 // SetupComplete holds if and only if no field or document is missing, the phone is verified and
-// every active SELLER/ALL agreement is signed at its current version. That verdict is the single
-// gate POST /seller/products and POST /seller/menus read.
+// every active SELLER/ALL agreement is signed at its current version. CreationReady is the gate
+// POST /seller/products and POST /seller/menus read: phone verified and agreements signed, even
+// while a field or a document is still missing — the missing details are only a reminder on the
+// seller's Notifications page.
 func (r *Repo) Readiness(ctx context.Context, sellerID string) (contracts.SellerReadiness, error) {
 	out := contracts.SellerReadiness{
 		MissingFields:         []string{},
@@ -4198,6 +4200,7 @@ func (r *Repo) Readiness(ctx context.Context, sellerID string) (contracts.Seller
 
 	out.SetupComplete = len(out.MissingFields) == 0 && len(out.MissingDocuments) == 0 &&
 		out.PhoneVerified && out.AgreementsSigned
+	out.CreationReady = out.PhoneVerified && out.AgreementsSigned
 	return out, nil
 }
 

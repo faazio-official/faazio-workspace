@@ -157,6 +157,9 @@ func TestReadinessComputesEveryMissingStep(t *testing.T) {
 	if !ready.SetupComplete {
 		t.Fatalf("complete account reported incomplete: %+v", ready)
 	}
+	if !ready.CreationReady {
+		t.Fatalf("complete account not creation ready: %+v", ready)
+	}
 	if len(ready.MissingFields) != 0 || len(ready.MissingDocuments) != 0 || len(ready.PendingAgreementSlugs) != 0 {
 		t.Fatalf("complete account carries pending items: %+v", ready)
 	}
@@ -172,7 +175,7 @@ func TestReadinessComputesEveryMissingStep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readiness: %v", err)
 	}
-	if noPhone.PhoneVerified || noPhone.SetupComplete {
+	if noPhone.PhoneVerified || noPhone.SetupComplete || noPhone.CreationReady {
 		t.Fatalf("unverified phone still complete: %+v", noPhone)
 	}
 
@@ -203,6 +206,9 @@ func TestReadinessComputesEveryMissingStep(t *testing.T) {
 	}
 	if missing.SetupComplete {
 		t.Fatalf("missing items reported complete: %+v", missing)
+	}
+	if !missing.CreationReady {
+		t.Fatalf("missing GSTIN + PASSBOOK blocked creation: %+v", missing)
 	}
 	if !contains(missing.MissingFields, "gstin") || !contains(missing.MissingDocuments, "PASSBOOK") {
 		t.Fatalf("missing = %+v, want gstin + PASSBOOK", missing)

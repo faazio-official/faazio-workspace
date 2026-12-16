@@ -72,9 +72,10 @@ func (h *Handler) WithReadiness(r contracts.SellerReadinessReader) *Handler {
 	return h
 }
 
-// requireSetupComplete refuses a seller's dish write while "Set up your shop" is incomplete (0232),
-// answering 403 setup_incomplete with the readiness payload. Admins moderating a seller's menu are
-// never gated. It returns false when the handler must stop.
+// requireSetupComplete refuses a seller's dish write until the phone is verified and the legal
+// agreements are signed (0232), answering 403 setup_incomplete with the readiness payload. A missing
+// field, licence or document is a reminder on the seller's Notifications page, never a block.
+// Admins moderating a seller's menu are never gated. It returns false when the handler must stop.
 func (h *Handler) requireSetupComplete(w http.ResponseWriter, r *http.Request, sellerID string) bool {
 	if h.readiness == nil || sellerID == "" || auth.Role(r.Context()) != auth.RoleSeller {
 		return true
@@ -84,10 +85,10 @@ func (h *Handler) requireSetupComplete(w http.ResponseWriter, r *http.Request, s
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return false
 	}
-	if readiness.SetupComplete {
+	if readiness.CreationReady {
 		return true
 	}
-	const message = "complete your shop setup before adding dishes"
+	const message = "verify your phone and sign the legal agreements before adding dishes"
 	httpx.JSON(w, http.StatusForbidden, map[string]any{
 		"error":     map[string]string{"code": "setup_incomplete", "message": message},
 		"code":      "setup_incomplete",
@@ -1488,7 +1489,8 @@ func (h *Handler) upsertMenu(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
 		return
 	}
-	// 0232: hard gate — a shop that has not finished "Set up your shop" cannot add or edit a dish.
+	// 0232: hard gate — a seller whose phone is unverified or whose agreements are unsigned cannot
+	// add or edit a dish. A missing licence or document is only a reminder on Notifications.
 	if !h.requireSetupComplete(w, r, sellerID) {
 		return
 	}

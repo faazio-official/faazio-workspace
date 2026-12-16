@@ -30,9 +30,10 @@ func readinessRouter(t *testing.T, pool *pgxpool.Pool, c *cache.Cache, r contrac
 	return router
 }
 
-// TestCreateProductRefusedWhileSetupIncomplete is the 0232 gate: a seller whose shop is not set up
-// is refused 403 setup_incomplete with the readiness payload, the same seller creates normally once
-// setup is complete, and an admin creating on their behalf is never gated.
+// TestCreateProductRefusedWhileSetupIncomplete is the 0232 gate: a seller whose phone is not
+// verified or whose agreements are unsigned is refused 403 setup_incomplete with the readiness
+// payload; a seller missing only a GSTIN or a document creates normally (the missing details are a
+// reminder on the Notifications page, not a block); an admin creating on their behalf is never gated.
 func TestCreateProductRefusedWhileSetupIncomplete(t *testing.T) {
 	pool := testenv.Pool(t)
 	c := testenv.Cache(t)
@@ -41,6 +42,7 @@ func TestCreateProductRefusedWhileSetupIncomplete(t *testing.T) {
 
 	incomplete := contracts.SellerReadiness{
 		SetupComplete:         false,
+		CreationReady:         false,
 		MissingFields:         []string{"gstin", "fssai_number"},
 		MissingDocuments:      []string{"SHOP_PHOTO"},
 		PhoneVerified:         false,
@@ -67,9 +69,24 @@ func TestCreateProductRefusedWhileSetupIncomplete(t *testing.T) {
 		t.Fatalf("super-admin status = %d, want 201; body=%s", rec.Code, rec.Body.String())
 	}
 
+	// Missing details and documents, phone verified + agreements signed: creation is allowed.
+	detailsPending := readinessRouter(t, pool, c, contracts.SellerReadiness{
+		SetupComplete:         false,
+		CreationReady:         true,
+		MissingFields:         []string{"gstin", "fssai_number"},
+		MissingDocuments:      []string{"SHOP_PHOTO"},
+		PhoneVerified:         true,
+		AgreementsSigned:      true,
+		PendingAgreementSlugs: []string{},
+	})
+	if rec := call(t, detailsPending, http.MethodPost, "/seller/products", body, sellerHeaders(sellerID)); rec.Code != http.StatusCreated {
+		t.Fatalf("missing-details-only status = %d, want 201; body=%s", rec.Code, rec.Body.String())
+	}
+
 	// Complete setup clears the gate for the seller too.
 	ready := readinessRouter(t, pool, c, contracts.SellerReadiness{
 		SetupComplete:         true,
+		CreationReady:         true,
 		MissingFields:         []string{},
 		MissingDocuments:      []string{},
 		PhoneVerified:         true,
