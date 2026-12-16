@@ -2250,12 +2250,14 @@ func (h *Handler) edit(w http.ResponseWriter, r *http.Request) {
 
 // editProfileRequest is a partial PATCH body. Pointer fields distinguish "not provided" (leave
 // unchanged) from a zero value, so editing only the phone never clears the stored GSTIN/PAN/address.
+// contactEmail is admin-only: it is the account's sign-in identity and must be free across roles.
 type editProfileRequest struct {
 	OwnerName       *string `json:"ownerName"`
 	GSTIN           *string `json:"gstin"`
 	PAN             *string `json:"pan"`
 	BusinessAddress *string `json:"businessAddress"`
 	ContactPhone    *string `json:"contactPhone"`
+	ContactEmail    *string `json:"contactEmail"`
 }
 
 func trimmedPtr(v *string) *string {
@@ -2308,8 +2310,22 @@ func (h *Handler) editProfile(w http.ResponseWriter, r *http.Request) {
 		BusinessAddress: trimmedPtr(req.BusinessAddress),
 		ContactPhone:    trimmedPtr(req.ContactPhone),
 	}
-	if patch.OwnerName == nil && patch.GSTIN == nil &&
-		patch.PAN == nil && patch.BusinessAddress == nil && patch.ContactPhone == nil {
+	if req.ContactEmail != nil {
+		// The contact email is the seller's sign-in identity: only an admin (super admin anywhere,
+		// a district admin in scope) changes it, never the seller themselves.
+		if auth.Role(r.Context()) == auth.RoleSeller {
+			httpx.Fail(w, http.StatusForbidden, "forbidden", "only an admin can change the contact email")
+			return
+		}
+		mail := strings.ToLower(strings.TrimSpace(*req.ContactEmail))
+		if !validEmailAddress(mail) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "a valid contact email is required")
+			return
+		}
+		patch.ContactEmail = &mail
+	}
+	if patch.OwnerName == nil && patch.GSTIN == nil && patch.PAN == nil &&
+		patch.BusinessAddress == nil && patch.ContactPhone == nil && patch.ContactEmail == nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "no changes provided")
 		return
 	}
@@ -2319,12 +2335,26 @@ func (h *Handler) editProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	after, ok, err := h.repo.UpdateProfile(r.Context(), id, patch, h.actor(r), requeue)
 	if err != nil {
+		var taken *EmailTakenByRoleError
+		if errors.As(err, &taken) {
+			failEmailBelongsToOtherRole(w, taken.Conflict)
+			return
+		}
+		if errors.Is(err, ErrEmailTaken) {
+			httpx.Fail(w, http.StatusConflict, "email_taken", "a seller application with this contact email already exists")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "seller_update_failed", "could not update profile")
 		return
 	}
 	if !ok {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "seller not found")
 		return
+	}
+	if patch.ContactEmail != nil && h.cache != nil {
+		// The login this seller signs in with moved, so every cached seller read (detail,
+		// credentials board, login status) is stale.
+		h.cache.DelPrefix(r.Context(), cache.SellersPrefix)
 	}
 	h.log(r, "SELLER_PROFILE_UPDATE", id, nil, redactSeller(after))
 	// GSTIN/PAN/address feed the compliance checks; recompute so a corrected identifier clears a
@@ -2626,6 +2656,60 @@ func validEmailAddress(v string) bool {
 	}
 	at := strings.IndexByte(v, '@')
 	return at > 0 && at < len(v)-1 && !strings.ContainsAny(v, " \t\r\n")
+}
+
+// emailConflictRoleLabel is the human name of the role that owns a conflicting address, worded
+// exactly like the console's Role labels so both sides name the same account.
+func emailConflictRoleLabel(role string) string {
+	switch role {
+	case "SUPER_ADMIN":
+		return "Super Admin"
+	case "SUPER_SUB_ADMIN":
+		return "Super Assistant"
+	case "SUPER_ZONAL_ADMIN":
+		return "Super Zonal Admin"
+	case "JILLA_ADMIN":
+		return "Jilla Admin"
+	case "JILLA_SUB_ADMIN":
+		return "Jilla Assistant"
+	case "DISTRICT_ADMIN":
+		return "District Admin"
+	case "DISTRICT_SUB_ADMIN":
+		return "District Assistant"
+	case "ZONAL_ADMIN":
+		return "Zonal Admin"
+	case "ZONAL_SUB_ADMIN":
+		return "Zonal Assistant"
+	case "SELLER":
+		return "Seller"
+	default:
+		return "Admin"
+	}
+}
+
+// failEmailBelongsToOtherRole writes the 409 a contact-email change answers when the address
+// already belongs to another account. The envelope is structured (role, name, id) AND repeats the
+// same three fields in `details`, so the console renders the inline warning from either.
+func failEmailBelongsToOtherRole(w http.ResponseWriter, conflict EmailConflict) {
+	role := emailConflictRoleLabel(conflict.Role)
+	owner := role
+	if name := strings.TrimSpace(conflict.Name); name != "" {
+		owner = role + " (" + name + ")"
+	}
+	message := "This email already belongs to a " + owner + ". Enter a different email."
+	httpx.JSON(w, http.StatusConflict, map[string]any{
+		"code":         EmailBelongsToOtherRoleCode,
+		"error":        message,
+		"message":      message,
+		"conflictRole": conflict.Role,
+		"conflictName": conflict.Name,
+		"conflictId":   conflict.ID,
+		"details": map[string]string{
+			"conflictRole": conflict.Role,
+			"conflictName": conflict.Name,
+			"conflictId":   conflict.ID,
+		},
+	})
 }
 
 // shortEmailHash returns a stable 64-bit hex prefix of an email for audit logs (never raw PII).

@@ -284,13 +284,15 @@ export interface BankAccountInput {
   upiId?: string | undefined;
 }
 
-/** Editable business-profile fields on `sellers.sellers`. KYC-bearing fields re-enter admin review. */
+/** Editable business-profile fields on `sellers.sellers`. KYC-bearing fields re-enter admin review.
+ *  `contactEmail` is admin-only and must be free across every admin tier and seller account. */
 export interface SellerProfilePatch {
   ownerName?: string;
   gstin?: string;
   pan?: string;
   businessAddress?: string;
   contactPhone?: string;
+  contactEmail?: string | undefined;
 }
 
 export type SubUserRole = "STAFF" | "VIEWER";

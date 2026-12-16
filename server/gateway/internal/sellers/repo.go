@@ -36,6 +36,27 @@ var ErrEmailTaken = errors.New("sellers: contact email already registered")
 // accounts, each with its own shop phone.
 var ErrShopPhoneTaken = errors.New("sellers: shop phone already registered")
 
+// EmailBelongsToOtherRoleCode is the 409 a seller contact-email change answers when the address
+// already belongs to any other account: a portal login (any admin tier or another seller), a pending
+// district-admin invite, or another seller application.
+const EmailBelongsToOtherRoleCode = "email_belongs_to_other_role"
+
+// EmailConflict is the other account that already owns an email: the portal role (SUPER_ADMIN,
+// DISTRICT_ADMIN, SELLER, …), the display/owner name the console can show, and its id.
+type EmailConflict struct {
+	Role string
+	Name string
+	ID   string
+}
+
+// EmailTakenByRoleError is returned by UpdateProfile when a seller's new contact email already
+// belongs to another account. The handler maps it onto the structured 409 the console shows inline.
+type EmailTakenByRoleError struct{ Conflict EmailConflict }
+
+func (e *EmailTakenByRoleError) Error() string {
+	return "sellers: contact email already belongs to another " + e.Conflict.Role + " account"
+}
+
 type sellerPersistenceError struct {
 	stage string
 	err   error
@@ -1188,6 +1209,49 @@ func (r *Repo) findConflict(ctx context.Context, where, value, field string) (Ex
 		return ExistingApplication{}, false, err
 	}
 	out.MatchedField = field
+	return out, true, nil
+}
+
+// findEmailConflict returns the FIRST live account that already owns email, across every role, so a
+// seller's contact_email can never be pointed at an address another account signs in with:
+//
+//	1. admins.portal_users — every live login (SUPER_ADMIN and its delegated tiers, a DISTRICT_ADMIN,
+//	   another seller's owner login) whose seller_id is not this seller,
+//	2. admins.district_admins — a pending district-admin invite that has no portal login yet,
+//	3. sellers.sellers — any other seller application/account holding the address.
+//
+// One query, one row: an admin login is checked before a roster row and a roster row before another
+// seller's application, so a single address names the most privileged account that owns it.
+func (r *Repo) findEmailConflict(ctx context.Context, tx pgx.Tx, email, sellerID string) (EmailConflict, bool, error) {
+	if email == "" {
+		return EmailConflict{}, false, nil
+	}
+	var out EmailConflict
+	err := tx.QueryRow(ctx, `
+		select role, name, id from (
+		  select pu.role as role, coalesce(nullif(pu.display_name,''), pu.email) as name,
+		         pu.user_id as id, 0 as rank
+		    from admins.portal_users pu
+		   where lower(pu.email) = $1
+		     and pu.deleted_at is null
+		     and coalesce(pu.seller_id,'') <> $2
+		  union all
+		  select 'DISTRICT_ADMIN', coalesce(nullif(a.name,''), a.email), a.admin_id, 1
+		    from admins.district_admins a
+		   where lower(a.email) = $1 and a.active
+		  union all
+		  select 'SELLER', coalesce(nullif(s.owner_name,''), s.contact_email, ''), s.seller_id, 2
+		    from sellers.sellers s
+		   where lower(coalesce(s.contact_email,'')) = $1 and s.seller_id <> $2
+		) c
+		order by rank, name
+		limit 1`, email, sellerID).Scan(&out.Role, &out.Name, &out.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return EmailConflict{}, false, nil
+		}
+		return EmailConflict{}, false, err
+	}
 	return out, true, nil
 }
 
@@ -3537,12 +3601,14 @@ var ErrSubUserExists = errors.New("sellers: sub-user already invited")
 
 // ProfilePatch is the set of seller-editable business-profile fields (PATCH /sellers/{id}). A nil
 // field is left unchanged (true PATCH semantics); a pointer to "" clears an optional KYC field.
+// ContactEmail is admin-only and must be a free address across every role (see UpdateProfile).
 type ProfilePatch struct {
 	OwnerName       *string
 	GSTIN           *string
 	PAN             *string
 	BusinessAddress *string
 	ContactPhone    *string
+	ContactEmail    *string
 }
 
 // apply merges the provided fields onto a seller row (nil = unchanged).
@@ -3565,6 +3631,9 @@ func (p ProfilePatch) apply(s Seller) Seller {
 		if next := normalizeIndianPhone(*p.ContactPhone); next != "" {
 			s.ContactPhone = next
 		}
+	}
+	if p.ContactEmail != nil {
+		s.ContactEmail = strings.ToLower(strings.TrimSpace(*p.ContactEmail))
 	}
 	return s
 }
@@ -3601,6 +3670,18 @@ func (r *Repo) UpdateProfile(ctx context.Context, id string, patch ProfilePatch,
 	}
 	merged := patch.apply(before)
 	merged.Status = before.Status
+	// The contact email is the account's sign-in identity: a new address must belong to no other
+	// account at all (any admin tier, a pending district-admin invite, or another seller), checked
+	// in the same transaction so a concurrent signup cannot race the write.
+	emailChanged := strings.ToLower(strings.TrimSpace(merged.ContactEmail)) !=
+		strings.ToLower(strings.TrimSpace(before.ContactEmail))
+	if emailChanged {
+		if conflict, found, cerr := r.findEmailConflict(ctx, tx, merged.ContactEmail, id); cerr != nil {
+			return Seller{}, false, cerr
+		} else if found {
+			return Seller{}, false, &EmailTakenByRoleError{Conflict: conflict}
+		}
+	}
 	// Re-queue from ACTIVE only: a moderator's SUSPENDED/REJECTED decision must not be lifted by a
 	// self-service profile edit, and an already-pending review stays pending.
 	if requeue && kycChanged(before, merged) && before.Status == "ACTIVE" {
@@ -3609,13 +3690,42 @@ func (r *Repo) UpdateProfile(ctx context.Context, id string, patch ProfilePatch,
 	after, err := scanSeller(tx.QueryRow(ctx, `
 		update sellers.sellers set
 		  owner_name=$2, gstin=$3, pan=$4, address=$5,
-		  phone=nullif($6,''), status=$7, updated_at=now()
+		  phone=nullif($6,''), contact_email=$7, status=$8,
+		  login_state = case when $9 and login_state = 'SKIPPED' then 'PENDING_APPROVAL' else login_state end,
+		  login_block_reason = case when $9 and login_state = 'SKIPPED' then '' else login_block_reason end,
+		  updated_at=now()
 		 where seller_id=$1
 		 returning `+sellerColumns,
 		id, merged.OwnerName, merged.GSTIN, merged.PAN,
-		merged.BusinessAddress, merged.ContactPhone, merged.Status))
+		merged.BusinessAddress, merged.ContactPhone, merged.ContactEmail, merged.Status, emailChanged))
 	if err != nil {
+		// A concurrent signup or admin login may have claimed the address after the guard read it:
+		// the unique index is the backstop, and the same structured conflict is derived from it.
+		if emailChanged && isUniqueViolation(err) {
+			if conflict, found, cerr := r.findEmailConflict(ctx, tx, merged.ContactEmail, id); cerr == nil && found {
+				return Seller{}, false, &EmailTakenByRoleError{Conflict: conflict}
+			}
+			return Seller{}, false, ErrEmailTaken
+		}
 		return Seller{}, false, err
+	}
+	if emailChanged {
+		// Keep the seller's provisioned owner login on the new address when it still signs in with
+		// the old contact email; a login rotated elsewhere keeps its own address. A login left
+		// SKIPPED by an older email collision is retried by the next provisioning pass.
+		if _, err := tx.Exec(ctx, `
+			update admins.portal_users
+			   set email = $3, updated_at = now()
+			 where seller_id = $1
+			   and role = 'SELLER'
+			   and coalesce(sub_role,'') = ''
+			   and deleted_at is null
+			   and lower(email) = lower($2)`, id, before.ContactEmail, merged.ContactEmail); err != nil {
+			if isUniqueViolation(err) {
+				return Seller{}, false, ErrEmailTaken
+			}
+			return Seller{}, false, err
+		}
 	}
 	for _, c := range diffFields(before, after) {
 		oldValue, newValue := c.oldValue, c.newValue
