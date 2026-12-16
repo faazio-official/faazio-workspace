@@ -26,6 +26,18 @@ const (
 type PortalVerifier struct {
 	secret []byte
 	cache  *cache.Cache
+	cutoff TokenCutoffReader
+}
+
+// TokenCutoffReader resolves the persisted tokens_valid_after cut-off (0235).
+type TokenCutoffReader interface {
+	TokenValidAfter(ctx context.Context, userID string) (time.Time, bool, error)
+}
+
+// WithCutoff wires the durable cut-off reader; the Valkey marker remains the fast path.
+func (v *PortalVerifier) WithCutoff(r TokenCutoffReader) *PortalVerifier {
+	v.cutoff = r
+	return v
 }
 
 // NewPortalVerifier builds a verifier. A nil cache simply means logout cannot denylist an
@@ -147,28 +159,61 @@ func (v *PortalVerifier) Verify(ctx context.Context, token string) (jwtClaims, e
 			return jwtClaims{}, errors.New("portal district-sub token missing parent_user_id")
 		}
 	case RoleJillaAdmin:
-		// Cluster scope (0222) lives in admins.portal_users.scope_jillas, read at login for the
-		// capability baseline; the token carries no district/state claim.
+		// Cluster scope (0222) lives in admins.portal_users.scope_jillas; every jilla admin
+		// must name at least one known jilla and carries no single-district/state claim.
+		claims.ScopeJillas = normaliseCodes(claims.ScopeJillas)
+		if len(claims.ScopeJillas) == 0 {
+			return jwtClaims{}, errors.New("portal jilla-admin token missing scope_jillas")
+		}
 		claims.DistrictCode = ""
 		claims.StateCode = ""
+	case RoleJillaSubAdmin:
+		// A jilla sub admin is bound to one district plus a parent link.
+		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
+		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
+			return jwtClaims{}, errors.New("portal jilla-sub token missing district_code")
+		}
+		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
+		claims.ScopeJillas = normaliseCodes(claims.ScopeJillas)
+		if claims.ParentUserID == "" {
+			return jwtClaims{}, errors.New("portal jilla-sub token missing parent_user_id")
+		}
 	case RoleZonalAdmin:
-		// A zone tier sits inside exactly one district: the district claim is mandatory and every
-		// handler that scopes a DISTRICT_ADMIN by district_code scopes a ZONAL_ADMIN the same way.
+		// A zone tier sits inside exactly one district: the district claim is mandatory and
+		// its zone set must be non-empty.
 		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
 		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
 			return jwtClaims{}, errors.New("portal zonal-admin token missing district_code")
 		}
 		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
-	case RoleJillaSubAdmin, RoleZonalSubAdmin:
-		// Sub admins of the jilla/zone tiers hold one district and a parent link, like a district sub
-		// admin; grant expiry is enforced by the identity resolver, not here.
+		claims.ScopeZones = normaliseCodes(claims.ScopeZones)
+		if len(claims.ScopeZones) == 0 {
+			return jwtClaims{}, errors.New("portal zonal-admin token missing scope_zones")
+		}
+	case RoleZonalSubAdmin:
 		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
 		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
-			return jwtClaims{}, errors.New("portal sub-admin token missing district_code")
+			return jwtClaims{}, errors.New("portal zonal-sub token missing district_code")
+		}
+		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
+		claims.ScopeZones = normaliseCodes(claims.ScopeZones)
+		if len(claims.ScopeZones) == 0 {
+			return jwtClaims{}, errors.New("portal zonal-sub token missing scope_zones")
+		}
+		if claims.ParentUserID == "" {
+			return jwtClaims{}, errors.New("portal zonal-sub token missing parent_user_id")
+		}
+	case RoleDistrictSubAdmin:
+		// Delegated child of a district admin: hard district scope plus a parent link, and grant
+		// expiry (if minted) is enforced by the identity resolver, not here — an expired grant
+		// keeps the session alive at the role baseline rather than logging the user out mid-shift.
+		claims.DistrictCode = geo.Normalise(claims.DistrictCode)
+		if claims.DistrictCode == "" || !geo.IsValid(claims.DistrictCode) {
+			return jwtClaims{}, errors.New("portal district-sub token missing district_code")
 		}
 		claims.StateCode = geo.StateForDistrict(claims.DistrictCode)
 		if claims.ParentUserID == "" {
-			return jwtClaims{}, errors.New("portal sub-admin token missing parent_user_id")
+			return jwtClaims{}, errors.New("portal district-sub token missing parent_user_id")
 		}
 	default:
 		return jwtClaims{}, errors.New("portal token role not allowed")
@@ -180,8 +225,33 @@ func (v *PortalVerifier) Verify(ctx context.Context, token string) (jwtClaims, e
 	if v.cache != nil && v.cache.Exists(ctx, cache.PortalDeny(claims.Jti)) {
 		return jwtClaims{}, errors.New("portal token revoked")
 	}
+	// Global session revocation (0235): a password change writes tokens_valid_after; every access
+	// token minted before that instant is rejected on every browser/device. The marker lives in
+	// Valkey (shared across instances) and the DB column is the durable source.
+	if v.cache != nil && claims.Iat > 0 {
+		if cutoff, ok := v.cache.GetInt(ctx, cache.PortalSessionCutoff(claims.Sub)); ok && cutoff > 0 && claims.Iat < cutoff {
+			return jwtClaims{}, errors.New("portal token revoked")
+		}
+	}
+	if v.cutoff != nil && claims.Iat > 0 {
+		if cutoff, ok, err := v.cutoff.TokenValidAfter(ctx, claims.Sub); err == nil && ok && claims.Iat < cutoff.Unix() {
+			return jwtClaims{}, errors.New("portal token revoked")
+		}
+	}
 	claims.Portal = true
 	return claims, nil
+}
+
+// normaliseCodes normalises a list of district/jilla/zone codes, deduplicates it and sorts it.
+func normaliseCodes(in []string) []string {
+	set := map[string]bool{}
+	for _, code := range in {
+		code = strings.ToUpper(strings.TrimSpace(code))
+		if code != "" {
+			set[code] = true
+		}
+	}
+	return sortedKeys(set)
 }
 
 // sortedKeys returns the keys of a non-empty string set in a deterministic order (grant claims are

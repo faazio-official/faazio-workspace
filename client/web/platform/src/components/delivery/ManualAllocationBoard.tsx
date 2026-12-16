@@ -28,6 +28,7 @@ import { formatDateTime, formatINR } from "@/lib/format";
 import { remoteConfigured } from "@/lib/config";
 import { districtName } from "@/lib/api/reference";
 import { useDistricts } from "@/lib/api/hooks";
+import { fetchPayoutAccounts, type PayoutAccountRow } from "@/lib/api";
 import { useSession } from "@/lib/hooks/useSession";
 import {
   allocateDeliveryOrder,
@@ -65,6 +66,19 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
   const [riderId, setRiderId] = useState("");
   const [payoutMode, setPayoutMode] = useState<DeliveryPayoutMode | "">("");
   const [busy, setBusy] = useState(false);
+  const [payoutAccounts, setPayoutAccounts] = useState<PayoutAccountRow[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchPayoutAccounts("VERIFIED")
+      .then((rows) => {
+        if (active) setPayoutAccounts(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [selected]);
 
   const load = useCallback(async () => {
     if (!remoteConfigured()) {
@@ -161,6 +175,33 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
         title="Manual delivery allocation"
         description="Assign a rider by road distance and choose the payout mode. District admins see only their district; riders are never district-restricted."
       />
+
+      <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">
+          District payout account
+        </p>
+        {payoutAccounts.length === 0 ? (
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            No verified district payout account yet.
+          </p>
+        ) : (
+          <div className="mt-1 space-y-1">
+            {payoutAccounts
+              .filter((a) => !district || a.districtCode === district)
+              .slice(0, 4)
+              .map((a) => (
+                <div key={a.accountId} className="flex flex-wrap items-center gap-2 text-[12px]">
+                  <span className="num font-medium">{a.districtCode}</span>
+                  <span>{a.beneficiaryName}</span>
+                  <span className="num text-muted-foreground">{a.bankName}</span>
+                  <span className="num text-muted-foreground">····{a.accountNumber.slice(-4)}</span>
+                  <span className="num text-muted-foreground">{a.ifscCode}</span>
+                  {a.upiId ? <span className="num text-muted-foreground">{a.upiId}</span> : null}
+                </div>
+              ))}
+          </div>
+        )}
+      </div>
 
       <div className="flex flex-wrap items-end gap-2">
         {scope === "SUPER" ? (

@@ -1151,18 +1151,19 @@ func (r *Repo) ExpiredAssignments(ctx context.Context, limit int) ([]string, err
 	return ids, rows.Err()
 }
 
-// HasCustomerOrder reports whether a customer order already has a delivery job. It makes the
-// checkout PACKED auto-dispatch idempotent (a repeated status update must not double-assign).
-func (r *Repo) HasCustomerOrder(ctx context.Context, customerOrderID string) (bool, error) {
+// HasCustomerOrder reports whether a customer order's store split already has a delivery job. It
+// makes the checkout PACKED auto-dispatch idempotent per store: a repeated status update must not
+// double-assign, while a multi-seller order still gets one job per store.
+func (r *Repo) HasCustomerOrder(ctx context.Context, customerOrderID, storeID string) (bool, error) {
 	if err := r.ready(); err != nil {
 		return false, err
 	}
 	var exists bool
 	err := r.pool.QueryRow(ctx,
 		`select exists (select 1 from delivery.delivery_orders
-		                 where customer_order_id = $1
+		                 where customer_order_id = $1 and store_id = $2
 		                   and status not in ('REJECTED','CANCELLED'))`,
-		customerOrderID).Scan(&exists)
+		customerOrderID, storeID).Scan(&exists)
 	return exists, err
 }
 

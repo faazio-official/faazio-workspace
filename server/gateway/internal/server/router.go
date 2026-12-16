@@ -217,7 +217,8 @@ func NewRouter(d Deps) http.Handler {
 		slog.Warn("FIREBASE_PROJECT_ID is empty — Firebase ID tokens (mobile phone OTP) will be rejected with 401; set it to the client's Firebase project id")
 	}
 	if d.Config.PortalJWTSecret != "" {
-		authConfig.Portal = auth.NewPortalVerifier([]byte(d.Config.PortalJWTSecret), d.Cache)
+		authConfig.Portal = auth.NewPortalVerifier([]byte(d.Config.PortalJWTSecret), d.Cache).
+			WithCutoff(portalRepo)
 	}
 	r.Use(auth.Middleware(authConfig))
 	// Seller sub-users with the VIEWER role are read-only server-side (all contexts, not just

@@ -326,6 +326,68 @@ func (r *Repo) TipsCollected(ctx context.Context, riderID string) (int64, error)
 	return total, err
 }
 
+// AdminTipRow is one tipped delivery on the Super Admin rider-tips ledger.
+type AdminTipRow struct {
+	OrderID         string `json:"orderId"`
+	CustomerOrderID string `json:"customerOrderId"`
+	RiderID         string `json:"riderId"`
+	RiderName       string `json:"riderName,omitempty"`
+	RiderPhone      string `json:"riderPhone,omitempty"`
+	DistrictCode    string `json:"districtCode,omitempty"`
+	TipPaisa        int64  `json:"tipPaisa"`
+	Status          string `json:"status,omitempty"`
+	CompletedAt     string `json:"completedAt,omitempty"`
+}
+
+// AdminTips lists the tipped deliveries within a district (or every district for a super admin),
+// newest first, and the per-rider totals derived from the same rows.
+func (r *Repo) AdminTips(ctx context.Context, district, state, from, to *time.Time, limit int) ([]AdminTipRow, int64, int64, error) {
+	if err := r.ready(); err != nil {
+		return nil, 0, 0, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := r.pool.Query(ctx, `
+		select o.order_id, o.customer_order_id, o.rider_id, coalesce(rb.full_name, ''),
+		       coalesce(rb.phone, ''), coalesce(o.district_code, ''), o.tip_paisa,
+		       coalesce(o.status::text, ''), o.completed_at
+		  from delivery.delivery_orders o
+		  left join delivery.delivery_boys rb on rb.rider_id = o.rider_id
+		 where o.tip_paisa > 0
+		   and ($1 = '' or coalesce(o.district_code, '') = $1)
+		   and ($4::timestamptz is null or o.completed_at >= $4)
+		   and ($5::timestamptz is null or o.completed_at <= $5)
+		   and (o.status = 'ROUTE_COMPLETE' or o.completed_at is not null)
+		   and ($2 = '' or o.district_code = $2)
+		 order by o.completed_at desc nulls last
+		 limit $3`, district, state, limit, from, to)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer rows.Close()
+	out := []AdminTipRow{}
+	var total, count int64
+	for rows.Next() {
+		var t AdminTipRow
+		var completed *time.Time
+		if err := rows.Scan(&t.OrderID, &t.CustomerOrderID, &t.RiderID, &t.RiderName,
+			&t.RiderPhone, &t.DistrictCode, &t.TipPaisa, &t.Status, &completed); err != nil {
+			return nil, 0, 0, err
+		}
+		if completed != nil {
+			t.CompletedAt = completed.UTC().Format(time.RFC3339)
+		}
+		total += t.TipPaisa
+		count++
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, 0, err
+	}
+	return out, total, count, nil
+}
+
 
 // the rows in a limited list page). A legacy PAID row with no recorded paid_amount counts as settled.
 func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa, paidPaisa, codCollectedPaisa int64, err error) {

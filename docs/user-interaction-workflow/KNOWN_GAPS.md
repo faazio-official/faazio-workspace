@@ -8,6 +8,12 @@ the same change (see [README.md](./README.md) → sync rule). Never hide a parti
 Scope: customer (`index.js`), seller (`index.seller.js` + `client/web/platform`), delivery
 (`index.delivery.js`), and the shared auth surfaces. All paths are relative to the repo root.
 
+A point-in-time forensic sweep of 6 end-to-end pipelines (split orders/financials, admin hierarchy,
+User 360/referrals, onboarding parity/devices/coupons, product analytics, transliteration/timing
+availability) produced a cross-cutting gap register with file:line evidence — see
+[architecture/pipeline-forensic-inspection.md](../architecture/pipeline-forensic-inspection.md) →
+"Cross-cutting gap register". Entries there follow the same rule: keep until fixed, then delete.
+
 ## Documented determinations (verified — not gaps)
 
 Recorded here so a future contributor does not "fix" something that is not broken.

@@ -107,6 +107,21 @@ function OrderCard({
             </span>
             <span className="font-semibold">{formatINR(o.amountPaisa)}</span>
           </div>
+          {o.tipPaisa ? (
+            <div className="flex justify-between">
+              <span className="flex items-center gap-2">
+                <Receipt className="h-3.5 w-3.5" />
+                Customer tip
+              </span>
+              <span className="font-semibold">{formatINR(o.tipPaisa)}</span>
+            </div>
+          ) : null}
+          {o.splitCount && o.splitCount > 1 ? (
+            <div className="flex justify-between text-muted-foreground">
+              <span>Split pickups</span>
+              <span className="num">{o.splitCount}</span>
+            </div>
+          ) : null}
         </div>
       </Link>
       {o.status === "NEW" || next ? (

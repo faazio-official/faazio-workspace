@@ -268,6 +268,42 @@ func (h *Handler) SurgeSettings(ctx context.Context) (contracts.SurgeRates, erro
 	}, nil
 }
 
+// adminTips is the Super Admin rider-tips ledger: every tipped delivery in scope, with per-rider
+// totals and the total tip money, so tips are visible as their own ledger rather than buried in the
+// delivery payout row.
+func (h *Handler) adminTips(w http.ResponseWriter, r *http.Request) {
+	district := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("district")))
+	state := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("state")))
+	if auth.Role(r.Context()) != auth.RoleSuperAdmin {
+		district, state = adminScope(r)
+	}
+	from := parseDateParam(r.URL.Query().Get("from"), false)
+	to := parseDateParam(r.URL.Query().Get("to"), true)
+	rows, total, count, err := h.repo.AdminTips(r.Context(), district, state, from, to,
+		httpx.LimitParam(r, 100, 200))
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	byRider := map[string]int64{}
+	names := map[string]string{}
+	for _, row := range rows {
+		byRider[row.RiderID] += row.TipPaisa
+		if names[row.RiderID] == "" {
+			names[row.RiderID] = row.RiderName
+		}
+	}
+	riders := make([]map[string]any, 0, len(byRider))
+	for riderID, amount := range byRider {
+		riders = append(riders, map[string]any{
+			"riderId": riderID, "riderName": names[riderID], "tipPaisa": amount,
+		})
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"tips": rows, "totalTipPaisa": total, "tippedOrders": count, "byRider": riders,
+	})
+}
+
 func truthy(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes":

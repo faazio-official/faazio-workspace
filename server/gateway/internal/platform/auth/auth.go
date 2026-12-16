@@ -376,6 +376,14 @@ func UserID(ctx context.Context) string {
 	return ""
 }
 
+// ScopeJillas returns the caller's jilla set (empty for every non-jilla role).
+func ScopeJillas(ctx context.Context) []string {
+	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
+		return id.ScopeJillas
+	}
+	return nil
+}
+
 // Role returns the caller's app_role, or "".
 func Role(ctx context.Context) string {
 	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
@@ -519,10 +527,11 @@ func CanActForSeller(ctx context.Context, sellerID, stateCode string) bool {
 		return false
 	case RoleDistrictAdmin, RoleDistrictSubAdmin:
 		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
-	case RoleJillaAdmin, RoleJillaSubAdmin:
-		// A jilla admin acts only inside its own district's sellers.
-		d := DistrictCode(ctx)
-		return d != "" && (d == stateCode || StateCode(ctx) == stateCode)
+	case RoleJillaAdmin:
+		// A jilla admin's seller scope is resolved per seller district through the roster.
+		return len(ScopeJillas(ctx)) > 0
+	case RoleJillaSubAdmin:
+		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
 	case RoleZonalAdmin, RoleZonalSubAdmin:
 		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
 	case RoleSeller:

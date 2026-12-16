@@ -1315,6 +1315,9 @@ func parseAdminOrderFilter(r *http.Request) AdminOrderFilter {
 		StoreID:      strings.TrimSpace(q.Get("storeId")),
 		StateCode:    strings.ToUpper(strings.TrimSpace(q.Get("stateCode"))),
 		DistrictCode: strings.ToUpper(strings.TrimSpace(q.Get("districtCode"))),
+		JillaCode:    strings.ToUpper(strings.TrimSpace(q.Get("jillaCode"))),
+		ZoneCode:     strings.ToUpper(strings.TrimSpace(q.Get("zoneCode"))),
+		PaymentMode:  strings.ToUpper(strings.TrimSpace(q.Get("paymentMode"))),
 		Query:        strings.TrimSpace(q.Get("q")),
 		From:         parseAdminDate(q.Get("from"), false),
 		To:           parseAdminDate(q.Get("to"), true),
@@ -1696,8 +1699,8 @@ func (h *Handler) autoDispatch(ctx context.Context, orderID string) {
 		ctx, cancel := context.WithTimeout(base, 20*time.Second)
 		defer cancel()
 		dc, ok, err := h.repo.DeliveryContextForOrder(ctx, orderID)
-		if err != nil || !ok || (dc.Fulfillment != "" && dc.Fulfillment != "DELIVERY") || len(dc.StoreIDs) != 1 ||
-			dc.Latitude == nil || dc.Longitude == nil {
+		if err != nil || !ok || (dc.Fulfillment != "" && dc.Fulfillment != "DELIVERY") ||
+			len(dc.StoreIDs) == 0 || dc.Latitude == nil || dc.Longitude == nil {
 			return
 		}
 		// Payment gate (0078): only a confirmed (PAID) order is dispatchable. A PENDING_PAYMENT UPI
@@ -1709,27 +1712,36 @@ func (h *Handler) autoDispatch(ctx context.Context, orderID string) {
 		// UPI is the in-app rail). The delivery context generates and delivers it to the customer.
 		method, _, _ := h.repo.OrderPaymentMethodByID(ctx, dc.OrderID)
 		requireOTP := strings.EqualFold(method, "COD") || strings.EqualFold(method, "UPI")
-		store, ok, err := h.stores.ByID(ctx, dc.StoreIDs[0])
-		if err != nil || !ok || store.Latitude == nil || store.Longitude == nil ||
-			strings.TrimSpace(store.StateCode) == "" {
-			return
+		// Multi-seller split (0221): one customer order with N vendor stores yields N independent
+		// rider pickup jobs. Each store's split job is dispatched and tracked on its own, so a
+		// 5-item order across 3 sellers creates 3 pickups — never just the first store.
+		for _, storeID := range dc.StoreIDs {
+			storeID = strings.TrimSpace(storeID)
+			if storeID == "" {
+				continue
+			}
+			store, ok, err := h.stores.ByID(ctx, storeID)
+			if err != nil || !ok || store.Latitude == nil || store.Longitude == nil ||
+				strings.TrimSpace(store.StateCode) == "" {
+				continue
+			}
+			_, _ = h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
+				CustomerOrderID: dc.OrderID,
+				CustomerUserID:  dc.UserID,
+				StoreID:         store.ID,
+				StoreName:       store.Name,
+				StoreAddress:    store.Address,
+				StoreLatitude:   *store.Latitude,
+				StoreLongitude:  *store.Longitude,
+				StateCode:       store.StateCode,
+				CustomerName:    dc.CustomerName,
+				CustomerPhone:   dc.CustomerPhone,
+				CustomerAddress: dc.CustomerAddr,
+				DropLatitude:    *dc.Latitude,
+				DropLongitude:   *dc.Longitude,
+				RequireOTP:      requireOTP,
+			})
 		}
-		_, _ = h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
-			CustomerOrderID: dc.OrderID,
-			CustomerUserID:  dc.UserID,
-			StoreID:         store.ID,
-			StoreName:       store.Name,
-			StoreAddress:    store.Address,
-			StoreLatitude:   *store.Latitude,
-			StoreLongitude:  *store.Longitude,
-			StateCode:       store.StateCode,
-			CustomerName:    dc.CustomerName,
-			CustomerPhone:   dc.CustomerPhone,
-			CustomerAddress: dc.CustomerAddr,
-			DropLatitude:    *dc.Latitude,
-			DropLongitude:   *dc.Longitude,
-			RequireOTP:      requireOTP,
-		})
 	}()
 }
 

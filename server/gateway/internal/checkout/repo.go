@@ -157,7 +157,9 @@ type OrderSplit struct {
 	SplitID           string `json:"splitId"`
 	OrderID           string `json:"orderId"`
 	StoreID           string `json:"storeId"`
+	StoreName         string `json:"storeName,omitempty"`
 	SellerID          string `json:"sellerId,omitempty"`
+	SellerName        string `json:"sellerName,omitempty"`
 	SubtotalPaisa     int64  `json:"subtotalPaisa"`
 	ProductTaxPaisa   int64  `json:"productTaxPaisa"`
 	PlatformFeePaisa  int64  `json:"platformFeePaisa"`
@@ -187,6 +189,9 @@ type AdminOrderFilter struct {
 	StoreID      string
 	StateCode    string
 	DistrictCode string
+	JillaCode    string
+	ZoneCode     string
+	PaymentMode  string
 	Query        string
 	From         *time.Time
 	To           *time.Time
@@ -211,6 +216,8 @@ type AdminOrderRow struct {
 	SellerName   string `json:"sellerName"`
 	Sector       string `json:"sector"`
 	StoreID      string `json:"storeId"`
+	JillaCode    string `json:"jillaCode,omitempty"`
+	ZoneCode     string `json:"zoneCode,omitempty"`
 	ItemsCount   int64  `json:"itemsCount"`
 	AmountPaisa  int64  `json:"amountPaisa"`
 	Status       string `json:"status"`
@@ -218,6 +225,11 @@ type AdminOrderRow struct {
 	StatusDate   string `json:"statusDate,omitempty"`
 	SlaDueAt     string `json:"slaDueAt"`
 	Fulfillment  string `json:"fulfillment"`
+	PaymentMode  string `json:"paymentMode,omitempty"`
+	CollectedMode string `json:"collectedMode,omitempty"`
+	TipPaisa     int64  `json:"tipPaisa,omitempty"`
+	SplitCount   int64  `json:"splitCount,omitempty"`
+	Splits       []OrderSplit `json:"splits,omitempty"`
 }
 
 // AdminOrderDelivery is the latest delivery job for an order (nil when the order was never
@@ -820,7 +832,13 @@ select o.order_id,
        o.status::text                    as status,
        o.placed_at,
        coalesce(o.status_date, o.placed_at) as status_date,
-       coalesce(o.fulfillment::text, '') as fulfillment
+       coalesce(o.fulfillment::text, '') as fulfillment,
+       coalesce(st.jilla_code, '') as jilla_code,
+       coalesce(st.zone_code, '') as zone_code,
+       o.payment_mode::text as payment_mode,
+       coalesce(o.collected_mode::text, '') as collected_mode,
+       o.tip_paisa,
+       (select count(*) from checkout.order_splits os where os.order_id = o.order_id) as split_count
   from checkout.orders o
   left join checkout.addresses a on a.address_id = o.address_id
   left join checkout.users u on u.user_id = o.user_id
@@ -872,16 +890,70 @@ func (r *Repo) queryAdminOrders(ctx context.Context, scope SellerScope, f AdminO
 		                or coalesce(a.phone, u.phone, '') ilike '%' || $10 || '%')
 		  and ($11::timestamptz is null or o.placed_at >= $11)
 		  and ($12::timestamptz is null or o.placed_at <= $12)
+		  and ($14 = '' or coalesce(st.jilla_code, '') = $14)
+		  and ($15 = '' or coalesce(st.zone_code, '') = $15)
+		  and ($16 = '' or o.payment_mode::text = $16)
 		order by o.placed_at desc
 		limit $13`,
 		scope.SuperAdmin, scope.SellerID, scope.DistrictCode, scope.StateCode,
 		status, f.SellerID, f.StoreID, f.DistrictCode, f.StateCode, f.Query,
-		f.From, f.To, f.Limit)
+		f.From, f.To, f.Limit, f.JillaCode, f.ZoneCode, f.PaymentMode)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanAdminOrderRows(rows)
+	out, err := scanAdminOrderRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.attachAdminSplits(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// attachAdminSplits fills each admin row's splitCount and splits[] in one batch query, so a
+// multi-seller order shows its per-seller pickup legs on the admin board without N+1 reads.
+func (r *Repo) attachAdminSplits(ctx context.Context, rows []AdminOrderRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.OrderID)
+	}
+	q, err := r.pool.Query(ctx, `
+		select s.split_id, s.order_id, s.store_id, coalesce(st.name, ''), coalesce(s.seller_id, ''),
+		       coalesce(sl.owner_name, ''), s.subtotal_paisa, s.product_tax_paisa, s.platform_fee_paisa,
+		       s.platform_gst_paisa, s.seller_payout_paisa, s.pickup_otp, s.status
+		  from checkout.order_splits s
+		  left join directory.stores st on st.id = s.store_id
+		  left join sellers.sellers sl on sl.seller_id = s.seller_id
+		 where s.order_id = any($1)
+		 order by s.order_id, st.name`, ids)
+	if err != nil {
+		return err
+	}
+	defer q.Close()
+	byOrder := map[string][]OrderSplit{}
+	for q.Next() {
+		var sp OrderSplit
+		if err := q.Scan(&sp.SplitID, &sp.OrderID, &sp.StoreID, &sp.StoreName, &sp.SellerID,
+			&sp.SellerName, &sp.SubtotalPaisa, &sp.ProductTaxPaisa, &sp.PlatformFeePaisa,
+			&sp.PlatformGSTPaisa, &sp.SellerPayoutPaisa, &sp.PickupOTP, &sp.Status); err != nil {
+			return err
+		}
+		byOrder[sp.OrderID] = append(byOrder[sp.OrderID], sp)
+	}
+	if err := q.Err(); err != nil {
+		return err
+	}
+	for i := range rows {
+		if rows[i].Splits = byOrder[rows[i].OrderID]; rows[i].Splits != nil {
+			rows[i].SplitCount = int64(len(rows[i].Splits))
+		}
+	}
+	return nil
 }
 
 // AdminOrderByID returns one admin-board row with its line items + latest delivery job, inside the
@@ -926,7 +998,8 @@ func scanAdminOrderRows(rows pgx.Rows) ([]AdminOrderRow, error) {
 		if err := rows.Scan(&row.OrderID, &row.OrderNumber, &row.CustomerName, &row.CustomerPhone,
 			&row.DistrictName, &row.StateCode, &row.DistrictCode, &row.SellerID, &row.SellerName,
 			&row.Sector, &row.StoreID, &row.ItemsCount, &row.AmountPaisa, &row.Status,
-			&placedAt, &statusDate, &row.Fulfillment); err != nil {
+			&placedAt, &statusDate, &row.Fulfillment, &row.JillaCode, &row.ZoneCode,
+			&row.PaymentMode, &row.CollectedMode, &row.TipPaisa, &row.SplitCount); err != nil {
 			return nil, err
 		}
 		row.Status = adminPortalStatus(row.Status)
@@ -1627,7 +1700,8 @@ func (r *Repo) assertItemsSellableTx(
 		return nil
 	}
 	rows, err := tx.Query(ctx, `
-		select p.id, coalesce(p.store_id, ''), p.name, coalesce(p.availability_slots, '[]'::jsonb)
+		select p.id, coalesce(p.store_id, ''), p.name, coalesce(p.availability_slots, '[]'::jsonb),
+		       coalesce(p.timing_only_mode, false)
 		  from catalog.products p
 		 where p.id = any($1)`, itemIDs)
 	if err != nil {
@@ -1637,12 +1711,13 @@ func (r *Repo) assertItemsSellableTx(
 		var (
 			id, storeID, name string
 			raw               []byte
+			timed             bool
 		)
-		if err := rows.Scan(&id, &storeID, &name, &raw); err != nil {
+		if err := rows.Scan(&id, &storeID, &name, &raw, &timed); err != nil {
 			rows.Close()
 			return err
 		}
-		if err := assertLineWindow(id, name, storeID, raw, storeOpen, windows, now); err != nil {
+		if err := assertLineWindow(id, name, storeID, raw, timed, storeOpen, windows, now); err != nil {
 			rows.Close()
 			return err
 		}
@@ -1652,7 +1727,8 @@ func (r *Repo) assertItemsSellableTx(
 		return err
 	}
 	dishRows, err := tx.Query(ctx, `
-		select m.dish_id, m.venue_id, m.name, coalesce(m.availability_slots, '[]'::jsonb)
+		select m.dish_id, m.venue_id, m.name, coalesce(m.availability_slots, '[]'::jsonb),
+		       coalesce(m.timing_only_mode, false)
 		  from directory.menus m
 		 where m.dish_id = any($1)`, itemIDs)
 	if err != nil {
@@ -1663,11 +1739,12 @@ func (r *Repo) assertItemsSellableTx(
 		var (
 			id, storeID, name string
 			raw               []byte
+			timed             bool
 		)
-		if err := dishRows.Scan(&id, &storeID, &name, &raw); err != nil {
+		if err := dishRows.Scan(&id, &storeID, &name, &raw, &timed); err != nil {
 			return err
 		}
-		if err := assertLineWindow(id, name, storeID, raw, storeOpen, windows, now); err != nil {
+		if err := assertLineWindow(id, name, storeID, raw, timed, storeOpen, windows, now); err != nil {
 			return err
 		}
 	}
@@ -1680,6 +1757,7 @@ func (r *Repo) assertItemsSellableTx(
 func assertLineWindow(
 	id, name, storeID string,
 	raw []byte,
+	timingOnly bool,
 	storeOpen map[string]bool,
 	windows map[string][2]string,
 	now time.Time,
@@ -1698,7 +1776,7 @@ func assertLineWindow(
 	if !ok {
 		return nil
 	}
-	if available, next := storehours.IsItemAvailable(false, nil, nil, w[0], w[1], slots, now); !available {
+	if available, next := storehours.IsItemAvailableTimed(false, nil, nil, w[0], w[1], slots, timingOnly, now); !available {
 		return &ItemUnavailableError{ProductID: id, Name: name, NextAt: next}
 	}
 	return nil
@@ -1797,7 +1875,58 @@ func (r *Repo) ItemSlots(ctx context.Context, productIDs, venueIDs []string) (ma
 	return out, dishRows.Err()
 }
 
-// StoreFeeProfiles returns the platform fee for each vendor store, keyed by store id, together with
+// ItemTimingOnly returns each item's strict timing-only flag (0224/0226), keyed like ItemSlots:
+// "venueID/productID" for menu dishes and productID for catalog products. A true item is sold
+// strictly inside its own slots regardless of the store's open–close window.
+func (r *Repo) ItemTimingOnly(ctx context.Context, productIDs, venueIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if r.pool == nil {
+		return nil, fmt.Errorf("checkout: database not configured")
+	}
+	if len(productIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx,
+		`select id, coalesce(timing_only_mode, false) from catalog.products where id = any($1)`, productIDs)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id string
+		var timed bool
+		if err := rows.Scan(&id, &timed); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if timed {
+			out[id] = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	dishRows, err := r.pool.Query(ctx,
+		`select venue_id, dish_id, coalesce(timing_only_mode, false)
+		   from directory.menus
+		  where dish_id = any($1) and ($2::text[] is null or venue_id = any($2))`,
+		productIDs, venueIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer dishRows.Close()
+	for dishRows.Next() {
+		var venueID, dishID string
+		var timed bool
+		if err := dishRows.Scan(&venueID, &dishID, &timed); err != nil {
+			return nil, err
+		}
+		if timed {
+			out[venueID+"/"+dishID] = true
+		}
+	}
+	return out, dishRows.Err()
+}
 // the three columns that decide whether the shop may take an order at all: its published flag, its
 // approval verdict and the seller's manual pause. A store with no owning seller is not returned (it
 // cannot be paid out).

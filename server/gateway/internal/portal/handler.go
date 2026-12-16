@@ -505,19 +505,21 @@ const sessionsNew = ""
 // absoluteExpires is the family's hard cap — set to now+RefreshAbsoluteTTL on login and preserved
 // on every rotation so the cap never grows. ipHash/uaHash are one-way fingerprints, never raw PII.
 func (h *Handler) issue(r *http.Request, user PortalUser, familyID, refreshRaw, refreshHash string, refreshExpires, absoluteExpires time.Time, ipHash, uaHash string) (tokenDTO, error) {
-	// A district admin carries its 0130 vertical scope in the token so every context can enforce it
-	// without a DB round-trip. A missing roster row leaves Scoped=false (full access, legacy).
+	// A regional admin carries its vertical scope in the token so every context can enforce it
+	// without a DB round-trip. The flags now live on admins.portal_users (0234), so every admin
+	// tier — not only DISTRICT_ADMIN — is narrowed the same way. A legacy row with all flags
+	// true remains unrestricted.
 	var vertical VerticalScope
-	if user.Role == auth.RoleDistrictAdmin {
-		mart, food, pharma, scoped, err := h.repo.DistrictVerticalScope(r.Context(), user.Email, user.DistrictCode)
-		if err != nil {
-			return tokenDTO{}, err
+	if auth.IsAdminRole(user.Role) && user.Role != auth.RoleSuperAdmin {
+		vertical = VerticalScope{
+			Scoped: true, Mart: user.MartAccess, Food: user.FoodAccess, Pharma: user.PharmaAccess,
 		}
-		vertical = VerticalScope{Scoped: scoped, Mart: mart, Food: food, Pharma: pharma}
 	}
 	access, _, _, err := h.minter.MintAccessWithGrant(user.UserID, user.Role, user.SellerID, user.DistrictCode, user.StateCode, user.SubRole, user.MustChange, vertical, Grant{
 		Capabilities:    user.Capabilities,
 		ScopeDistricts:  user.ScopeDistricts,
+		ScopeJillas:     user.ScopeJillas,
+		ScopeZones:      user.ScopeZones,
 		ParentUserID:    user.ParentUserID,
 		DelegationFlags: user.DelegationFlags,
 		GrantVersion:    user.GrantVersion,
@@ -1185,13 +1187,28 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "password_change_failed", "could not change password")
 		return
 	}
-	// Every other session is invalidated; the current access token is denylisted as well.
+	// Every other session is invalidated; the current access token is denylisted as well, and the
+	// tokens_valid_after cut-off rejects every access token minted before now on any device.
 	_ = h.repo.RevokeUserSessions(r.Context(), user.UserID)
+	h.markSessionCutoff(r, user.UserID)
 	if jti := auth.Jti(r.Context()); jti != "" {
 		h.cache.Set(r.Context(), cache.PortalDeny(jti), "1", cache.TTLPortalDeny)
 	}
 	h.record(r, "PORTAL_PASSWORD_CHANGE", user.UserID, user.Role, shortHash(clientIP(r)), "success")
 	httpx.JSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// markSessionCutoff persists tokens_valid_after and mirrors it in Valkey so every instance rejects
+// any access token minted before the change immediately.
+func (h *Handler) markSessionCutoff(r *http.Request, userID string) {
+	cutoff, err := h.repo.BumpTokensValidAfter(r.Context(), userID)
+	if err != nil {
+		cutoff = time.Now()
+	}
+	if h.cache != nil {
+		h.cache.Set(r.Context(), cache.PortalSessionCutoff(userID),
+			fmt.Sprintf("%d", cutoff.UTC().Unix()), cache.TTLPortalCutoff)
+	}
 }
 
 // changeEmail rotates the sign-in email for the signed-in portal account. It re-verifies the current
@@ -1259,6 +1276,7 @@ func (h *Handler) changeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = h.repo.RevokeUserSessions(r.Context(), user.UserID)
+	h.markSessionCutoff(r, user.UserID)
 	if jti := auth.Jti(r.Context()); jti != "" {
 		h.cache.Set(r.Context(), cache.PortalDeny(jti), "1", cache.TTLPortalDeny)
 	}

@@ -633,6 +633,15 @@ export async function hydrateFromGateway(): Promise<boolean> {
         ...(Array.isArray(m["attributeOptionIds"])
           ? { attributeOptionIds: (m["attributeOptionIds"] as unknown[]).map((v) => str(v)) }
           : {}),
+        ...(Array.isArray(m["availabilitySlots"])
+          ? {
+              availabilitySlots: (m["availabilitySlots"] as Record<string, unknown>[]).map((s) => ({
+                start: str(s["start"]),
+                end: str(s["end"]),
+              })),
+            }
+          : {}),
+        ...(typeof m["timingOnlyMode"] === "boolean" ? { timingOnlyMode: m["timingOnlyMode"] } : {}),
         sellerId: m["sellerId"] ? str(m["sellerId"]) : undefined,
         status: str(m["status"], "DRAFT") as MenuItemRecord["status"],
       }),

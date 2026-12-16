@@ -154,6 +154,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/admin/delivery/orders/{orderId}/payout-mode", h.updatePayoutMode)
 		g.Post("/admin/delivery/orders/{orderId}/manual-fare", h.recordManualFare)
 		g.Get("/admin/delivery/payouts", h.adminPayouts)
+		g.Get("/admin/delivery/tips", h.adminTips)
 	})
 	// Money settlement: district admins are scoped to their own district; super admins may settle
 	// anywhere. This is a recorded "Mark Paid" action, never an automatic Razorpay transfer.
@@ -983,7 +984,7 @@ func (h *Handler) DispatchOrder(ctx context.Context, req contracts.DeliveryDispa
 	if strings.TrimSpace(req.CustomerOrderID) == "" || strings.TrimSpace(req.StoreID) == "" {
 		return false, fmt.Errorf("%w: customer order and store are required", ErrConflict)
 	}
-	existing, err := h.repo.HasCustomerOrder(ctx, req.CustomerOrderID)
+	existing, err := h.repo.HasCustomerOrder(ctx, req.CustomerOrderID, req.StoreID)
 	if err != nil {
 		return false, err
 	}

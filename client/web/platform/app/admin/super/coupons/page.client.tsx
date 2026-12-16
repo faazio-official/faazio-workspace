@@ -38,6 +38,8 @@ function SuperCoupons() {
   const [valuePercent, setValuePercent] = useState("15");
   const [maxDiscount, setMaxDiscount] = useState("300");
   const [validTill, setValidTill] = useState("");
+  const [perUserLimit, setPerUserLimit] = useState("1");
+  const [maxTotalUses, setMaxTotalUses] = useState("");
 
   const percent = Number(valuePercent);
   const valid = code.trim().length >= 4 && percent > 0 && percent <= 50 && validTill !== "";
@@ -116,6 +118,30 @@ function SuperCoupons() {
               onChange={(e) => setValidTill(e.target.value)}
             />
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="g-per-user">Per-customer limit</Label>
+            <Input
+              id="g-per-user"
+              type="number"
+              min={1}
+              className="num"
+              value={perUserLimit}
+              onChange={(e) => setPerUserLimit(e.target.value)}
+              placeholder="1"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="g-total">Total uses (blank = unlimited)</Label>
+            <Input
+              id="g-total"
+              type="number"
+              min={1}
+              className="num"
+              value={maxTotalUses}
+              onChange={(e) => setMaxTotalUses(e.target.value)}
+              placeholder="Unlimited"
+            />
+          </div>
         </div>
         <div className="mt-4 flex items-center justify-end gap-1.5">
           <ComponentHelp id="issue-coupon-button" label="About issuing a coupon" />
@@ -131,6 +157,8 @@ function SuperCoupons() {
                 maxDiscountPaisa: parseRupeesToPaisa(maxDiscount),
                 validTill: new Date(validTill).toISOString(),
                 active: true,
+                perUserLimit: Math.max(1, Number(perUserLimit) || 1),
+                maxTotalUses: maxTotalUses.trim() ? Math.max(1, Number(maxTotalUses) || 1) : null,
               });
               setCode("");
               toast.success("Global coupon issued");

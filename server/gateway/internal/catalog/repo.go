@@ -1729,12 +1729,21 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 	galleryKeys := normalizeGalleryKeys(e.GalleryKeys)
 	// A seller may skip the Tamil field; the name then gets a deterministic
 	// transliteration so Tamil shoppers and voice search still see it (same rule
-	// the live /transliterate typeahead uses).
+	// the live /transliterate typeahead uses). Every other translated language is
+	// filled from the same pass, so a blank field never leaves a blank language.
 	nameTA := strings.TrimSpace(e.NameTA)
+	translations := mergeTranslations(e.Translations, name, nameTA)
+	if nameTA == "" {
+		nameTA = translations["ta"]["name"]
+	}
 	if nameTA == "" {
 		nameTA = translit.Tamil(name)
 	}
 	descTA := strings.TrimSpace(e.DescTA)
+	translationsJSON, _ := json.Marshal(translations)
+	if len(translations) == 0 {
+		translationsJSON = []byte("{}")
+	}
 
 	// One row per pack/option. A single-item payload (no `options` array) keeps the product-level
 	// pack fields, so the existing single-pack callers stay byte-compatible.
@@ -1811,11 +1820,13 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			   emoji, image_url, image_key, image_asset_id, desc_text, unit, store_id, is_prescription,
 			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
 			   mrp_paisa, pack_type, net_qty, net_unit, gallery_keys,
-			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock, availability_slots, submitted_at)
+			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock, availability_slots,
+			   translations, submitted_at)
 			values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
 			        $7, $8, $9, $10, $11, $12, $13, $14,
 			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
-			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30::jsonb, now())`,
+			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30::jsonb,
+			        $31::jsonb, now())`,
 			row.rowID, app, category, name,
 			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), row.pricePaisa,
 			strings.TrimSpace(e.Emoji), imageURLForWrite(r.cdnBase, e.ImageURL, deref(e.ImageKey)), e.ImageKey, e.ImageAssetID,
@@ -1824,7 +1835,8 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			row.mrpRupees*100, nullIfEmpty(row.pack.PackType), row.pack.NetQty,
 			nullIfEmpty(row.pack.NetUnit), galleryKeys,
 			nullIfEmpty(groupID), nullIfEmpty(row.pack.Label), row.order,
-			translit.Aliases(name, nameTA), row.inStock, slotsJSON(e.AvailabilitySlots)); err != nil {
+			translit.Aliases(name, nameTA), row.inStock, slotsJSON(e.AvailabilitySlots),
+			string(translationsJSON)); err != nil {
 			return SellerProduct{}, false, err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -2040,7 +2052,8 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			taxonomyPtr = &taxonomyID
 		}
 		// An empty submitted Tamil name is filled from the English one; a missing
-		// field (nil) leaves the stored spelling alone.
+		// field (nil) leaves the stored spelling alone. Every other language with no
+		// authored text is filled from the same transliteration pass.
 		submitTA := trimPtr(e.NameTA)
 		nameTA := submitTA
 		if submitTA != nil && *submitTA == "" {
@@ -2074,18 +2087,18 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, err
 		}
 	}
-	if len(e.Translations) > 0 {
-		// The seller authored the same name in all five languages: one jsonb write per save, and the
-		// 0214 trigger copies each language with no name_<lang> column into it.
-		payload, err := json.Marshal(e.Translations)
-		if err != nil {
-			return SellerProduct{}, false, err
-		}
-		if _, err := tx.Exec(ctx, `
-			update catalog.products
-			   set translations = $2::jsonb
-			 where id = $1`, id, payload); err != nil {
-			return SellerProduct{}, false, err
+	if e.Translations != nil || e.Name != nil || e.NameTA != nil {
+		// The seller authored the same name in all five languages (or changed the English
+		// name): one jsonb write per save, with any blank language filled from the
+		// deterministic transliteration so no language column stays behind.
+		merged := mergeTranslations(e.Translations, newName, deref(trimPtr(e.NameTA)))
+		if payload, err := json.Marshal(merged); err == nil && len(merged) > 0 {
+			if _, err := tx.Exec(ctx, `
+				update catalog.products
+				   set translations = $2::jsonb
+				 where id = $1`, id, payload); err != nil {
+				return SellerProduct{}, false, err
+			}
 		}
 	}
 	if e.Mrp != nil {
@@ -2893,4 +2906,224 @@ func (r *Repo) SetAdminOverride(ctx context.Context, id string, disabled bool, r
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// SellerCombo is one seller-created bundle (catalog.seller_combos, 0223/0224).
+type SellerCombo struct {
+	ComboID        string                       `json:"comboId"`
+	SellerID       string                       `json:"sellerId"`
+	StoreID        string                       `json:"storeId"`
+	StoreName      string                       `json:"storeName,omitempty"`
+	SellerName     string                       `json:"sellerName,omitempty"`
+	Name           string                       `json:"name"`
+	Translations   map[string]map[string]string `json:"translations,omitempty"`
+	ItemIDs        []string                     `json:"itemIds"`
+	ComboPricePaisa int64                       `json:"comboPricePaisa"`
+	ViewsCount     int64                        `json:"viewsCount"`
+	OrdersCount    int64                        `json:"ordersCount"`
+	ConversionPct  float64                      `json:"conversionPct"`
+	Active         bool                         `json:"active"`
+	CreatedAt      string                       `json:"createdAt,omitempty"`
+}
+
+const comboSelect = `
+select c.combo_id, c.seller_id, c.store_id, coalesce(st.name, ''), coalesce(sl.owner_name, ''),
+       c.name, c.translations, c.item_ids, c.combo_price_paisa, c.views_count, c.orders_count,
+       c.active, c.created_at
+  from catalog.seller_combos c
+  left join directory.stores st on st.id = c.store_id
+  left join sellers.sellers sl on sl.seller_id = c.seller_id`
+
+func scanCombo(row pgx.Row) (SellerCombo, error) {
+	var c SellerCombo
+	var raw []byte
+	var created time.Time
+	if err := row.Scan(&c.ComboID, &c.SellerID, &c.StoreID, &c.StoreName, &c.SellerName,
+		&c.Name, &raw, &c.ItemIDs, &c.ComboPricePaisa, &c.ViewsCount, &c.OrdersCount,
+		&c.Active, &created); err != nil {
+		return SellerCombo{}, err
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &c.Translations)
+	}
+	if c.ViewsCount > 0 {
+		c.ConversionPct = float64(c.OrdersCount) * 100 / float64(c.ViewsCount)
+	}
+	c.CreatedAt = created.UTC().Format(time.RFC3339)
+	return c, nil
+}
+
+func scanCombos(rows pgx.Rows) ([]SellerCombo, error) {
+	out := []SellerCombo{}
+	for rows.Next() {
+		c, err := scanCombo(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// SellerCombos lists a seller's own combos (or a district's combos for a district admin).
+func (r *Repo) SellerCombos(ctx context.Context, sellerID, district string) ([]SellerCombo, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	rows, err := r.pool.Query(ctx, comboSelect+`
+		where ($1 = '' or c.seller_id = $1)
+		  and ($2 = '' or exists (
+		         select 1 from sellers.sellers se
+		          where se.seller_id = c.seller_id and se.district_code = $2))
+		order by c.created_at desc`, sellerID, district)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanCombos(rows)
+}
+
+// AdminCombos lists every seller combo (scoped by district/state) with its conversion rate.
+func (r *Repo) AdminCombos(ctx context.Context, district, state string, limit int) ([]SellerCombo, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("catalog: database not configured")
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := r.pool.Query(ctx, comboSelect+`
+		where ($1 = '' or exists (
+		         select 1 from sellers.sellers se
+		          where se.seller_id = c.seller_id and se.district_code = $1))
+		  and ($2 = '' or exists (
+		         select 1 from sellers.sellers se
+		          where se.seller_id = c.seller_id and se.state_code = $2))
+		order by c.orders_count desc, c.views_count desc
+		limit $3`, district, state, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanCombos(rows)
+}
+
+// UpsertCombo creates or updates a seller's combo, validating that its store belongs to the
+// seller (or district admin scope) and that it bundles at least two items.
+func (r *Repo) UpsertCombo(ctx context.Context, sellerID, district, comboID, storeID, name string,
+	translations map[string]map[string]string, itemIDs []string, pricePaisa int64, active bool) (SellerCombo, bool, error) {
+	if r.pool == nil {
+		return SellerCombo{}, false, fmt.Errorf("catalog: database not configured")
+	}
+	if strings.TrimSpace(name) == "" || len(itemIDs) < 2 || pricePaisa <= 0 {
+		return SellerCombo{}, false, fmt.Errorf("catalog: combo needs a name, 2+ items and a price")
+	}
+	if comboID == "" {
+		b := make([]byte, 8)
+		_, _ = rand.Read(b)
+		comboID = "cmb-" + hex.EncodeToString(b)
+	}
+	if translations == nil {
+		translations = mergeTranslations(nil, name, "")
+	}
+	raw, _ := json.Marshal(translations)
+	var outID string
+	err := r.pool.QueryRow(ctx, `
+		insert into catalog.seller_combos
+		  (combo_id, seller_id, store_id, name, translations, item_ids, combo_price_paisa, active)
+		select $1, $2, $3, $4, $5::jsonb, $6, $7, $8
+		 where ($2 = '' or exists (
+		        select 1 from directory.stores st
+		         where st.id = $3 and st.seller_id = $2
+		           and ($9 = '' or exists (
+		                select 1 from sellers.sellers se
+		                 where se.seller_id = $2 and se.district_code = $9))))
+		on conflict (combo_id) do update
+		   set name = excluded.name, translations = excluded.translations,
+		       item_ids = excluded.item_ids, combo_price_paisa = excluded.combo_price_paisa,
+		       active = excluded.active
+		 where ($2 = '' or catalog.seller_combos.seller_id = $2)
+		returning combo_id`,
+		comboID, sellerID, storeID, name, string(raw), itemIDs, pricePaisa, active, district).
+		Scan(&outID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SellerCombo{}, false, nil
+	}
+	if err != nil {
+		return SellerCombo{}, false, err
+	}
+	c, err := scanCombo(r.pool.QueryRow(ctx, comboSelect+` where c.combo_id = $1`, outID))
+	if err != nil {
+		return SellerCombo{}, false, err
+	}
+	return c, true, nil
+}
+
+// DeleteCombo removes a seller's combo inside its own scope.
+func (r *Repo) DeleteCombo(ctx context.Context, sellerID, district, comboID string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("catalog: database not configured")
+	}
+	tag, err := r.pool.Exec(ctx, `
+		delete from catalog.seller_combos c
+		 where c.combo_id = $1
+		   and ($2 = '' or c.seller_id = $2)
+		   and ($3 = '' or exists (
+		        select 1 from sellers.sellers se
+		         where se.seller_id = c.seller_id and se.district_code = $3))`,
+		comboID, sellerID, district)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// IncrementComboViews bumps the view counter when a combo is shown on its store card.
+func (r *Repo) IncrementComboViews(ctx context.Context, comboID string) error {
+	if r.pool == nil || comboID == "" {
+		return nil
+	}
+	_, err := r.pool.Exec(ctx,
+		`update catalog.seller_combos set views_count = views_count + 1 where combo_id = $1`, comboID)
+	return err
+}
+
+// IncrementComboOrders bumps the order counter when a combo is ordered at checkout.
+func (r *Repo) IncrementComboOrders(ctx context.Context, comboID string) error {
+	if r.pool == nil || comboID == "" {
+		return nil
+	}
+	_, err := r.pool.Exec(ctx,
+		`update catalog.seller_combos set orders_count = orders_count + 1 where combo_id = $1`, comboID)
+	return err
+}
+
+// mergeTranslations combines the seller's authored language map with the deterministic
+// transliteration of the English name, so a blank ta/kn/hi/ml field is always populated.
+func mergeTranslations(in map[string]map[string]string, name, nameTA string) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for lang, v := range in {
+		cp := map[string]string{}
+		for k, s := range v {
+			cp[k] = s
+		}
+		out[lang] = cp
+	}
+	if strings.TrimSpace(nameTA) != "" {
+		if out["ta"] == nil {
+			out["ta"] = map[string]string{}
+		}
+		if strings.TrimSpace(out["ta"]["name"]) == "" {
+			out["ta"]["name"] = strings.TrimSpace(nameTA)
+		}
+	}
+	all := translit.TransliterateAll(name)
+	for _, lang := range []string{"ta", "kn", "hi", "ml"} {
+		if out[lang] == nil {
+			out[lang] = map[string]string{}
+		}
+		if strings.TrimSpace(out[lang]["name"]) == "" && all[lang].Text != "" {
+			out[lang]["name"] = all[lang].Text
+		}
+	}
+	return out
 }

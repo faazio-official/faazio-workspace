@@ -103,7 +103,8 @@ func (m *Minter) MintAccessWithGrant(userID, role, sellerID, districtCode, state
 		claimsMap["food_access"] = vertical.Food
 		claimsMap["pharma_access"] = vertical.Pharma
 	}
-	if len(grant.Capabilities) > 0 || len(grant.ScopeDistricts) > 0 || grant.ParentUserID != "" ||
+	if len(grant.Capabilities) > 0 || len(grant.ScopeDistricts) > 0 || len(grant.ScopeJillas) > 0 ||
+		len(grant.ScopeZones) > 0 || grant.ParentUserID != "" ||
 		grant.GrantVersion > 0 || grant.GrantExpiresAt != nil || len(grant.DelegationFlags) > 0 {
 		// Mint only non-empty grant keys: an absent key means "role baseline" to the verifier, so a
 		// partially-filled grant can never look like a full one.
@@ -112,6 +113,12 @@ func (m *Minter) MintAccessWithGrant(userID, role, sellerID, districtCode, state
 		}
 		if len(grant.ScopeDistricts) > 0 {
 			claimsMap["scope_districts"] = grant.ScopeDistricts
+		}
+		if len(grant.ScopeJillas) > 0 {
+			claimsMap["scope_jillas"] = grant.ScopeJillas
+		}
+		if len(grant.ScopeZones) > 0 {
+			claimsMap["scope_zones"] = grant.ScopeZones
 		}
 		if grant.ParentUserID != "" {
 			claimsMap["parent_user_id"] = grant.ParentUserID

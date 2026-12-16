@@ -1782,6 +1782,45 @@ export function useStreakAchievers(
   );
 }
 
+/** One customer's User 360 (GET /admin/users/{id}/360): metrics, loyalty, keywords and ledger. */
+export function useUser360(userId: string | null): {
+  data: api.User360 | null;
+  loading: boolean;
+  error: string | null;
+  reload: () => void;
+} {
+  const [data, setData] = useState<api.User360 | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  useEffect(() => {
+    if (!userId || !remoteConfigured()) {
+      setData(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api
+      .fetchUser360(userId)
+      .then((view) => {
+        if (!cancelled) setData(view);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load the customer");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, version]);
+  return { data, loading, error, reload };
+}
+
 /** Half-filled "Sell with us" forms mirrored from the app, most recently touched first. */
 export function useSellerDrafts(enabled = true): LiveRead<SellerDraftRecord[]> {
   return useLiveJson<SellerDraftRecord[]>(

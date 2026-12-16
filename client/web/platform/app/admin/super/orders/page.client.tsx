@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { KpiStrip } from "@/components/patterns/KpiCard";
@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime, formatINR, formatNumber } from "@/lib/format";
 import { useAdminOrders, useStates } from "@/lib/api/hooks";
+import { hierarchyGeo, type HierarchyGeo } from "@/lib/api/hierarchy";
 import type { OrderStatus } from "@/data/types";
 
 const STATUSES: (OrderStatus | "ALL")[] = [
@@ -56,6 +57,54 @@ function SuperOrders() {
   const [sellerId, setSellerId] = useState("");
   const [status, setStatus] = useState<OrderStatus | "ALL">("ALL");
   const [stateCode, setStateCode] = useState("ALL");
+  const [jillaCode, setJillaCode] = useState("ALL");
+  const [districtCode, setDistrictCode] = useState("ALL");
+  const [zoneCode, setZoneCode] = useState("ALL");
+  const [paymentMode, setPaymentMode] = useState<"ALL" | "UPI" | "COD_CASH" | "COD_UPI">("ALL");
+  const [geo, setGeo] = useState<HierarchyGeo | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    hierarchyGeo()
+      .then((res) => {
+        if (active) setGeo(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const jillaOptions = useMemo(() => {
+    const rows = geo?.districts ?? [];
+    return Array.from(
+      new Set(
+        rows
+          .filter((d) => stateCode === "ALL" || d.stateCode === stateCode)
+          .map((d) => d.jillaCode ?? "")
+          .filter(Boolean),
+      ),
+    ).sort();
+  }, [geo, stateCode]);
+  const districtOptions = useMemo(() => {
+    const rows = geo?.districts ?? [];
+    return rows
+      .filter((d) => stateCode === "ALL" || d.stateCode === stateCode)
+      .filter((d) => jillaCode === "ALL" || d.jillaCode === jillaCode)
+      .sort((a, b) => a.districtName.localeCompare(b.districtName));
+  }, [geo, stateCode, jillaCode]);
+  const zoneOptions = useMemo(() => {
+    const rows = geo?.districts ?? [];
+    return Array.from(
+      new Set(
+        rows
+          .filter((d) => districtCode === "ALL" || d.districtCode === districtCode)
+          .filter((d) => jillaCode === "ALL" || d.jillaCode === jillaCode)
+          .map((d) => d.zoneCode ?? "")
+          .filter(Boolean),
+      ),
+    ).sort();
+  }, [geo, districtCode, jillaCode]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(search.trim()), 300);
@@ -67,6 +116,10 @@ function SuperOrders() {
     ...(sellerId.trim() ? { sellerId: sellerId.trim() } : {}),
     ...(status !== "ALL" ? { status } : {}),
     ...(stateCode !== "ALL" ? { stateCode } : {}),
+    ...(jillaCode !== "ALL" ? { jillaCode } : {}),
+    ...(districtCode !== "ALL" ? { districtCode } : {}),
+    ...(zoneCode !== "ALL" ? { zoneCode } : {}),
+    ...(paymentMode !== "ALL" ? { paymentMode } : {}),
   });
 
   // Full state list (not derived from the filtered rows) so the dropdown stays stable while filtering.
@@ -116,8 +169,24 @@ function SuperOrders() {
               onClick={() => setStatus(option)}
             />
           ))}
-          <div className="ml-auto flex items-center gap-1.5">
-            <Select value={stateCode} onValueChange={setStateCode}>
+          {(["ALL", "UPI", "COD_CASH", "COD_UPI"] as const).map((mode) => (
+            <FilterChip
+              key={mode}
+              label={mode === "ALL" ? "All payments" : mode === "UPI" ? "GPay/UPI" : mode === "COD_CASH" ? "COD Cash" : "COD GPay"}
+              active={paymentMode === mode}
+              onClick={() => setPaymentMode(mode)}
+            />
+          ))}
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <Select
+              value={stateCode}
+              onValueChange={(v) => {
+                setStateCode(v);
+                setJillaCode("ALL");
+                setDistrictCode("ALL");
+                setZoneCode("ALL");
+              }}
+            >
               <SelectTrigger className="h-9 w-32">
                 <SelectValue placeholder="State" />
               </SelectTrigger>
@@ -130,7 +199,59 @@ function SuperOrders() {
                 ))}
               </SelectContent>
             </Select>
-            <ComponentHelp id="orders-state-filter" label="About the state filter" />
+            <Select
+              value={jillaCode}
+              onValueChange={(v) => {
+                setJillaCode(v);
+                setDistrictCode("ALL");
+                setZoneCode("ALL");
+              }}
+            >
+              <SelectTrigger className="h-9 w-32">
+                <SelectValue placeholder="Jilla" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All jillas</SelectItem>
+                {jillaOptions.map((j) => (
+                  <SelectItem key={j} value={j}>
+                    {j}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={districtCode}
+              onValueChange={(v) => {
+                setDistrictCode(v);
+                setZoneCode("ALL");
+              }}
+            >
+              <SelectTrigger className="h-9 w-40">
+                <SelectValue placeholder="District" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All districts</SelectItem>
+                {districtOptions.map((d) => (
+                  <SelectItem key={d.districtCode} value={d.districtCode}>
+                    {d.districtCode} · {d.districtName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={zoneCode} onValueChange={setZoneCode}>
+              <SelectTrigger className="h-9 w-32">
+                <SelectValue placeholder="Zone" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All zones</SelectItem>
+                {zoneOptions.map((z) => (
+                  <SelectItem key={z} value={z}>
+                    {z}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <ComponentHelp id="orders-state-filter" label="About the region filter" />
           </div>
         </div>
         <DataShell
@@ -156,6 +277,9 @@ function SuperOrders() {
                 <TableHead>Sector</TableHead>
                 <TableHead className="text-right">Items</TableHead>
                 <TableHead className="text-right">Value</TableHead>
+                <TableHead>Payment</TableHead>
+                <TableHead className="text-right">Tip</TableHead>
+                <TableHead className="text-right">Splits</TableHead>
                 <TableHead>Placed</TableHead>
                 <TableHead>SLA due</TableHead>
                 <TableHead>Status</TableHead>
@@ -182,6 +306,27 @@ function SuperOrders() {
                   </TableCell>
                   <TableCell className="num text-right">{order.itemsCount}</TableCell>
                   <TableCell className="num text-right">{formatINR(order.amountPaisa)}</TableCell>
+                  <TableCell className="text-[12px]">
+                    {order.paymentMode === "COD_CASH"
+                      ? "COD Cash"
+                      : order.paymentMode === "COD_UPI"
+                        ? "COD GPay"
+                        : order.paymentMode === "UPI"
+                          ? "GPay/UPI"
+                          : "—"}
+                  </TableCell>
+                  <TableCell className="num text-right text-[12px]">
+                    {order.tipPaisa ? formatINR(order.tipPaisa) : "—"}
+                  </TableCell>
+                  <TableCell className="num text-right text-[12px]">
+                    {order.splitCount && order.splitCount > 1 ? (
+                      <span title={(order.splits ?? []).map((s) => `${s.storeName || s.storeId} · ${s.status}`).join("\n")}>
+                        {order.splitCount} pickups
+                      </span>
+                    ) : (
+                      "1"
+                    )}
+                  </TableCell>
                   <TableCell className="num text-[12px]">{formatDateTime(order.placedAt)}</TableCell>
                   <TableCell className="num text-[12px]">{formatDateTime(order.slaDueAt)}</TableCell>
                   <TableCell>

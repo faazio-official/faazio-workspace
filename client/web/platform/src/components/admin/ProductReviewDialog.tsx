@@ -23,8 +23,11 @@ import { ImageUploader } from "@/components/patterns/ImageUploader";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
 import {
   fetchProductDetail,
+  fetchProductStats,
   saveProductDetail,
+  setAdminProductOverride,
   setProductStatusNow,
+  type ProductStats,
   type SellerProductRow,
 } from "@/lib/api";
 import { useCategoryTree } from "@/lib/api/hooks";
@@ -84,6 +87,11 @@ export function ProductReviewDialog({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<Decision | null>(null);
   const [showErrors, setShowErrors] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [lockReason, setLockReason] = useState("");
+  const [lockBusy, setLockBusy] = useState(false);
+  const [period, setPeriod] = useState<"day" | "week" | "month" | "year">("month");
+  const [stats, setStats] = useState<ProductStats | null>(null);
 
   const packIds = useRef<(string | undefined)[]>([]);
   const prevRows = useRef<PackRowValue[]>([]);
@@ -115,6 +123,8 @@ export function ProductReviewDialog({
         setPacks(group);
         setName(product.name);
         setNameTa(product.nameTa ?? "");
+        setLocked(product.adminLockedDisabled === true);
+        setLockReason(product.adminLockReason ?? "");
         setDescription(product.description ?? "");
         setDescriptionTa(product.descriptionTa ?? "");
         setImage(product.imageKey ? `r2:${product.imageKey}` : product.imageUrl || null);
@@ -136,6 +146,24 @@ export function ProductReviewDialog({
       cancelled = true;
     };
   }, [productId]);
+
+  useEffect(() => {
+    if (!productId) {
+      setStats(null);
+      return;
+    }
+    let cancelled = false;
+    fetchProductStats(productId, period)
+      .then((res) => {
+        if (!cancelled) setStats(res);
+      })
+      .catch(() => {
+        if (!cancelled) setStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, period]);
 
   function changeRows(next: PackRowValue[]) {
     const prev = prevRows.current;
@@ -410,6 +438,90 @@ export function ProductReviewDialog({
                   );
                 })}
               </div>
+            </div>
+
+            <div className="rounded-lg border border-border px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[12.5px] font-medium">Sales &amp; offer usage</p>
+                <div className="flex items-center gap-1">
+                  {(["day", "week", "month", "year"] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setPeriod(p)}
+                      className={
+                        period === p
+                          ? "rounded-md bg-foreground px-2 py-0.5 text-[11px] font-medium text-background"
+                          : "rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground"
+                      }
+                    >
+                      {p === "day" ? "Daily" : p === "week" ? "Weekly" : p === "month" ? "Monthly" : "Yearly"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Sold</p>
+                  <p className="num text-[18px] font-medium">{stats?.soldCount ?? 0}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Revenue</p>
+                  <p className="num text-[18px] font-medium">
+                    {formatINR(stats?.revenuePaisa ?? 0, { compact: true })}
+                  </p>
+                </div>
+              </div>
+              {(stats?.byOffer ?? []).length > 0 ? (
+                <ul className="mt-2 space-y-1 border-t border-border pt-2">
+                  {stats!.byOffer.map((offer) => (
+                    <li key={offer.couponCode} className="flex justify-between text-[11.5px]">
+                      <span className="truncate pr-2">{offer.couponCode || "No offer"}</span>
+                      <span className="num text-muted-foreground">{offer.sold} sold</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+
+            <div className="rounded-lg border border-border px-3 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[12.5px] font-medium">Super Admin item lock</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Disables this listing platform-wide; the seller cannot re-enable it.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant={locked ? "destructive" : "outline"}
+                  disabled={lockBusy}
+                  onClick={() => {
+                    const next = !locked;
+                    setLockBusy(true);
+                    setAdminProductOverride(base.productId, next, lockReason)
+                      .then(() => {
+                        setLocked(next);
+                        toast.success(next ? "Item locked" : "Item unlocked");
+                      })
+                      .catch((err) => toast.error(err instanceof Error ? err.message : "Could not update the lock"))
+                      .finally(() => setLockBusy(false));
+                  }}
+                >
+                  {lockBusy ? "Saving…" : locked ? "Unlock item" : "Lock item"}
+                </Button>
+              </div>
+              <Input
+                value={lockReason}
+                onChange={(e) => setLockReason(e.target.value)}
+                placeholder="Lock reason (optional)"
+                className="mt-2 h-8 text-[12px]"
+              />
+              {locked ? (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {lockReason || "Locked by an administrator"}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-2">

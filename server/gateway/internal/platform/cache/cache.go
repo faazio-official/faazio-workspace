@@ -338,6 +338,13 @@ func PortalLoginEmail(emailHash string) string {
 // remaining lifetime, so the key never outlives the token it blocks.
 func PortalDeny(jti string) string { return "faazio:v1:auth:deny:" + jti }
 
+// PortalSessionCutoff is the per-login tokens_valid_after cut-off (unix seconds). A password change
+// writes it, and every verifier rejects an access token whose iat is older — including tokens
+// already handed out on another browser or device.
+func PortalSessionCutoff(userID string) string {
+	return "faazio:v1:auth:cutoff:" + userID
+}
+
 // QueryKey hashes a caller's query shape (a filter, a page parameter, an admin's scope) into one
 // short key segment. The reads below are PII-bearing or auth-scoped, so the key has to distinguish
 // every caller-visible variant without ever carrying a raw identifier or filter value.
@@ -545,6 +552,9 @@ const (
 
 	TTLPortalLoginWindow = 60 * time.Second
 	TTLPortalDeny        = 15 * time.Minute
+	// TTLPortalCutoff keeps the tokens_valid_after marker for a full day (an access token lives
+	// 15 minutes; the day window means a password change still stops a stale device).
+	TTLPortalCutoff = 24 * time.Hour
 
 	// Console read-through TTLs (egress cut). Each bounds how stale a console board may be if a
 	// write's purge is missed (a background worker, a crashed request); a normal write purges the

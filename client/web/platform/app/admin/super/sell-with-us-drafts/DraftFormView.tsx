@@ -21,6 +21,7 @@ function answeredCount(d: SellerDraftDetails): { answered: number; total: number
     d.shopPhone,
     d.contactEmail,
     d.shopAddress,
+    d.businessAddress,
     d.category,
     d.pinned ? "pinned" : "",
     photos.shop === "captured" ? "captured" : "",
@@ -206,11 +207,23 @@ export function DraftFormView({ draft }: { draft: SellerDraftRecord }) {
             mono
           />
           <Field label="Shop name" value={d.shopName} />
-          <Field
-            label="Shop number"
-            value={d.shopPhone}
-            mono
-          />
+          <div>
+            <dt className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.09em] text-statement-muted">
+              Shop number
+              {d.shopPhoneSameAsOwner ? (
+                <span className="rounded-full border border-statement-rule px-1.5 py-0.5 text-[9px] normal-case tracking-normal text-statement-foreground">
+                  Same as owner
+                </span>
+              ) : null}
+            </dt>
+            <dd
+              className={`mt-0.5 border-b border-statement-rule pb-1.5 text-[13px] leading-5 ${
+                d.shopPhone?.trim() ? "font-medium tabular-nums tracking-wide text-statement-foreground" : "italic text-statement-muted"
+              }`}
+            >
+              {d.shopPhone?.trim() || "Not answered"}
+            </dd>
+          </div>
           <Field label="Contact email" value={d.contactEmail} />
           <Field
             label="Category"
@@ -257,6 +270,7 @@ export function DraftFormView({ draft }: { draft: SellerDraftRecord }) {
             />
           ) : null}
           <Field label="Shop address" value={d.shopAddress} wide />
+          <Field label="Business address" value={d.businessAddress} wide />
         </dl>
 
         <div className="mt-3 space-y-1">

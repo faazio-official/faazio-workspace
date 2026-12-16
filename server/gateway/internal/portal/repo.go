@@ -62,12 +62,18 @@ type PortalUser struct {
 	// canManageSubAdmins / canManageDistrictRecord switches on a DISTRICT_ADMIN.
 	Capabilities    []string
 	ScopeDistricts  []string
+	ScopeJillas     []string
+	ScopeZones      []string
 	ParentUserID    string
 	DelegationFlags map[string]bool
 	GrantVersion    int
 	GrantExpiresAt  *time.Time
 	GrantLimits     map[string]any
 	GrantedBy       string
+	Phone           string
+	MartAccess      bool
+	FoodAccess      bool
+	PharmaAccess    bool
 
 	// Seller identity joined for the superadmin credentials board only (the List/ListDeleted reads).
 	// Empty for a login with no seller_id (district/super admins) and for a seller row that is gone.
@@ -111,6 +117,8 @@ type UnprovisionedSeller struct {
 type Grant struct {
 	Capabilities    []string
 	ScopeDistricts  []string
+	ScopeJillas     []string
+	ScopeZones      []string
 	ParentUserID    string
 	DelegationFlags map[string]bool
 	GrantVersion    int
@@ -155,9 +163,11 @@ const userColumns = `user_id, email, display_name, password_hash, role, active, 
 	coalesce(seller_id, ''), coalesce(state_code, ''), coalesce(district_code, ''),
 	coalesce(sub_role, ''), coalesce(sub_user_id, ''), coalesce(invite_status, 'active'),
 	invite_expires_at, created_at, deleted_at, coalesce(delete_reason, ''),
-	coalesce(capabilities, '{}'), coalesce(scope_districts, '{}'), coalesce(parent_user_id, ''),
+	coalesce(capabilities, '{}'), coalesce(scope_districts, '{}'), coalesce(scope_jillas, '{}'),
+	coalesce(scope_zones, '{}'), coalesce(parent_user_id, ''),
 	coalesce(delegation_flags, '{}'::jsonb), coalesce(grant_version, 0), grant_expires_at,
-	coalesce(grant_limits, '{}'::jsonb), coalesce(granted_by, '')`
+	coalesce(grant_limits, '{}'::jsonb), coalesce(granted_by, ''), coalesce(phone, ''),
+	mart_access, food_access, pharma_access`
 
 // userColumnsOnU is userColumns qualified with the `u` alias. The credentials board joins
 // sellers.sellers and a directory.stores aggregate, both of which carry seller_id / created_at, so an
@@ -168,9 +178,11 @@ const userColumnsOnU = `u.user_id, u.email, u.display_name, u.password_hash, u.r
 	coalesce(u.seller_id, ''), coalesce(u.state_code, ''), coalesce(u.district_code, ''),
 	coalesce(u.sub_role, ''), coalesce(u.sub_user_id, ''), coalesce(u.invite_status, 'active'),
 	u.invite_expires_at, u.created_at, u.deleted_at, coalesce(u.delete_reason, ''),
-	coalesce(u.capabilities, '{}'), coalesce(u.scope_districts, '{}'), coalesce(u.parent_user_id, ''),
+	coalesce(u.capabilities, '{}'), coalesce(u.scope_districts, '{}'), coalesce(u.scope_jillas, '{}'),
+	coalesce(u.scope_zones, '{}'), coalesce(u.parent_user_id, ''),
 	coalesce(u.delegation_flags, '{}'::jsonb), coalesce(u.grant_version, 0), u.grant_expires_at,
-	coalesce(u.grant_limits, '{}'::jsonb), coalesce(u.granted_by, '')`
+	coalesce(u.grant_limits, '{}'::jsonb), coalesce(u.granted_by, ''), coalesce(u.phone, ''),
+	u.mart_access, u.food_access, u.pharma_access`
 
 // credentialColumns adds the seller account + shop identity the superadmin searches by: every shop
 // name for the account, the owner name, the phone and the shop contact email, plus the application
@@ -496,8 +508,9 @@ func scanUser(row pgx.Row) (PortalUser, error) {
 		&u.MustChange, &u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.PasswordChangedAt,
 		&u.SellerID, &u.StateCode, &u.DistrictCode, &u.SubRole, &u.SubUserID, &u.InviteStatus,
 		&u.InviteExpiresAt, &u.CreatedAt, &u.DeletedAt, &u.DeleteReason,
-		&u.Capabilities, &u.ScopeDistricts, &u.ParentUserID, &u.DelegationFlags, &u.GrantVersion,
-		&u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy)
+		&u.Capabilities, &u.ScopeDistricts, &u.ScopeJillas, &u.ScopeZones, &u.ParentUserID,
+		&u.DelegationFlags, &u.GrantVersion, &u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy,
+		&u.Phone, &u.MartAccess, &u.FoodAccess, &u.PharmaAccess)
 	if u.DelegationFlags == nil {
 		u.DelegationFlags = map[string]bool{}
 	}
@@ -515,8 +528,9 @@ func scanCredential(row pgx.Row) (PortalUser, error) {
 		&u.MustChange, &u.FailedAttempts, &u.LockedUntil, &u.LastLoginAt, &u.PasswordChangedAt,
 		&u.SellerID, &u.StateCode, &u.DistrictCode, &u.SubRole, &u.SubUserID, &u.InviteStatus,
 		&u.InviteExpiresAt, &u.CreatedAt, &u.DeletedAt, &u.DeleteReason,
-		&u.Capabilities, &u.ScopeDistricts, &u.ParentUserID, &u.DelegationFlags, &u.GrantVersion,
-		&u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy,
+		&u.Capabilities, &u.ScopeDistricts, &u.ScopeJillas, &u.ScopeZones, &u.ParentUserID,
+		&u.DelegationFlags, &u.GrantVersion, &u.GrantExpiresAt, &u.GrantLimits, &u.GrantedBy,
+		&u.Phone, &u.MartAccess, &u.FoodAccess, &u.PharmaAccess,
 		&u.OwnerName, &u.ContactPhone, &u.ContactEmail, &u.StoreNames,
 		&u.Source, &u.Status, &u.LoginState, &u.LoginBlockReason)
 	if u.DelegationFlags == nil {
@@ -578,7 +592,7 @@ func (r *Repo) SetPasswordHash(ctx context.Context, userID, hash, passwordView s
 	if _, err := tx.Exec(ctx, `
 		update admins.portal_users
 		   set password_hash = $2, password_view = nullif($3, ''), must_change = false,
-		       password_changed_at = now(), updated_at = now()
+		       password_changed_at = now(), tokens_valid_after = now(), updated_at = now()
 		 where user_id = $1`, userID, hash, passwordView); err != nil {
 		return err
 	}
@@ -588,6 +602,38 @@ func (r *Repo) SetPasswordHash(ctx context.Context, userID, hash, passwordView s
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// BumpTokensValidAfter records the session-revocation cut-off for a login (password/email change).
+// Every portal access token minted before this instant is rejected by the verifier.
+func (r *Repo) BumpTokensValidAfter(ctx context.Context, userID string) (time.Time, error) {
+	if err := r.ready(); err != nil {
+		return time.Time{}, err
+	}
+	var now time.Time
+	err := r.pool.QueryRow(ctx, `
+		update admins.portal_users
+		   set tokens_valid_after = now(), updated_at = now()
+		 where user_id = $1
+		 returning tokens_valid_after`, userID).Scan(&now)
+	return now, err
+}
+
+// TokenValidAfter returns the persisted session-revocation cut-off for a login (0235).
+func (r *Repo) TokenValidAfter(ctx context.Context, userID string) (time.Time, bool, error) {
+	if err := r.ready(); err != nil {
+		return time.Time{}, false, err
+	}
+	var cutoff time.Time
+	err := r.pool.QueryRow(ctx,
+		`select tokens_valid_after from admins.portal_users where user_id = $1`, userID).Scan(&cutoff)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return cutoff, true, nil
 }
 
 // UpdateEmail stores a new sign-in email for the user. The unique index on lower(email) is the

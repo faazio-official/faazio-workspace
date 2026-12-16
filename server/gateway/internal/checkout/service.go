@@ -509,6 +509,10 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	if err != nil {
 		return Order{}, err
 	}
+	itemTimingOnly, err := s.repo.ItemTimingOnly(ctx, itemIDs, storeIDs)
+	if err != nil {
+		return Order{}, err
+	}
 	taxLines := make([]taxmath.Line, 0, len(priced))
 	for _, p := range priced {
 		if p.storeID == "" {
@@ -535,13 +539,15 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		// shop's pause/override inputs, so an hours-override cart line is no longer refused here as
 		// `item_unavailable` while the card reads "open".
 		if slots, ok := itemSlots[p.storeID+"/"+p.productID]; ok {
-			if available, next := storehours.IsItemAvailable(sf.ManualClosed, sf.PausedUntil,
-				sf.OpenOverrideUntil, sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+			if available, next := storehours.IsItemAvailableTimed(sf.ManualClosed, sf.PausedUntil,
+				sf.OpenOverrideUntil, sf.OpenTime, sf.CloseTime, slots,
+				itemTimingOnly[p.storeID+"/"+p.productID], time.Now()); !available {
 				return Order{}, &ItemUnavailableError{ProductID: p.productID, Name: p.name, NextAt: next}
 			}
 		} else if slots, ok := itemSlots[p.productID]; ok {
-			if available, next := storehours.IsItemAvailable(sf.ManualClosed, sf.PausedUntil,
-				sf.OpenOverrideUntil, sf.OpenTime, sf.CloseTime, slots, time.Now()); !available {
+			if available, next := storehours.IsItemAvailableTimed(sf.ManualClosed, sf.PausedUntil,
+				sf.OpenOverrideUntil, sf.OpenTime, sf.CloseTime, slots,
+				itemTimingOnly[p.productID], time.Now()); !available {
 				return Order{}, &ItemUnavailableError{ProductID: p.productID, Name: p.name, NextAt: next}
 			}
 		}

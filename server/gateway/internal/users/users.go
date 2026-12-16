@@ -137,10 +137,10 @@ func (r *Repo) ThreeSixty(ctx context.Context, userID string) (View, error) {
 		return View{}, err
 	}
 	if err := r.pool.QueryRow(ctx, `
-		select count(*) filter (where p.app::text = 'mart'),
-		       count(*) filter (where p.app::text = 'food'),
-		       count(*) filter (where p.app::text = 'pharma'),
-		       count(*) filter (where p.app::text not in ('mart', 'food', 'pharma'))
+		select count(distinct o.order_id) filter (where p.app::text = 'mart'),
+		       count(distinct o.order_id) filter (where p.app::text = 'food'),
+		       count(distinct o.order_id) filter (where p.app::text = 'pharma'),
+		       count(distinct o.order_id) filter (where p.app::text not in ('mart', 'food', 'pharma'))
 		  from checkout.orders o
 		  join checkout.order_items oi on oi.order_id = o.order_id
 		  join catalog.products p on p.id = oi.product_id

@@ -122,7 +122,13 @@ func (h *Handler) Register(r chi.Router) {
 		g.Group(func(a chi.Router) {
 			a.Use(auth.RequireRole(auth.RoleSuperAdmin))
 			a.Patch("/admin/items/product/{id}/override", h.adminProductOverride)
+			a.Get("/admin/combos", h.adminCombos)
 		})
+		// Seller combos (0223/0224): a priced bundle of the seller's own items.
+		g.Get("/seller/combos", h.sellerCombos)
+		g.Post("/seller/combos", h.upsertCombo)
+		g.Put("/seller/combos/{comboId}", h.upsertCombo)
+		g.Delete("/seller/combos/{comboId}", h.deleteCombo)
 		// Add-on catalogue + dish links (DRAFT → PENDING_REVIEW → ACTIVE moderation).
 		g.Get("/seller/addons", h.listAddons)
 		g.Post("/seller/addons", h.createAddon)
@@ -1673,4 +1679,98 @@ func (h *Handler) adminProductOverride(w http.ResponseWriter, r *http.Request) {
 		"disabled": *body.Disabled,
 		"reason":   reason,
 	})
+}
+
+type comboBody struct {
+	StoreID         string                       `json:"storeId"`
+	Name            string                       `json:"name"`
+	Translations    map[string]map[string]string `json:"translations"`
+	ItemIDs         []string                     `json:"itemIds"`
+	Price           int64                        `json:"price"`
+	ComboPricePaisa int64                        `json:"comboPricePaisa"`
+	Active          *bool                        `json:"active"`
+}
+
+// sellerCombos lists the caller's own combos (GET /seller/combos).
+func (h *Handler) sellerCombos(w http.ResponseWriter, r *http.Request) {
+	sellerID, district, ok := managementScope(r)
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no combo scope on this account")
+		return
+	}
+	combos, err := h.repo.SellerCombos(r.Context(), sellerID, district)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"combos": combos})
+}
+
+// adminCombos lists every seller combo with its conversion rate (GET /admin/combos).
+func (h *Handler) adminCombos(w http.ResponseWriter, r *http.Request) {
+	district := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("district")))
+	state := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("state")))
+	combos, err := h.repo.AdminCombos(r.Context(), district, state, httpx.LimitParam(r, 100, 200))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"combos": combos})
+}
+
+// upsertCombo creates or edits a seller combo (POST /seller/combos, PUT /seller/combos/{comboId}).
+func (h *Handler) upsertCombo(w http.ResponseWriter, r *http.Request) {
+	sellerID, district, ok := managementScope(r)
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no combo scope on this account")
+		return
+	}
+	var body comboBody
+	if err := httpx.Decode(r, &body); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	price := body.ComboPricePaisa
+	if price <= 0 {
+		price = body.Price * 100
+	}
+	active := true
+	if body.Active != nil {
+		active = *body.Active
+	}
+	combo, found, err := h.repo.UpsertCombo(r.Context(), sellerID, district,
+		chi.URLParam(r, "comboId"), body.StoreID, strings.TrimSpace(body.Name),
+		body.Translations, body.ItemIDs, price, active)
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "combo_invalid", err.Error())
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "combo not found in your scope")
+		return
+	}
+	status := http.StatusOK
+	if chi.URLParam(r, "comboId") == "" {
+		status = http.StatusCreated
+	}
+	httpx.JSON(w, status, combo)
+}
+
+// deleteCombo removes one of the caller's combos (DELETE /seller/combos/{comboId}).
+func (h *Handler) deleteCombo(w http.ResponseWriter, r *http.Request) {
+	sellerID, district, ok := managementScope(r)
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no combo scope on this account")
+		return
+	}
+	deleted, err := h.repo.DeleteCombo(r.Context(), sellerID, district, chi.URLParam(r, "comboId"))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "catalog_unavailable", "catalog unavailable")
+		return
+	}
+	if !deleted {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "combo not found in your scope")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
