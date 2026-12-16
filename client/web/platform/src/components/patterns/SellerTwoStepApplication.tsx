@@ -10,7 +10,8 @@
 // came from (`source` = app | web) — never a reduced summary.
 //
 // Writes go through the gateway only: `PATCH /sellers/{id}` (business profile),
-// `PATCH /sellers/{id}/stores/{storeId}` (shop category + FOOD FSSAI licence),
+// `PUT /seller/stores/{id}` (shop profile, hours, pin, Food diet),
+// `PATCH /sellers/{id}/stores/{storeId}` (shop category binding, per-shop verdict + licence),
 // `PATCH /sellers/{id}/platform-fee`, `PUT /sellers/{id}/bank-account`,
 // `POST /sellers/{id}/verify-doc/{docType}`, `POST /sellers/{id}/document-requests`,
 // `POST /sellers/{id}/verify-kyc` and `POST /sellers/{id}/reject`. Nothing here is optimistic or
@@ -22,12 +23,12 @@ import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { ImagePreviewDialog, type PreviewItem } from "@/components/patterns/ImagePreviewDialog";
 import { SellerDocumentsOnFile } from "@/components/patterns/SellerDocumentsOnFile";
-import { ShopCategoryReview } from "@/components/patterns/ShopCategoryReview";
 import { SellerCredentialCard } from "@/components/patterns/SellerCredentialCard";
 import { SectorPill, StatusPill } from "@/components/patterns/Pills";
 import { maskPan } from "@/components/patterns/SellerIdentityCard";
 import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
 import { SellerLoginCollisionDialog } from "@/components/sellers/SellerLoginCollisionDialog";
+import { ShopEditDialog } from "@/components/sellers/ShopEditDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,19 +46,20 @@ import {
   requestSellerDocument,
   setSellerStatus,
   updateSeller,
+  updateSellerStore,
   updateSellerStoreApplication,
   updateVendorPlatformFee,
   upsertBankAccount,
   verifySellerDocument,
   verifySellerKyc,
   type LoginEmailCollision,
-  type SellerLedgerStore,
 } from "@/lib/api";
 import type {
   BankAccount,
   KycDocument,
   SellerDetail,
   SellerLoginCredential,
+  SellerStatus,
   SellerVendorRecord,
 } from "@/data/types";
 
@@ -91,7 +93,8 @@ type Busy =
   | "login"
   | "doc"
   | `fee:${string}`
-  | `licence:${string}`;
+  | `licence:${string}`
+  | `verdict:${string}`;
 
 interface PreviewState {
   items: PreviewItem[];
@@ -109,22 +112,14 @@ interface BankDraft {
   upiId: string;
 }
 
-/** The seller as the shared review components want it: same shops, account-level flags spelled out. */
-function asLedgerStores(vendors: SellerVendorRecord[]): SellerLedgerStore[] {
-  return vendors.map((v) => ({
-    storeId: v.storeId,
-    shopName: v.name,
-    platformFeePct: v.platformFeePct,
-    showSellerName: v.showSellerName !== false,
-    showAddress: v.showAddress !== false,
-    app: v.app,
-    approvalStatus: v.approvalStatus ?? "PENDING_REVIEW",
-    sellerCategoryId: v.sellerCategoryId ?? "",
-    sellerCategoryName: v.sellerCategoryName ?? "",
-    sellerSubCategoryId: v.sellerSubCategoryId ?? "",
-    sellerSubCategoryName: v.sellerSubCategoryName ?? "",
-    fssaiNumber: v.fssaiNumber ?? "",
-  }));
+/**
+ * 0207: a Food shop can only be approved live with a valid 14-digit FSSAI number, so the shop
+ * card's Approve button carries the same rule the server enforces instead of letting the approval
+ * fail on the round trip.
+ */
+function shopCanGoLive(vendor: SellerVendorRecord): boolean {
+  if (vendor.app !== "FOOD") return true;
+  return FSSAI_RE.test((vendor.fssaiNumber ?? "").trim());
 }
 
 /** The leaves a shop is bound to, by name, falling back to the ids the gateway sends. */
@@ -333,7 +328,6 @@ export function SellerTwoStepApplication({
     () => DOC_TYPES.filter((docType) => !docs.some((doc) => doc.docType === docType)),
     [docs],
   );
-  const ledgerStores = useMemo(() => asLedgerStores(vendors), [vendors]);
 
   const openDocument = useCallback(async (assetId: string, label: string, title: string) => {
     if (!assetId) {
@@ -505,6 +499,28 @@ export function SellerTwoStepApplication({
         await onChanged();
       } catch (err) {
         toast.error("Could not update the platform fee", { description: refusal(err, "") });
+      } finally {
+        setBusy(null);
+      }
+    },
+    [detail.sellerId, onChanged],
+  );
+
+  // 0192: one shop's verdict — approving publishes that shop alone, never the account's others.
+  const setVerdict = useCallback(
+    async (vendor: SellerVendorRecord, status: SellerStatus) => {
+      setBusy(`verdict:${vendor.storeId}`);
+      try {
+        await updateSellerStoreApplication(detail.sellerId, vendor.storeId, {
+          approvalStatus: status,
+        });
+        toast.success(
+          status === "ACTIVE" ? "Shop approved and published" : "Shop reopened for review",
+          { description: vendor.name },
+        );
+        await onChanged();
+      } catch (err) {
+        toast.error("Could not update the shop verdict", { description: refusal(err, "") });
       } finally {
         setBusy(null);
       }
@@ -863,29 +879,23 @@ export function SellerTwoStepApplication({
               {vendors.map((vendor) => (
                 <ShopBlock
                   key={vendor.storeId}
+                  sellerId={detail.sellerId}
                   vendor={vendor}
                   busy={busy}
                   readOnly={readOnly}
+                  canWrite={canWrite}
                   pendingRequests={pendingRequests}
                   onFee={(pct) => saveFee(vendor.storeId, pct)}
                   onPhotos={(urls, index) => previewPhotos(urls, index, vendor.name)}
                   onRequestPhotos={() => requestDoc("SHOP_PHOTO", vendor.storeId)}
+                  onVerdict={(status) => setVerdict(vendor, status)}
+                  onChanged={onChanged}
                 />
               ))}
             </div>
           </DataShell>
         </div>
       </SectionCard>
-
-      {vendors.length > 0 && !readOnly ? (
-        <ShopCategoryReview
-          sellerId={detail.sellerId}
-          stores={ledgerStores}
-          onSaved={() => {
-            void onChanged();
-          }}
-        />
-      ) : null}
 
       <SectionCard
         title="2 · Owner PAN, licences & payout account"
@@ -1260,24 +1270,34 @@ function SellerCredentialPanel({
 
 /** One shop of step 1: identity, the taxonomy binding, the licence, the gallery and its fee. */
 function ShopBlock({
+  sellerId,
   vendor,
   busy,
   readOnly,
+  canWrite,
   pendingRequests,
   onFee,
   onPhotos,
   onRequestPhotos,
+  onVerdict,
+  onChanged,
 }: {
+  sellerId: string;
   vendor: SellerVendorRecord;
   busy: Busy;
   readOnly: boolean;
+  /** Not read-only and not an enquiry: the shop's verdict, its Edit dialog and its fee are live. */
+  canWrite: boolean;
   pendingRequests: Set<string>;
   onFee: (pct: number) => Promise<void>;
   onPhotos: (urls: string[], index: number) => void;
   onRequestPhotos: () => Promise<void>;
+  onVerdict: (status: SellerStatus) => Promise<void>;
+  onChanged: () => void | Promise<void>;
 }) {
   const [fee, setFee] = useState(String(vendor.platformFeePct));
   useEffect(() => setFee(String(vendor.platformFeePct)), [vendor.platformFeePct]);
+  const [editing, setEditing] = useState(false);
 
   const floor = vendor.app === "FOOD" ? 5 : 1;
   const photos = vendor.photoUrls ?? [];
@@ -1286,6 +1306,9 @@ function ShopBlock({
   const licence = shopLicence(vendor);
   const photosRequested = pendingRequests.has(`SHOP_PHOTO\u0000${vendor.storeId}`);
   const feeBusy = busy === `fee:${vendor.storeId}`;
+  const verdictBusy = busy === `verdict:${vendor.storeId}`;
+  const verdict = vendor.approvalStatus ?? "PENDING_REVIEW";
+  const liveOk = shopCanGoLive(vendor);
 
   return (
     <div className="rounded-xl border border-border p-4">
@@ -1294,7 +1317,7 @@ function ShopBlock({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h3 className="text-[14px] font-semibold text-foreground">{vendor.name}</h3>
             <SectorPill sector={vendor.app} />
-            <StatusPill status={vendor.approvalStatus ?? "PENDING_REVIEW"} />
+            <StatusPill status={verdict} />
             <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground">
               <span
                 aria-hidden
@@ -1314,6 +1337,34 @@ function ShopBlock({
           <p className="num mt-0.5 text-[12px] text-muted-foreground">{vendor.storeId}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {verdict === "PENDING_REVIEW" ? (
+            <Button
+              size="sm"
+              disabled={!canWrite || verdictBusy || !liveOk}
+              title={
+                liveOk
+                  ? undefined
+                  : "This Food shop has no valid 14-digit FSSAI licence, so it cannot be approved live."
+              }
+              onClick={() => void onVerdict("ACTIVE")}
+            >
+              {verdictBusy ? "Approving…" : "Approve"}
+            </Button>
+          ) : verdict === "REJECTED" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canWrite || verdictBusy}
+              onClick={() => void onVerdict("PENDING_REVIEW")}
+            >
+              {verdictBusy ? "Reopening…" : "Reopen"}
+            </Button>
+          ) : null}
+          {canWrite ? (
+            <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+          ) : null}
           <span className="text-[12px] text-muted-foreground">Platform fee</span>
           <Input
             className="num h-9 w-20"
@@ -1448,6 +1499,15 @@ function ShopBlock({
           </p>
         )}
       </div>
+
+      {editing ? (
+        <ShopEditDialog
+          sellerId={sellerId}
+          vendor={vendor}
+          onClose={() => setEditing(false)}
+          onSaved={onChanged}
+        />
+      ) : null}
     </div>
   );
 }
