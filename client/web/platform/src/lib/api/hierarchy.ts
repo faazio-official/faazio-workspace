@@ -3,7 +3,15 @@
 // server/gateway/internal/hierarchy/repo.go and internal/approvals/approvals.go.
 import { remote } from "./http";
 
-export type DelegableRole = "SUPER_SUB_ADMIN" | "SUPER_ZONAL_ADMIN" | "DISTRICT_SUB_ADMIN";
+export type DelegableRole =
+  | "SUPER_SUB_ADMIN"
+  | "SUPER_ZONAL_ADMIN"
+  | "JILLA_ADMIN"
+  | "JILLA_SUB_ADMIN"
+  | "DISTRICT_ADMIN"
+  | "DISTRICT_SUB_ADMIN"
+  | "ZONAL_ADMIN"
+  | "ZONAL_SUB_ADMIN";
 
 export interface DelegatedAdmin {
   userId: string;
@@ -12,11 +20,17 @@ export interface DelegatedAdmin {
   role: string;
   districtCode?: string;
   stateCode?: string;
+  phone?: string;
   active: boolean;
   mustChange: boolean;
   capabilities: string[];
   effectiveCapabilities: string[];
   scopeDistricts?: string[];
+  scopeJillas?: string[];
+  scopeZones?: string[];
+  martAccess?: boolean;
+  foodAccess?: boolean;
+  pharmaAccess?: boolean;
   parentUserId?: string;
   delegationFlags?: Record<string, boolean>;
   grantVersion: number;
@@ -25,6 +39,25 @@ export interface DelegatedAdmin {
   grantLimits?: Record<string, unknown>;
   grantedBy?: string;
   createdAt?: string;
+}
+
+/** The geographic hierarchy the picker renders (GET /admin/hierarchy/geo). */
+export interface GeoDistrict {
+  districtCode: string;
+  districtName: string;
+  stateCode: string;
+  jillaCode?: string;
+  zoneCode?: string;
+  martEnabled: boolean;
+  foodEnabled: boolean;
+  pharmaEnabled: boolean;
+}
+
+export interface HierarchyGeo {
+  states: string[];
+  jillas: string[];
+  districts: GeoDistrict[];
+  zones: string[];
 }
 
 export interface CapabilityMeta {
@@ -56,19 +89,33 @@ export interface CreateAdminInput {
   role: DelegableRole;
   districtCode?: string;
   districts?: string[];
+  jillas?: string[];
+  zones?: string[];
+  phone?: string;
   capabilities: string[];
   limits?: Record<string, unknown>;
   expiresAt?: string;
   password?: string;
+  inviteMode?: "invite" | "password";
+  martAccess?: boolean;
+  foodAccess?: boolean;
+  pharmaAccess?: boolean;
+  delegation?: Record<string, boolean>;
 }
 
 export interface UpdateAdminPatch {
   capabilities?: string[];
   districts?: string[];
+  jillas?: string[];
+  zones?: string[];
   limits?: Record<string, unknown>;
   expiresAt?: string | null;
   active?: boolean;
   delegation?: Record<string, boolean>;
+  phone?: string;
+  martAccess?: boolean;
+  foodAccess?: boolean;
+  pharmaAccess?: boolean;
 }
 
 export async function listAdmins(): Promise<DelegatedAdmin[]> {
@@ -101,6 +148,10 @@ export async function adminHistory(id: string): Promise<GrantHistoryEntry[]> {
 
 export async function hierarchyCatalog(): Promise<HierarchyCatalog> {
   return remote.get<HierarchyCatalog>("/admin/hierarchy/capabilities");
+}
+
+export async function hierarchyGeo(): Promise<HierarchyGeo> {
+  return remote.get<HierarchyGeo>("/admin/hierarchy/geo");
 }
 
 /* --------------------------------- approvals ------------------------------ */

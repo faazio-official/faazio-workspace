@@ -99,11 +99,19 @@ function roleLabel(role: Role): string {
     case "DISTRICT_ADMIN":
       return "District admin";
     case "DISTRICT_SUB_ADMIN":
-      return "District sub admin";
+      return "District assistant";
+    case "JILLA_ADMIN":
+      return "Jilla admin";
+    case "JILLA_SUB_ADMIN":
+      return "Jilla assistant";
+    case "ZONAL_ADMIN":
+      return "Zonal admin";
+    case "ZONAL_SUB_ADMIN":
+      return "Zonal assistant";
     case "SUPER_ZONAL_ADMIN":
       return "Super zonal admin";
     case "SUPER_SUB_ADMIN":
-      return "Super sub admin";
+      return "Super assistant";
     default:
       return "Super admin";
   }

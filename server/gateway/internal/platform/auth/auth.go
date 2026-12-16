@@ -122,6 +122,10 @@ type Identity struct {
 	// ScopeDistricts is a SUPER_ZONAL_ADMIN's explicit district set. Empty means "not district-set
 	// scoped" (every other role, and a legacy token).
 	ScopeDistricts []string
+	// ScopeJillas is a JILLA_ADMIN / JILLA_SUB_ADMIN / SUPER_ZONAL_ADMIN's jilla set.
+	ScopeJillas []string
+	// ScopeZones is a ZONAL_ADMIN / ZONAL_SUB_ADMIN's zone set inside their district.
+	ScopeZones []string
 	// ParentUserID is the admin that created this delegated login ("" for a root login).
 	ParentUserID string
 	// DelegationFlags is the JSON-decoded delegation policy of a SUPER_ADMIN/DISTRICT_ADMIN row.
@@ -206,6 +210,8 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 				id.PharmaAccess = claims.PharmaAccess
 				id.Capabilities = claims.effectiveCaps(time.Now().Unix())
 				id.ScopeDistricts = claims.ScopeDistricts
+				id.ScopeJillas = claims.ScopeJillas
+				id.ScopeZones = claims.ScopeZones
 				id.ParentUserID = claims.ParentUserID
 				if claims.DelegationFlags != nil {
 					id.DelegationFlags = *claims.DelegationFlags
@@ -340,10 +346,11 @@ func EnforceSubUserReadOnly() func(http.Handler) http.Handler {
 	}
 }
 
-// isDelegatedRole reports the 0179 roles whose authority is the capability map, not a role list.
+// isDelegatedRole reports the roles whose authority is the capability map, not a role list.
 func isDelegatedRole(role string) bool {
 	switch role {
-	case RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictSubAdmin:
+	case RoleSuperSubAdmin, RoleSuperZonalAdmin, RoleDistrictSubAdmin,
+		RoleJillaAdmin, RoleJillaSubAdmin, RoleZonalAdmin, RoleZonalSubAdmin:
 		return true
 	}
 	return false
@@ -432,13 +439,13 @@ func AdminScope(ctx context.Context) (district string, super bool, ok bool) {
 	switch Role(ctx) {
 	case RoleSuperAdmin, RoleSuperSubAdmin:
 		return "", true, true
-	case RoleSuperZonalAdmin:
-		// A zonal admin acts district by district: the acting district arrives from the verified
-		// X-Acting-District header (see Middleware), so every district-scoped handler keeps its
-		// single-district shape without widening.
+	case RoleSuperZonalAdmin, RoleJillaAdmin, RoleJillaSubAdmin:
+		// A cluster/zonal super admin acts district by district: the acting district arrives
+		// from the verified X-Acting-District header, so every district-scoped handler keeps
+		// its single-district shape without widening.
 		d := DistrictCode(ctx)
 		return d, false, d != ""
-	case RoleDistrictAdmin, RoleDistrictSubAdmin:
+	case RoleDistrictAdmin, RoleDistrictSubAdmin, RoleZonalAdmin, RoleZonalSubAdmin:
 		d := DistrictCode(ctx)
 		return d, false, d != ""
 	default:
@@ -459,7 +466,15 @@ func AllowedDistricts(ctx context.Context) (districts []string, unrestricted boo
 			return nil, false, false
 		}
 		return append([]string(nil), id.ScopeDistricts...), false, true
-	case RoleDistrictAdmin, RoleDistrictSubAdmin:
+	case RoleDistrictAdmin, RoleDistrictSubAdmin, RoleZonalAdmin, RoleZonalSubAdmin:
+		d := DistrictCode(ctx)
+		if d == "" {
+			return nil, false, false
+		}
+		return []string{d}, false, true
+	case RoleJillaAdmin, RoleJillaSubAdmin:
+		// A jilla admin acts district by district; the acting district comes from the verified
+		// claim (or X-Acting-District), never from a wider jilla fallback.
 		d := DistrictCode(ctx)
 		if d == "" {
 			return nil, false, false
@@ -488,14 +503,9 @@ func InDistrictScope(ctx context.Context, districtCode string) bool {
 	return false
 }
 
-// IsAdmin reports whether the caller is a district or super admin (any super variant included).
+// IsAdmin reports whether the caller is any admin tier (super, jilla, district or zonal family).
 func IsAdmin(ctx context.Context) bool {
-	switch Role(ctx) {
-	case RoleDistrictAdmin, RoleSuperAdmin, RoleSuperSubAdmin, RoleSuperZonalAdmin:
-		return true
-	default:
-		return false
-	}
+	return IsAdminRole(Role(ctx))
 }
 
 // CanActForSeller reports whether the caller may read the given seller's data: the seller themself, a
@@ -508,6 +518,12 @@ func CanActForSeller(ctx context.Context, sellerID, stateCode string) bool {
 	case RoleSuperZonalAdmin:
 		return false
 	case RoleDistrictAdmin, RoleDistrictSubAdmin:
+		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
+	case RoleJillaAdmin, RoleJillaSubAdmin:
+		// A jilla admin acts only inside its own district's sellers.
+		d := DistrictCode(ctx)
+		return d != "" && (d == stateCode || StateCode(ctx) == stateCode)
+	case RoleZonalAdmin, RoleZonalSubAdmin:
 		return StateCode(ctx) != "" && StateCode(ctx) == stateCode
 	case RoleSeller:
 		return SellerID(ctx) != "" && SellerID(ctx) == sellerID
@@ -525,7 +541,10 @@ func CanActForDistrict(ctx context.Context, districtCode, stateCode string) bool
 		return true
 	case RoleSuperZonalAdmin:
 		return InDistrictScope(ctx, districtCode)
-	case RoleDistrictAdmin, RoleDistrictSubAdmin:
+	case RoleDistrictAdmin, RoleDistrictSubAdmin, RoleZonalAdmin, RoleZonalSubAdmin:
+		d, row := DistrictCode(ctx), districtCode
+		return d != "" && row != "" && d == row
+	case RoleJillaAdmin, RoleJillaSubAdmin:
 		d, row := DistrictCode(ctx), districtCode
 		return d != "" && row != "" && d == row
 	default:
@@ -541,11 +560,11 @@ const (
 )
 
 // CanAccessVertical reports whether the caller may act on the given vertical. Every caller except a
-// scoped DISTRICT_ADMIN is unrestricted; an unscoped district admin (legacy token / no roster row)
-// keeps full access. An unknown vertical is not narrowed (callers still enforce their own scope).
+// scoped admin (a login minted with VerticalSet) is unrestricted; an unscoped admin (legacy token /
+// no roster row) keeps full access. An unknown vertical is not narrowed.
 func CanAccessVertical(ctx context.Context, vertical string) bool {
 	id, ok := ctx.Value(identityKey{}).(Identity)
-	if !ok || id.Role != RoleDistrictAdmin || !id.VerticalSet {
+	if !ok || !IsAdminRole(id.Role) || !id.VerticalSet {
 		return true
 	}
 	switch strings.ToUpper(strings.TrimSpace(vertical)) {
@@ -560,11 +579,11 @@ func CanAccessVertical(ctx context.Context, vertical string) bool {
 	}
 }
 
-// AllowedVerticals returns the verticals a scoped DISTRICT_ADMIN may act on. nil means unrestricted
-// (every other caller and a legacy district login) — callers treat nil as "no filter".
+// AllowedVerticals returns the verticals a scoped admin may act on. nil means unrestricted
+// (every other caller and a legacy login) — callers treat nil as "no filter".
 func AllowedVerticals(ctx context.Context) []string {
 	id, ok := ctx.Value(identityKey{}).(Identity)
-	if !ok || id.Role != RoleDistrictAdmin || !id.VerticalSet {
+	if !ok || !IsAdminRole(id.Role) || !id.VerticalSet {
 		return nil
 	}
 	out := make([]string, 0, 3)
@@ -604,7 +623,10 @@ func CanActForSellerDistrict(ctx context.Context, sellerID, districtCode, stateC
 		return true
 	case RoleSuperZonalAdmin:
 		return InDistrictScope(ctx, districtCode)
-	case RoleDistrictAdmin, RoleDistrictSubAdmin:
+	case RoleDistrictAdmin, RoleDistrictSubAdmin, RoleZonalAdmin, RoleZonalSubAdmin:
+		d := DistrictCode(ctx)
+		return d != "" && districtCode != "" && d == districtCode
+	case RoleJillaAdmin, RoleJillaSubAdmin:
 		d := DistrictCode(ctx)
 		return d != "" && districtCode != "" && d == districtCode
 	case RoleSeller:
@@ -655,6 +677,7 @@ var errNoToken = errors.New("no token")
 type jwtClaims struct {
 	Sub          string `json:"sub"`
 	Exp          int64  `json:"exp"`
+	Iat          int64  `json:"iat"`
 	Iss          string `json:"iss"`
 	Aud          string `json:"aud"`
 	Jti          string `json:"jti"`
@@ -684,6 +707,8 @@ type jwtClaims struct {
 	// back to the role baseline in grantFallback() so a live session is never locked out.
 	Capabilities    []string         `json:"caps"`
 	ScopeDistricts  []string         `json:"scope_districts"`
+	ScopeJillas     []string         `json:"scope_jillas"`
+	ScopeZones      []string         `json:"scope_zones"`
 	ParentUserID    string           `json:"parent_user_id"`
 	DelegationFlags *DelegationFlags `json:"delegation_flags"`
 	GrantVersion    int              `json:"grant_version"`

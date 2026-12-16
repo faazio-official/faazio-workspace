@@ -73,7 +73,7 @@ func build() map[string]string {
 
 	add("catalog.read",
 		"GET /admin/categories", "GET /admin/categories/trash", "GET /admin/categories/{id}/attribute-groups",
-		"GET /admin/food-master")
+		"GET /admin/food-master", "GET /admin/combos")
 	add("categories.manage",
 		"PUT /admin/categories/rail-layout", "PUT /admin/categories/{id}/attribute-groups")
 	add("storefronts.manage", "PUT /admin/seller-stores/{id}/customer-visibility")
@@ -91,7 +91,7 @@ func build() map[string]string {
 		"POST /admin/delivery/orders/{orderId}/allocate", "POST /admin/delivery/orders/{orderId}/manual-fare",
 		"PUT /admin/delivery/orders/{orderId}/payout-mode")
 
-	add("deliveryPayouts.read", "GET /admin/delivery/payouts")
+	add("deliveryPayouts.read", "GET /admin/delivery/payouts", "GET /admin/delivery/tips")
 	add("deliveryPayouts.markPaid", "POST /admin/delivery/payouts/{orderId}/mark-paid")
 
 	add("payouts.read",
@@ -129,7 +129,7 @@ func build() map[string]string {
 
 	// 0179 hierarchy + approvals queue.
 	add("portalUsers.read", "GET /admin/hierarchy/admins", "GET /admin/hierarchy/admins/{id}",
-		"GET /admin/hierarchy/capabilities")
+		"GET /admin/hierarchy/capabilities", "GET /admin/hierarchy/geo")
 	add("portalUsers.manage",
 		"POST /admin/hierarchy/admins", "PATCH /admin/hierarchy/admins/{id}",
 		"DELETE /admin/hierarchy/admins/{id}")
@@ -155,7 +155,8 @@ func build() map[string]string {
 	add("catalog.delete", "DELETE /categories/{id}/permanent")
 	add("districtAdmins.read", "GET /admin/district-payout-accounts")
 	add("districtAdmins.manage", "PATCH /admin/district-payout-accounts/{id}")
-	add("items.override", "PATCH /admin/items/product/{id}/override")
+	add("items.override", "PATCH /admin/items/product/{id}/override",
+		"PATCH /admin/items/menu/{venueId}/{dishId}/override")
 	add("sellers.manage", "DELETE /admin/sellers/{id}/devices/{sessionId}")
 
 	add("content.manage", "PUT /media/{id}/status", "DELETE /media/{id}", "POST /media/gc")

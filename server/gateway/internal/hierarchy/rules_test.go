@@ -52,12 +52,31 @@ func TestDistrictSubAdminCreateRules(t *testing.T) {
 		t.Fatalf("district must be forced to the caller's own, got %q", p.DistrictCode)
 	}
 
-	// Delegation off: refused even when the capability is held.
+	// Delegation off: the flag no longer blocks a district admin creating their own sub-admin (the
+	// hidden dead-end is gone); only a district sub-admin creating another needs it.
 	off := actor
 	off.DelegationFlags = auth.DelegationFlags{}
 	p = validCreate(auth.RoleDistrictSubAdmin)
-	if err := normalizeCreate(off, &p); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("delegation-off create must be forbidden, got %v", err)
+	if err := normalizeCreate(off, &p); err != nil {
+		t.Fatalf("district admin sub-admin create must succeed regardless of delegation flag: %v", err)
+	}
+	if p.DistrictCode != "TCH" {
+		t.Fatalf("district must be forced to the caller's own, got %q", p.DistrictCode)
+	}
+
+	// A district sub-admin cannot create another unless the delegation flag is on.
+	subActor := auth.Identity{
+		Role: auth.RoleDistrictSubAdmin, UserID: "pu-sub", DistrictCode: "TCH",
+		Capabilities:    []string{"catalog.read"},
+		DelegationFlags: auth.DelegationFlags{},
+	}
+	p = validCreate(auth.RoleDistrictSubAdmin)
+	if err := normalizeCreate(subActor, &p); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("district sub-admin without delegation must be forbidden, got %v", err)
+	}
+	subActor.DelegationFlags.CanManageSubAdmins = true
+	if err := normalizeCreate(subActor, &p); err != nil {
+		t.Fatalf("delegating district sub-admin create rejected: %v", err)
 	}
 
 	// Capability the caller does not hold cannot be granted.

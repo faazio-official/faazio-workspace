@@ -31,7 +31,13 @@ export function can(user: Pick<AuthUser, "capabilities"> | null | undefined, cap
 
 export function homeFor(role: Role): string {
   if (role === "SELLER") return "/seller/orders";
-  if (role === "DISTRICT_ADMIN" || role === "DISTRICT_SUB_ADMIN") return "/admin/district";
+  if (
+    role === "DISTRICT_ADMIN" ||
+    role === "DISTRICT_SUB_ADMIN" ||
+    role === "ZONAL_ADMIN" ||
+    role === "ZONAL_SUB_ADMIN"
+  )
+    return "/admin/district";
   return "/admin/super";
 }
 
@@ -51,8 +57,12 @@ export function homeForPath(pathname: string): string {
 export const ROLE_LABEL: Record<Role, string> = {
   SELLER: "Seller",
   DISTRICT_ADMIN: "District Admin",
+  DISTRICT_SUB_ADMIN: "District Assistant",
+  JILLA_ADMIN: "Jilla Admin",
+  JILLA_SUB_ADMIN: "Jilla Assistant",
+  ZONAL_ADMIN: "Zonal Admin",
+  ZONAL_SUB_ADMIN: "Zonal Assistant",
   SUPER_ADMIN: "Super Admin",
-  SUPER_SUB_ADMIN: "Super Sub Admin",
+  SUPER_SUB_ADMIN: "Super Assistant",
   SUPER_ZONAL_ADMIN: "Super Zonal Admin",
-  DISTRICT_SUB_ADMIN: "District Sub Admin",
 };

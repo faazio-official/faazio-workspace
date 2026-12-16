@@ -60,11 +60,17 @@ type Admin struct {
 	Role            string          `json:"role"`
 	DistrictCode    string          `json:"districtCode,omitempty"`
 	StateCode       string          `json:"stateCode,omitempty"`
+	Phone           string          `json:"phone,omitempty"`
 	Active          bool            `json:"active"`
 	MustChange      bool            `json:"mustChange"`
 	Capabilities    []string        `json:"capabilities"`
 	Effective       []string        `json:"effectiveCapabilities"`
 	ScopeDistricts  []string        `json:"scopeDistricts,omitempty"`
+	ScopeJillas     []string        `json:"scopeJillas,omitempty"`
+	ScopeZones      []string        `json:"scopeZones,omitempty"`
+	MartAccess      bool            `json:"martAccess"`
+	FoodAccess      bool            `json:"foodAccess"`
+	PharmaAccess    bool            `json:"pharmaAccess"`
 	ParentUserID    string          `json:"parentUserId,omitempty"`
 	DelegationFlags map[string]bool `json:"delegationFlags,omitempty"`
 	GrantVersion    int             `json:"grantVersion"`
@@ -82,20 +88,34 @@ type CreateParams struct {
 	Role         string
 	DistrictCode string
 	Districts    []string
+	Jillas       []string
+	Zones        []string
 	Capabilities []string
 	Limits       map[string]any
 	ExpiresAt    *time.Time
 	Password     string // temporary; the login is minted must_change=true
+	Phone        string
+	MartAccess   *bool
+	FoodAccess   *bool
+	PharmaAccess *bool
+	InviteMode   string // "invite" | "password"
+	Delegation   map[string]bool
 }
 
 // UpdateParams is a partial grant update; nil fields are untouched.
 type UpdateParams struct {
 	Capabilities *[]string
 	Districts    *[]string
+	Jillas       *[]string
+	Zones        *[]string
 	Limits       *map[string]any
 	ExpiresAt    **time.Time
 	Active       *bool
 	Delegation   *map[string]bool
+	Phone        *string
+	MartAccess   *bool
+	FoodAccess   *bool
+	PharmaAccess *bool
 }
 
 // HistoryEntry is one append-only grant change.
@@ -125,7 +145,9 @@ func (r *Repo) ready() error {
 }
 
 const adminColumns = `user_id, email, display_name, role, coalesce(district_code,''), coalesce(state_code,''),
-	active, must_change, capabilities, scope_districts, coalesce(parent_user_id,''),
+	coalesce(phone,''), active, must_change, capabilities, scope_districts,
+	coalesce(scope_jillas,'{}'), coalesce(scope_zones,'{}'),
+	mart_access, food_access, pharma_access, coalesce(parent_user_id,''),
 	delegation_flags, grant_version, grant_expires_at, grant_limits, coalesce(granted_by,''), created_at`
 
 func scanAdmin(row pgx.Row) (Admin, error) {
@@ -133,7 +155,8 @@ func scanAdmin(row pgx.Row) (Admin, error) {
 	var expires *time.Time
 	var created time.Time
 	err := row.Scan(&a.UserID, &a.Email, &a.DisplayName, &a.Role, &a.DistrictCode, &a.StateCode,
-		&a.Active, &a.MustChange, &a.Capabilities, &a.ScopeDistricts, &a.ParentUserID,
+		&a.Phone, &a.Active, &a.MustChange, &a.Capabilities, &a.ScopeDistricts,
+		&a.ScopeJillas, &a.ScopeZones, &a.MartAccess, &a.FoodAccess, &a.PharmaAccess, &a.ParentUserID,
 		&a.DelegationFlags, &a.GrantVersion, &expires, &a.GrantLimits, &a.GrantedBy, &created)
 	if err != nil {
 		return Admin{}, err
@@ -143,6 +166,12 @@ func scanAdmin(row pgx.Row) (Admin, error) {
 	}
 	if a.ScopeDistricts == nil {
 		a.ScopeDistricts = []string{}
+	}
+	if a.ScopeJillas == nil {
+		a.ScopeJillas = []string{}
+	}
+	if a.ScopeZones == nil {
+		a.ScopeZones = []string{}
 	}
 	if a.DelegationFlags == nil {
 		a.DelegationFlags = map[string]bool{}
@@ -171,16 +200,24 @@ func (r *Repo) List(ctx context.Context, actor auth.Identity) ([]Admin, error) {
 		select `+adminColumns+`
 		  from admins.portal_users
 		 where deleted_at is null
-		   and role in ('SUPER_SUB_ADMIN','SUPER_ZONAL_ADMIN','DISTRICT_ADMIN','DISTRICT_SUB_ADMIN')
+		   and role in ('SUPER_SUB_ADMIN','SUPER_ZONAL_ADMIN','JILLA_ADMIN','JILLA_SUB_ADMIN',
+		                'DISTRICT_ADMIN','DISTRICT_SUB_ADMIN','ZONAL_ADMIN','ZONAL_SUB_ADMIN')
 		   and (
-		         $1 = 'SUPER_ADMIN' or $1 = 'SUPER_SUB_ADMIN'
+		         $1 in ('SUPER_ADMIN','SUPER_SUB_ADMIN')
+		      or user_id = $4
 		      or ($1 = 'SUPER_ZONAL_ADMIN' and (
 		             scope_districts && $2::text[]
+		          or scope_jillas && $5::text[]
 		          or ($3 <> '' and district_code = $3)))
-		      or ($1 in ('DISTRICT_ADMIN','DISTRICT_SUB_ADMIN') and (
-		             district_code = $3 or user_id = $4))
+		      or ($1 in ('JILLA_ADMIN','JILLA_SUB_ADMIN') and (
+		             scope_jillas && $5::text[]
+		          or ($3 <> '' and district_code = $3)))
+		      or ($1 in ('DISTRICT_ADMIN','DISTRICT_SUB_ADMIN','ZONAL_ADMIN','ZONAL_SUB_ADMIN') and (
+		             district_code = $3))
 		   )
-		 order by role, display_name`, actor.Role, actor.ScopeDistricts, actor.DistrictCode, actor.UserID)
+		 order by role, display_name`,
+		actor.Role, actor.ScopeDistricts, actor.DistrictCode, actor.UserID,
+		actor.ScopeJillas)
 	if err != nil {
 		return nil, err
 	}
@@ -217,27 +254,39 @@ func (r *Repo) Get(ctx context.Context, actor auth.Identity, userID string) (Adm
 
 // visible mirrors List's scope predicate for a single row.
 func visible(actor auth.Identity, a Admin) bool {
+	if a.UserID == actor.UserID {
+		return true
+	}
 	switch actor.Role {
 	case auth.RoleSuperAdmin, auth.RoleSuperSubAdmin:
 		return true
 	case auth.RoleSuperZonalAdmin:
-		if a.UserID == actor.UserID {
-			return true
+		return intersects(actor.ScopeDistricts, a.ScopeDistricts) ||
+			intersects(actor.ScopeJillas, a.ScopeJillas) ||
+			(a.DistrictCode != "" && a.DistrictCode == actor.DistrictCode)
+	case auth.RoleJillaAdmin, auth.RoleJillaSubAdmin:
+		return intersects(actor.ScopeJillas, a.ScopeJillas) ||
+			(a.DistrictCode != "" && a.DistrictCode == actor.DistrictCode)
+	case auth.RoleDistrictAdmin, auth.RoleDistrictSubAdmin, auth.RoleZonalAdmin, auth.RoleZonalSubAdmin:
+		return a.DistrictCode != "" && a.DistrictCode == actor.DistrictCode
+	default:
+		return false
+	}
+}
+
+// intersects reports whether two string sets share at least one non-empty element.
+func intersects(a, b []string) bool {
+	for _, x := range a {
+		if x == "" {
+			continue
 		}
-		for _, d := range actor.ScopeDistricts {
-			if a.DistrictCode == d {
+		for _, y := range b {
+			if x == y {
 				return true
 			}
-			for _, sd := range a.ScopeDistricts {
-				if sd == d {
-					return true
-				}
-			}
 		}
-		return false
-	default:
-		return a.UserID == actor.UserID || (a.DistrictCode != "" && a.DistrictCode == actor.DistrictCode)
 	}
+	return false
 }
 
 // Create validates and writes a delegated admin in one tx, appends grant history, and returns the row.
@@ -258,6 +307,14 @@ func (r *Repo) Create(ctx context.Context, actor auth.Identity, p CreateParams) 
 	if err := normalizeCreate(actor, &p); err != nil {
 		return Admin{}, err
 	}
+	if actor.Role == auth.RoleJillaAdmin && p.Role == auth.RoleDistrictAdmin {
+		// A jilla admin may only place a district inside its own jilla set.
+		var jilla string
+		_ = r.pool.QueryRow(ctx, `select coalesce(jilla_code,'') from admins.district_master where district_code = $1`, p.DistrictCode).Scan(&jilla)
+		if !contains(actor.ScopeJillas, jilla) {
+			return Admin{}, fmt.Errorf("%w: district %s is outside your jillas", ErrForbidden, p.DistrictCode)
+		}
+	}
 	hash, err := r.hasher.Hash(p.Password)
 	if err != nil {
 		return Admin{}, fmt.Errorf("hierarchy: hash password: %w", err)
@@ -273,8 +330,8 @@ func (r *Repo) Create(ctx context.Context, actor auth.Identity, p CreateParams) 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if p.Role == auth.RoleDistrictSubAdmin {
-		// Quota: a district admin may hold at most maxSubAdmins active children (default 10).
+	if isSubRole(p.Role) {
+		// Quota: a parent may hold at most maxSubAdmins active children (default 10).
 		limit := int64(10)
 		var raw []byte
 		if err := tx.QueryRow(ctx, `select grant_limits from admins.portal_users where user_id = $1`, actor.UserID).Scan(&raw); err == nil {
@@ -291,7 +348,7 @@ func (r *Repo) Create(ctx context.Context, actor auth.Identity, p CreateParams) 
 			return Admin{}, err
 		}
 		if int64(n) >= limit {
-			return Admin{}, &ValidationError{Code: "quota_reached", Message: fmt.Sprintf("you can hold at most %d district sub admins", limit)}
+			return Admin{}, &ValidationError{Code: "quota_reached", Message: fmt.Sprintf("you can hold at most %d sub admins", limit)}
 		}
 	}
 
@@ -299,13 +356,31 @@ func (r *Repo) Create(ctx context.Context, actor auth.Identity, p CreateParams) 
 	if err != nil {
 		return Admin{}, err
 	}
-	var district, state any
-	if p.Role == auth.RoleDistrictSubAdmin {
-		district = p.DistrictCode
-		state = geo.StateForDistrict(p.DistrictCode)
+	state := geo.StateForDistrict(p.DistrictCode)
+	mart := derefBool(p.MartAccess, true)
+	food := derefBool(p.FoodAccess, true)
+	pharma := derefBool(p.PharmaAccess, true)
+	caps := p.Capabilities
+	if caps == nil {
+		caps = []string{}
 	}
-	capJSON := p.Capabilities
+	districts := p.Districts
+	if districts == nil {
+		districts = []string{}
+	}
+	jillas := p.Jillas
+	if jillas == nil {
+		jillas = []string{}
+	}
+	zones := p.Zones
+	if zones == nil {
+		zones = []string{}
+	}
 	limits, _ := json.Marshal(p.Limits)
+	delegation, _ := json.Marshal(p.Delegation)
+	if p.Delegation == nil {
+		delegation = []byte("{}")
+	}
 	var expires any
 	if p.ExpiresAt != nil {
 		expires = *p.ExpiresAt
@@ -313,18 +388,39 @@ func (r *Repo) Create(ctx context.Context, actor auth.Identity, p CreateParams) 
 	parent := actor.UserID
 	err = tx.QueryRow(ctx, `
 		insert into admins.portal_users
-		  (user_id, email, display_name, password_hash, password_view, role, state_code, district_code, active, must_change,
-		   capabilities, scope_districts, parent_user_id, delegation_flags, grant_version,
+		  (user_id, email, display_name, password_hash, password_view, role, state_code, district_code,
+		   phone, active, must_change, capabilities, scope_districts, scope_jillas, scope_zones,
+		   mart_access, food_access, pharma_access, parent_user_id, delegation_flags, grant_version,
 		   grant_expires_at, grant_limits, granted_by)
-		values ($1, lower($2), $3, $4, nullif($5, ''), $6, $7, $8, true, true, $9, $10, $11, '{}'::jsonb, 1, $12, $13, $14)
+		values ($1, lower($2), $3, $4, nullif($5, ''), $6, $7, $8,
+		        nullif($9, ''), true, true, $10, $11, $12, $13,
+		        $14, $15, $16, $17, $18, 1,
+		        $19, $20, $21)
 		returning user_id`,
-		id, p.Email, p.DisplayName, hash, view, p.Role, state, district, capJSON, p.Districts, parent, expires, limits, actor.UserID).
+		id, p.Email, p.DisplayName, hash, view, p.Role, nullIfEmpty(state), nullIfEmpty(p.DistrictCode),
+		p.Phone, caps, districts, jillas, zones,
+		mart, food, pharma, parent, delegation,
+		expires, limits, actor.UserID).
 		Scan(&id)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return Admin{}, fmt.Errorf("%w: this email already has a portal login", ErrConflict)
 		}
 		return Admin{}, err
+	}
+	if p.Role == auth.RoleDistrictAdmin && p.DistrictCode != "" {
+		// Keep the legacy district roster in sync so existing roster reads keep working.
+		if _, err := tx.Exec(ctx, `
+			insert into admins.district_admins
+			  (admin_id, name, email, phone, district_code, state_code, active,
+			   mart_access, food_access, pharma_access)
+			values ($1, $2, $3, $4, $5, $6, true, $7, $8, $9)`,
+			"adm-"+id, p.DisplayName, p.Email, p.Phone, p.DistrictCode, state, mart, food, pharma); err != nil {
+			if isUniqueViolation(err) {
+				return Admin{}, fmt.Errorf("%w: this district admin already exists", ErrConflict)
+			}
+			return Admin{}, err
+		}
 	}
 	if err := appendHistory(ctx, tx, id, actor, "create", map[string]any{}, map[string]any{
 		"role": p.Role, "capabilities": p.Capabilities, "scopeDistricts": p.Districts,
@@ -384,6 +480,24 @@ func (r *Repo) Update(ctx context.Context, actor auth.Identity, userID string, u
 	if u.Districts != nil {
 		add("scope_districts = $%d", *u.Districts)
 	}
+	if u.Jillas != nil {
+		add("scope_jillas = $%d", *u.Jillas)
+	}
+	if u.Zones != nil {
+		add("scope_zones = $%d", *u.Zones)
+	}
+	if u.Phone != nil {
+		add("phone = nullif($%d, '')", *u.Phone)
+	}
+	if u.MartAccess != nil {
+		add("mart_access = $%d", *u.MartAccess)
+	}
+	if u.FoodAccess != nil {
+		add("food_access = $%d", *u.FoodAccess)
+	}
+	if u.PharmaAccess != nil {
+		add("pharma_access = $%d", *u.PharmaAccess)
+	}
 	if u.Limits != nil {
 		raw, _ := json.Marshal(*u.Limits)
 		add("grant_limits = $%d", string(raw))
@@ -410,6 +524,24 @@ func (r *Repo) Update(ctx context.Context, actor auth.Identity, userID string, u
 	}
 	if u.Districts != nil {
 		after["scopeDistricts"] = *u.Districts
+	}
+	if u.Jillas != nil {
+		after["scopeJillas"] = *u.Jillas
+	}
+	if u.Zones != nil {
+		after["scopeZones"] = *u.Zones
+	}
+	if u.Phone != nil {
+		after["phone"] = *u.Phone
+	}
+	if u.MartAccess != nil {
+		after["martAccess"] = *u.MartAccess
+	}
+	if u.FoodAccess != nil {
+		after["foodAccess"] = *u.FoodAccess
+	}
+	if u.PharmaAccess != nil {
+		after["pharmaAccess"] = *u.PharmaAccess
 	}
 	if u.Limits != nil {
 		after["grantLimits"] = *u.Limits
@@ -501,11 +633,122 @@ func (r *Repo) CountChildren(ctx context.Context, tx pgx.Tx, parentID string) (i
 	return n, err
 }
 
+// GeoDistrict is one admins.district_master row as the hierarchy geo picker sees it.
+type GeoDistrict struct {
+	DistrictCode  string `json:"districtCode"`
+	DistrictName  string `json:"districtName"`
+	StateCode     string `json:"stateCode"`
+	JillaCode     string `json:"jillaCode,omitempty"`
+	ZoneCode      string `json:"zoneCode,omitempty"`
+	MartEnabled   bool   `json:"martEnabled"`
+	FoodEnabled   bool   `json:"foodEnabled"`
+	PharmaEnabled bool   `json:"pharmaEnabled"`
+}
+
+// Geo is the geographic hierarchy the admin picker renders: states -> jillas -> districts -> zones.
+type Geo struct {
+	States    []string      `json:"states"`
+	Jillas    []string      `json:"jillas"`
+	Districts []GeoDistrict `json:"districts"`
+	Zones     []string      `json:"zones"`
+}
+
+// Geo reads the district master and derives the selectable hierarchy. It is a pure read: the caller
+// still validates every scope it writes against the same master.
+func (r *Repo) Geo(ctx context.Context) (Geo, error) {
+	if err := r.ready(); err != nil {
+		return Geo{}, err
+	}
+	rows, err := r.pool.Query(ctx, `
+		select district_code, district_name, state_code::text,
+		       coalesce(jilla_code,''), coalesce(zone_code,''),
+		       mart_enabled, food_enabled, pharma_enabled
+		  from admins.district_master
+		 where deleted_at is null and is_active
+		 order by (state_code <> 'TN'), state_code, district_name`)
+	if err != nil {
+		return Geo{}, err
+	}
+	defer rows.Close()
+	out := Geo{States: []string{}, Jillas: []string{}, Districts: []GeoDistrict{}, Zones: []string{}}
+	states, jillas, zones := map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
+	for rows.Next() {
+		var d GeoDistrict
+		if err := rows.Scan(&d.DistrictCode, &d.DistrictName, &d.StateCode, &d.JillaCode, &d.ZoneCode,
+			&d.MartEnabled, &d.FoodEnabled, &d.PharmaEnabled); err != nil {
+			return Geo{}, err
+		}
+		out.Districts = append(out.Districts, d)
+		if d.StateCode != "" {
+			states[d.StateCode] = struct{}{}
+		}
+		if d.JillaCode != "" {
+			jillas[d.JillaCode] = struct{}{}
+		}
+		if d.ZoneCode != "" {
+			zones[d.ZoneCode] = struct{}{}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Geo{}, err
+	}
+	for s := range states {
+		out.States = append(out.States, s)
+	}
+	for j := range jillas {
+		out.Jillas = append(out.Jillas, j)
+	}
+	for z := range zones {
+		out.Zones = append(out.Zones, z)
+	}
+	sort.Strings(out.States)
+	sort.Strings(out.Jillas)
+	sort.Strings(out.Zones)
+	return out, nil
+}
+
 /* ---------------------------------------------------------------- rules */
+
+// isSubRole reports whether a role is a sub-admin tier (quota + creation rules apply).
+func isSubRole(role string) bool {
+	switch role {
+	case auth.RoleSuperSubAdmin, auth.RoleJillaSubAdmin, auth.RoleDistrictSubAdmin, auth.RoleZonalSubAdmin:
+		return true
+	}
+	return false
+}
+
+func isSuperFamily(role string) bool {
+	return role == auth.RoleSuperAdmin || role == auth.RoleSuperSubAdmin || role == auth.RoleSuperZonalAdmin
+}
+
+func derefBool(v *bool, fallback bool) bool {
+	if v == nil {
+		return fallback
+	}
+	return *v
+}
+
+func nullIfEmpty(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+// fullManager reports whether the caller may create and manage every delegated tier: the owner, or
+// a super-family admin holding hierarchy.subAdmins.manage.
+func fullManager(actor auth.Identity) bool {
+	if actor.Role == auth.RoleSuperAdmin {
+		return true
+	}
+	return isSuperFamily(actor.Role) && actor.HasCapability("hierarchy.subAdmins.manage")
+}
 
 func normalizeCreate(actor auth.Identity, p *CreateParams) error {
 	p.Email = strings.TrimSpace(strings.ToLower(p.Email))
 	p.DisplayName = strings.TrimSpace(p.DisplayName)
+	p.Phone = strings.TrimSpace(p.Phone)
 	p.DistrictCode = geo.Normalise(p.DistrictCode)
 	if p.Email == "" || !strings.Contains(p.Email, "@") {
 		return &ValidationError{Code: "invalid_email", Message: "a valid email is required"}
@@ -513,8 +756,8 @@ func normalizeCreate(actor auth.Identity, p *CreateParams) error {
 	if len(p.DisplayName) < 2 {
 		return &ValidationError{Code: "invalid_name", Message: "a display name is required"}
 	}
-	if len(p.Password) < 8 {
-		return &ValidationError{Code: "weak_password", Message: "the temporary password must be at least 8 characters"}
+	if len(p.Password) < 12 {
+		return &ValidationError{Code: "weak_password", Message: "the temporary password must be at least 12 characters"}
 	}
 	if err := ValidateLimits(p.Limits); err != nil {
 		return err
@@ -523,46 +766,147 @@ func normalizeCreate(actor auth.Identity, p *CreateParams) error {
 		return &ValidationError{Code: "invalid_expiry", Message: "grant expiry must be in the future"}
 	}
 
+	manager := fullManager(actor)
 	switch p.Role {
 	case auth.RoleSuperSubAdmin:
-		if !actor.HasCapability("hierarchy.subAdmins.manage") {
+		if !manager {
 			return fmt.Errorf("%w: hierarchy.subAdmins.manage is required", ErrForbidden)
 		}
-		if !isSuperRole(actor.Role) {
-			return fmt.Errorf("%w: only a super admin can create a super sub admin", ErrForbidden)
+		if actor.Role != auth.RoleSuperAdmin && actor.Role != auth.RoleSuperSubAdmin {
+			return fmt.Errorf("%w: only the owner or a super sub admin can create a super sub admin", ErrForbidden)
 		}
-		p.DistrictCode, p.Districts = "", nil
+		p.DistrictCode, p.Districts, p.Jillas, p.Zones = "", nil, nil, nil
 	case auth.RoleSuperZonalAdmin:
-		if !actor.HasCapability("hierarchy.zonalAdmins.manage") {
+		if !manager {
 			return fmt.Errorf("%w: hierarchy.zonalAdmins.manage is required", ErrForbidden)
-		}
-		if !isSuperRole(actor.Role) {
-			return fmt.Errorf("%w: only a super admin can create a super zonal admin", ErrForbidden)
-		}
-		if !actor.HasCapability("hierarchy.zonalDistricts.assign") {
-			return fmt.Errorf("%w: hierarchy.zonalDistricts.assign is required", ErrForbidden)
 		}
 		districts, err := normalizeDistricts(p.Districts)
 		if err != nil {
 			return err
 		}
 		p.Districts = districts
-		p.DistrictCode = ""
+		p.DistrictCode, p.Jillas, p.Zones = "", nil, nil
+	case auth.RoleJillaAdmin:
+		if !manager {
+			return fmt.Errorf("%w: hierarchy.subAdmins.manage is required", ErrForbidden)
+		}
+		jillas, err := normalizeCodes(p.Jillas, "missing_jillas", "select at least one jilla")
+		if err != nil {
+			return err
+		}
+		p.Jillas = jillas
+		p.DistrictCode, p.Districts, p.Zones = "", nil, nil
+	case auth.RoleJillaSubAdmin:
+		if !manager && actor.Role != auth.RoleJillaAdmin {
+			return fmt.Errorf("%w: only a jilla admin can create a jilla sub admin", ErrForbidden)
+		}
+		jillas, err := normalizeCodes(p.Jillas, "missing_jillas", "select at least one jilla")
+		if err != nil {
+			return err
+		}
+		if actor.Role == auth.RoleJillaAdmin {
+			for _, j := range jillas {
+				if !contains(actor.ScopeJillas, j) {
+					return fmt.Errorf("%w: jilla %s is outside your scope", ErrForbidden, j)
+				}
+			}
+		}
+		p.Jillas = jillas
+		p.DistrictCode = geo.Normalise(p.DistrictCode)
+		if p.DistrictCode == "" || !geo.IsValid(p.DistrictCode) {
+			return &ValidationError{Code: "unknown_district", Message: "a valid district is required"}
+		}
+		p.Districts, p.Zones = nil, nil
+	case auth.RoleDistrictAdmin:
+		if !manager && actor.Role != auth.RoleJillaAdmin {
+			return fmt.Errorf("%w: only a super admin or jilla admin can create a district admin", ErrForbidden)
+		}
+		if !geo.IsValid(p.DistrictCode) {
+			return &ValidationError{Code: "unknown_district", Message: "a valid district is required"}
+		}
+		if actor.Role == auth.RoleJillaAdmin {
+			// Keep the jilla on the row so a jilla admin can manage only its own districts.
+			p.Jillas = append([]string(nil), actor.ScopeJillas...)
+		} else {
+			p.Jillas = nil
+		}
+		p.Districts, p.Zones = nil, nil
 	case auth.RoleDistrictSubAdmin:
-		if !actor.HasCapability("hierarchy.districtTeam.allow") || !actor.DelegationFlags.CanManageSubAdmins {
-			return fmt.Errorf("%w: district sub admin delegation is not enabled for this account", ErrForbidden)
+		if actor.Role == auth.RoleDistrictAdmin {
+			if !geo.IsValid(actor.DistrictCode) {
+				return &ValidationError{Code: "unknown_district", Message: "the caller has no valid district"}
+			}
+			p.DistrictCode = actor.DistrictCode
+		} else if actor.Role == auth.RoleDistrictSubAdmin {
+			if !actor.DelegationFlags.CanManageSubAdmins {
+				return fmt.Errorf("%w: district sub admin delegation is disabled", ErrForbidden)
+			}
+			p.DistrictCode = actor.DistrictCode
+		} else if manager {
+			if !geo.IsValid(p.DistrictCode) {
+				return &ValidationError{Code: "unknown_district", Message: "a valid district is required"}
+			}
+		} else {
+			return fmt.Errorf("%w: you cannot create a district sub admin", ErrForbidden)
 		}
-		if actor.Role != auth.RoleDistrictAdmin {
-			return fmt.Errorf("%w: only a district admin can create a district sub admin", ErrForbidden)
+		p.Districts, p.Jillas, p.Zones = nil, nil, nil
+	case auth.RoleZonalAdmin:
+		if actor.Role == auth.RoleDistrictAdmin {
+			p.DistrictCode = actor.DistrictCode
+		} else if !manager {
+			return fmt.Errorf("%w: only a district admin or super admin can create a zonal admin", ErrForbidden)
 		}
-		if !geo.IsValid(actor.DistrictCode) {
-			return &ValidationError{Code: "unknown_district", Message: "the caller has no valid district"}
+		if !geo.IsValid(p.DistrictCode) {
+			return &ValidationError{Code: "unknown_district", Message: "a valid district is required"}
 		}
-		// The district is the caller's, never the request's.
-		p.DistrictCode = actor.DistrictCode
-		p.Districts = nil
+		zones, err := normalizeCodes(p.Zones, "missing_zones", "select at least one zone")
+		if err != nil {
+			return err
+		}
+		p.Zones = zones
+		p.Districts, p.Jillas = nil, nil
+	case auth.RoleZonalSubAdmin:
+		if actor.Role == auth.RoleZonalAdmin {
+			p.DistrictCode = actor.DistrictCode
+			zones, err := normalizeCodes(p.Zones, "missing_zones", "select at least one zone")
+			if err != nil {
+				return err
+			}
+			for _, z := range zones {
+				if !contains(actor.ScopeZones, z) {
+					return fmt.Errorf("%w: zone %s is outside your scope", ErrForbidden, z)
+				}
+			}
+			p.Zones = zones
+		} else if manager {
+			if !geo.IsValid(p.DistrictCode) {
+				return &ValidationError{Code: "unknown_district", Message: "a valid district is required"}
+			}
+			zones, err := normalizeCodes(p.Zones, "missing_zones", "select at least one zone")
+			if err != nil {
+				return err
+			}
+			p.Zones = zones
+		} else {
+			return fmt.Errorf("%w: only a zonal admin can create a zonal sub admin", ErrForbidden)
+		}
+		p.Districts, p.Jillas = nil, nil
 	default:
-		return &ValidationError{Code: "invalid_role", Message: "role must be SUPER_SUB_ADMIN, SUPER_ZONAL_ADMIN or DISTRICT_SUB_ADMIN"}
+		return &ValidationError{Code: "invalid_role", Message: "unknown admin role"}
+	}
+
+	// Defaults for vertical access: an omitted flag means "full access".
+	if p.MartAccess == nil {
+		t := true
+		p.MartAccess = &t
+	}
+	if p.FoodAccess == nil {
+		t := true
+		p.FoodAccess = &t
+	}
+	if p.PharmaAccess == nil {
+		t := true
+		p.PharmaAccess = &t
 	}
 
 	caps, err := normalizeCapabilities(p.Capabilities, actor)
@@ -575,6 +919,30 @@ func normalizeCreate(actor auth.Identity, p *CreateParams) error {
 
 func isSuperRole(role string) bool {
 	return role == auth.RoleSuperAdmin || role == auth.RoleSuperSubAdmin || role == auth.RoleSuperZonalAdmin
+}
+
+// normalizeCodes trims, upper-cases, de-duplicates and sorts a scope code list.
+func normalizeCodes(in []string, code, message string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, &ValidationError{Code: code, Message: message}
+	}
+	set := map[string]struct{}{}
+	for _, v := range in {
+		v = strings.ToUpper(strings.TrimSpace(v))
+		if v == "" {
+			continue
+		}
+		set[v] = struct{}{}
+	}
+	if len(set) == 0 {
+		return nil, &ValidationError{Code: code, Message: message}
+	}
+	out := make([]string, 0, len(set))
+	for v := range set {
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func normalizeDistricts(in []string) ([]string, error) {
@@ -626,6 +994,61 @@ func normalizeCapabilities(in []string, actor auth.Identity) ([]string, error) {
 	return out, nil
 }
 
+// manageBasis returns how the caller may manage a subject ("super", "jilla", "district", "zonal")
+// or "" when they may not. The basis decides how far a grant may be edited (a non-super manager can
+// never widen a child past its own capability set).
+func manageBasis(actor auth.Identity, subject Admin) string {
+	switch actor.Role {
+	case auth.RoleSuperAdmin:
+		if subject.Role != auth.RoleSuperAdmin {
+			return "super"
+		}
+	case auth.RoleSuperSubAdmin:
+		if actor.HasCapability("hierarchy.subAdmins.manage") && subject.Role != auth.RoleSuperAdmin {
+			return "super"
+		}
+	case auth.RoleSuperZonalAdmin:
+		if subject.Role == auth.RoleSuperZonalAdmin && actor.HasCapability("hierarchy.zonalDistricts.assign") {
+			// A zonal admin may shrink its own district set (subset enforced in authorizeUpdate).
+			return "super"
+		}
+		if actor.HasCapability("hierarchy.subAdmins.manage") &&
+			subject.Role != auth.RoleSuperAdmin && subject.Role != auth.RoleSuperSubAdmin &&
+			subject.DistrictCode != "" && contains(actor.ScopeDistricts, subject.DistrictCode) {
+			return "super"
+		}
+	case auth.RoleJillaAdmin:
+		switch subject.Role {
+		case auth.RoleJillaSubAdmin, auth.RoleDistrictAdmin:
+			// A jilla admin controls only a district (or jilla sub-admin) inside its own jilla set.
+			if len(subject.Jillas) > 0 && !intersects(actor.ScopeJillas, subject.Jillas) {
+				return ""
+			}
+			if len(subject.Jillas) == 0 && subject.DistrictCode != "" && len(actor.ScopeJillas) == 0 {
+				return ""
+			}
+			return "jilla"
+		}
+	case auth.RoleDistrictAdmin:
+		switch subject.Role {
+		case auth.RoleDistrictSubAdmin, auth.RoleZonalAdmin, auth.RoleZonalSubAdmin:
+			if subject.DistrictCode != "" && subject.DistrictCode == actor.DistrictCode {
+				return "district"
+			}
+		}
+	case auth.RoleDistrictSubAdmin:
+		if actor.DelegationFlags.CanManageSubAdmins && subject.Role == auth.RoleDistrictSubAdmin &&
+			subject.DistrictCode == actor.DistrictCode {
+			return "district"
+		}
+	case auth.RoleZonalAdmin:
+		if subject.Role == auth.RoleZonalSubAdmin && subject.DistrictCode == actor.DistrictCode {
+			return "zonal"
+		}
+	}
+	return ""
+}
+
 // authorizeUpdate enforces who may change what, returns the history change kind.
 func authorizeUpdate(actor auth.Identity, subject Admin, u UpdateParams) (string, error) {
 	if actor.UserID == subject.UserID {
@@ -634,19 +1057,15 @@ func authorizeUpdate(actor auth.Identity, subject Admin, u UpdateParams) (string
 	if subject.Role == auth.RoleSuperAdmin {
 		return "", fmt.Errorf("%w: the owner account is not editable through the hierarchy", ErrForbidden)
 	}
-	super := isSuperRole(actor.Role)
-	districtOwns := actor.Role == auth.RoleDistrictAdmin &&
-		subject.Role == auth.RoleDistrictSubAdmin &&
-		subject.DistrictCode == actor.DistrictCode
+	basis := manageBasis(actor, subject)
+	if basis == "" {
+		return "", fmt.Errorf("%w: you cannot manage this account", ErrForbidden)
+	}
+	super := basis == "super"
 
 	if u.Delegation != nil {
-		// Owner-only policy switch: only SUPER_ADMIN (hierarchy.delegation.manage is owner-only and
-		// the baseline grants "*" to SUPER_ADMIN alone).
 		if !actor.HasCapability("hierarchy.delegation.manage") {
 			return "", fmt.Errorf("%w: only the owner can change delegation policy", ErrForbidden)
-		}
-		if subject.Role != auth.RoleDistrictAdmin {
-			return "", fmt.Errorf("%w: delegation flags apply to district admins only", ErrForbidden)
 		}
 	}
 	if u.Capabilities != nil {
@@ -654,11 +1073,7 @@ func authorizeUpdate(actor auth.Identity, subject Admin, u UpdateParams) (string
 		if err != nil {
 			return "", err
 		}
-		if districtOwns && !actor.DelegationFlags.CanManageSubAdmins {
-			return "", fmt.Errorf("%w: district sub admin delegation is disabled", ErrForbidden)
-		}
-		// A district admin can only give a sub admin what its own tokens can do.
-		if districtOwns {
+		if !super {
 			ok, rejected := auth.DelegableSubset(actor.Capabilities, caps)
 			if len(rejected) > 0 {
 				return "", fmt.Errorf("%w: cannot grant %v", ErrForbidden, rejected)
@@ -679,7 +1094,6 @@ func authorizeUpdate(actor auth.Identity, subject Admin, u UpdateParams) (string
 			return "", err
 		}
 		if actor.Role == auth.RoleSuperZonalAdmin {
-			// A zonal admin may only shrink its own zones, never add districts it does not cover.
 			for _, d := range districts {
 				if !contains(actor.ScopeDistricts, d) {
 					return "", fmt.Errorf("%w: district %s is outside your zones", ErrForbidden, d)
@@ -688,27 +1102,55 @@ func authorizeUpdate(actor auth.Identity, subject Admin, u UpdateParams) (string
 		}
 		*u.Districts = districts
 	}
+	if u.Jillas != nil {
+		switch subject.Role {
+		case auth.RoleJillaAdmin, auth.RoleJillaSubAdmin, auth.RoleSuperZonalAdmin:
+		default:
+			return "", fmt.Errorf("%w: this role has no jilla set", ErrForbidden)
+		}
+		jillas, err := normalizeCodes(*u.Jillas, "missing_jillas", "select at least one jilla")
+		if err != nil {
+			return "", err
+		}
+		if actor.Role == auth.RoleJillaAdmin {
+			for _, j := range jillas {
+				if !contains(actor.ScopeJillas, j) {
+					return "", fmt.Errorf("%w: jilla %s is outside your scope", ErrForbidden, j)
+				}
+			}
+		}
+		*u.Jillas = jillas
+	}
+	if u.Zones != nil {
+		if subject.Role != auth.RoleZonalAdmin && subject.Role != auth.RoleZonalSubAdmin {
+			return "", fmt.Errorf("%w: only a zonal admin has a zone set", ErrForbidden)
+		}
+		zones, err := normalizeCodes(*u.Zones, "missing_zones", "select at least one zone")
+		if err != nil {
+			return "", err
+		}
+		if actor.Role == auth.RoleZonalAdmin {
+			for _, z := range zones {
+				if !contains(actor.ScopeZones, z) {
+					return "", fmt.Errorf("%w: zone %s is outside your scope", ErrForbidden, z)
+				}
+			}
+		}
+		*u.Zones = zones
+	}
 	if u.Limits != nil {
 		if err := ValidateLimits(*u.Limits); err != nil {
 			return "", err
 		}
-		if !super && !districtOwns {
-			return "", fmt.Errorf("%w: limits are set by a super admin", ErrForbidden)
+		if basis != "super" && basis != "district" && basis != "jilla" {
+			return "", fmt.Errorf("%w: limits are set by a parent admin", ErrForbidden)
 		}
 	}
 	if u.ExpiresAt != nil && *u.ExpiresAt != nil && !(*u.ExpiresAt).After(time.Now()) {
 		return "", &ValidationError{Code: "invalid_expiry", Message: "grant expiry must be in the future"}
 	}
-	if u.Active != nil {
-		if !super && !districtOwns {
-			return "", fmt.Errorf("%w: you cannot change this account's status", ErrForbidden)
-		}
-		if *u.Active && subject.GrantExpired {
-			return "", &ValidationError{Code: "grant_expired", Message: "extend the grant before reactivating this account"}
-		}
-	}
-	if !super && !districtOwns {
-		return "", fmt.Errorf("%w: you cannot manage this account", ErrForbidden)
+	if u.Active != nil && *u.Active && subject.GrantExpired {
+		return "", &ValidationError{Code: "grant_expired", Message: "extend the grant before reactivating this account"}
 	}
 
 	switch {
@@ -716,13 +1158,15 @@ func authorizeUpdate(actor auth.Identity, subject Admin, u UpdateParams) (string
 		return "delegation", nil
 	case u.Capabilities != nil:
 		return "capabilities", nil
-	case u.Districts != nil:
+	case u.Districts != nil, u.Jillas != nil, u.Zones != nil:
 		return "scope", nil
 	case u.Limits != nil:
 		return "limits", nil
 	case u.ExpiresAt != nil:
 		return "expiry", nil
 	case u.Active != nil:
+		return "status", nil
+	case u.Phone != nil, u.MartAccess != nil, u.FoodAccess != nil, u.PharmaAccess != nil:
 		return "status", nil
 	default:
 		return "", &ValidationError{Code: "empty_update", Message: "nothing to update"}
@@ -736,17 +1180,10 @@ func authorizeDelete(actor auth.Identity, subject Admin) error {
 	if subject.Role == auth.RoleSuperAdmin {
 		return fmt.Errorf("%w: the owner account cannot be deleted here", ErrForbidden)
 	}
-	if isSuperRole(actor.Role) {
-		return nil
+	if manageBasis(actor, subject) == "" {
+		return fmt.Errorf("%w: you cannot manage this account", ErrForbidden)
 	}
-	if actor.Role == auth.RoleDistrictAdmin && subject.Role == auth.RoleDistrictSubAdmin &&
-		subject.DistrictCode == actor.DistrictCode {
-		if !actor.DelegationFlags.CanManageSubAdmins {
-			return fmt.Errorf("%w: district sub admin delegation is disabled", ErrForbidden)
-		}
-		return nil
-	}
-	return fmt.Errorf("%w: you cannot manage this account", ErrForbidden)
+	return nil
 }
 
 // limitKeys are the grant limit knobs. Money values are integer paise, never floats.
@@ -797,6 +1234,79 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// GeoDistrict is one district option for the hierarchy picker.
+type GeoDistrict struct {
+	DistrictCode  string `json:"districtCode"`
+	DistrictName  string `json:"districtName"`
+	StateCode     string `json:"stateCode"`
+	JillaCode     string `json:"jillaCode,omitempty"`
+	ZoneCode      string `json:"zoneCode,omitempty"`
+	MartEnabled   bool   `json:"martEnabled"`
+	FoodEnabled   bool   `json:"foodEnabled"`
+	PharmaEnabled bool   `json:"pharmaEnabled"`
+}
+
+// Geo is the full geographic picker payload: states, jillas, districts and zones derived from
+// admins.district_master so the UI never invents a region code.
+type Geo struct {
+	States    []string      `json:"states"`
+	Jillas    []string      `json:"jillas"`
+	Zones     []string      `json:"zones"`
+	Districts []GeoDistrict `json:"districts"`
+}
+
+// Geo reads the active district master once and returns the deduplicated picker lists.
+func (r *Repo) Geo(ctx context.Context) (Geo, error) {
+	if err := r.ready(); err != nil {
+		return Geo{}, err
+	}
+	rows, err := r.pool.Query(ctx, `
+		select district_code, district_name, coalesce(state_code,''), coalesce(jilla_code,''),
+		       coalesce(zone_code,''), mart_enabled, food_enabled, pharma_enabled
+		  from admins.district_master
+		 where is_active
+		 order by coalesce(state_code,''), district_name`)
+	if err != nil {
+		return Geo{}, err
+	}
+	defer rows.Close()
+	g := Geo{States: []string{}, Jillas: []string{}, Zones: []string{}, Districts: []GeoDistrict{}}
+	states, jillas, zones := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for rows.Next() {
+		var d GeoDistrict
+		if err := rows.Scan(&d.DistrictCode, &d.DistrictName, &d.StateCode, &d.JillaCode,
+			&d.ZoneCode, &d.MartEnabled, &d.FoodEnabled, &d.PharmaEnabled); err != nil {
+			return Geo{}, err
+		}
+		g.Districts = append(g.Districts, d)
+		if d.StateCode != "" {
+			states[d.StateCode] = true
+		}
+		if d.JillaCode != "" {
+			jillas[d.JillaCode] = true
+		}
+		if d.ZoneCode != "" {
+			zones[d.ZoneCode] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Geo{}, err
+	}
+	for v := range states {
+		g.States = append(g.States, v)
+	}
+	for v := range jillas {
+		g.Jillas = append(g.Jillas, v)
+	}
+	for v := range zones {
+		g.Zones = append(g.Zones, v)
+	}
+	sort.Strings(g.States)
+	sort.Strings(g.Jillas)
+	sort.Strings(g.Zones)
+	return g, nil
 }
 
 func isUniqueViolation(err error) bool {

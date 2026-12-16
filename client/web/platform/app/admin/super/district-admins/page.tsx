@@ -1,8 +1,7 @@
-import { pageMetadata } from "@/lib/seo";
-import PageClient from "./page.client";
+import { redirect } from "next/navigation";
 
-export const metadata = pageMetadata("District admin accounts", "Create, edit, deactivate and delete Tiruchirappalli (TTC) district admin accounts, with coverage warnings.");
-
+// The district-admin roster moved into the unified Team & Access console. Keep old bookmarks
+// working by redirecting straight to the District tier filter.
 export default function Page() {
-  return <PageClient />;
+  redirect("/admin/super/hierarchy?tier=DISTRICT_ADMIN");
 }

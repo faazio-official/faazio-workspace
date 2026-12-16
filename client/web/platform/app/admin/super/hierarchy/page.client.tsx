@@ -7,8 +7,8 @@ export default function HierarchyPageClient() {
   return (
     <>
       <PageHeader
-        title="Hierarchy"
-        description="Delegate part of the console with a named permission set, an optional expiry and a district scope. The owner account is never delegable."
+        title="Team & Access"
+        description="Every admin tier in one roster: delegate a scope, a vertical and a permission set."
       />
       <SectionCard>
         <HierarchyConsole scope="super" />

@@ -34,7 +34,28 @@ func (h *Handler) Register(r chi.Router) {
 		r.Delete("/admins/{id}", h.delete)
 		r.Get("/admins/{id}/history", h.history)
 		r.Get("/capabilities", h.capabilities)
+		r.Get("/geo", h.geo)
 	})
+}
+
+func (h *Handler) geo(w http.ResponseWriter, r *http.Request) {
+	actor, ok := auth.IdentityFromContext(r.Context())
+	if !ok {
+		httpx.Fail(w, http.StatusUnauthorized, "unauthenticated", "sign in first")
+		return
+	}
+	// Every admin tier that can manage another needs the picker; a read-only view of the hierarchy
+	// is enough for the caller's own scope, so any admin may read it.
+	if !auth.IsAdminRole(actor.Role) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "admin role required")
+		return
+	}
+	g, err := h.repo.Geo(r.Context())
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, g)
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -71,10 +92,18 @@ type createBody struct {
 	Role         string         `json:"role"`
 	DistrictCode string         `json:"districtCode"`
 	Districts    []string       `json:"districts"`
+	Jillas       []string       `json:"jillas"`
+	Zones        []string       `json:"zones"`
+	Phone        string         `json:"phone"`
 	Capabilities []string       `json:"capabilities"`
 	Limits       map[string]any `json:"limits"`
 	ExpiresAt    string         `json:"expiresAt"`
 	Password     string         `json:"password"`
+	InviteMode   string         `json:"inviteMode"`
+	MartAccess   *bool          `json:"martAccess"`
+	FoodAccess   *bool          `json:"foodAccess"`
+	PharmaAccess *bool          `json:"pharmaAccess"`
+	Delegation   map[string]bool `json:"delegation"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -93,9 +122,17 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		Role:         body.Role,
 		DistrictCode: body.DistrictCode,
 		Districts:    body.Districts,
+		Jillas:       body.Jillas,
+		Zones:        body.Zones,
+		Phone:        body.Phone,
 		Capabilities: body.Capabilities,
 		Limits:       body.Limits,
 		Password:     body.Password,
+		InviteMode:   body.InviteMode,
+		MartAccess:   body.MartAccess,
+		FoodAccess:   body.FoodAccess,
+		PharmaAccess: body.PharmaAccess,
+		Delegation:   body.Delegation,
 	}
 	if body.ExpiresAt != "" {
 		t, err := parseTime(body.ExpiresAt)
@@ -116,10 +153,16 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 type updateBody struct {
 	Capabilities *[]string        `json:"capabilities"`
 	Districts    *[]string        `json:"districts"`
+	Jillas       *[]string        `json:"jillas"`
+	Zones        *[]string        `json:"zones"`
 	Limits       *map[string]any  `json:"limits"`
 	ExpiresAt    *string          `json:"expiresAt"`
 	Active       *bool            `json:"active"`
 	Delegation   *map[string]bool `json:"delegation"`
+	Phone        *string          `json:"phone"`
+	MartAccess   *bool            `json:"martAccess"`
+	FoodAccess   *bool            `json:"foodAccess"`
+	PharmaAccess *bool            `json:"pharmaAccess"`
 }
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
@@ -135,9 +178,15 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	u := UpdateParams{
 		Capabilities: body.Capabilities,
 		Districts:    body.Districts,
+		Jillas:       body.Jillas,
+		Zones:        body.Zones,
 		Limits:       body.Limits,
 		Active:       body.Active,
 		Delegation:   body.Delegation,
+		Phone:        body.Phone,
+		MartAccess:   body.MartAccess,
+		FoodAccess:   body.FoodAccess,
+		PharmaAccess: body.PharmaAccess,
 	}
 	if body.ExpiresAt != nil {
 		var t *time.Time
@@ -196,7 +245,9 @@ func (h *Handler) capabilities(w http.ResponseWriter, r *http.Request) {
 	roles := map[string][]string{}
 	for _, role := range []string{
 		auth.RoleSuperAdmin, auth.RoleSuperSubAdmin, auth.RoleSuperZonalAdmin,
+		auth.RoleJillaAdmin, auth.RoleJillaSubAdmin,
 		auth.RoleDistrictAdmin, auth.RoleDistrictSubAdmin,
+		auth.RoleZonalAdmin, auth.RoleZonalSubAdmin,
 	} {
 		roles[role] = auth.RoleBaseline(role)
 	}

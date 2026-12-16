@@ -7,8 +7,8 @@ export default function DistrictTeamPageClient() {
   return (
     <>
       <PageHeader
-        title="Team"
-        description="Share the district console with sub-admins. You choose their permissions, their district and whether their access expires."
+        title="Team & Access"
+        description="Your district assistants and zonal admins, in one place."
       />
       <SectionCard>
         <HierarchyConsole scope="district" />

@@ -441,6 +441,12 @@ var writeInvalidation = []struct {
 		purge: []string{cache.PortalUserBoardPrefix()},
 	},
 	{
+		// Delegated admin hierarchy: a create, a grant edit, a pause/delete, a capability or
+		// scope change. Every list/roster read is cached behind the portal-user board.
+		match: []string{"/admin/hierarchy"},
+		purge: []string{cache.PortalUserBoardPrefix()},
+	},
+	{
 		// Legal documents: a Super Admin update bumps the version, so every public copy (landing
 		// page, mobile app, seller setup screen) must be re-read instead of waiting for its TTL.
 		match: []string{"/admin/legal"},
