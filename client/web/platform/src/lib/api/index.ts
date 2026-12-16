@@ -2781,6 +2781,30 @@ export function loginEmailCollision(err: unknown): LoginEmailCollision | null {
   };
 }
 
+/** The other account that already owns a seller contact email, as `email_belongs_to_other_role` names it. */
+export interface ContactEmailCollision {
+  /** The portal role that owns the address (SUPER_ADMIN, DISTRICT_ADMIN, SELLER, …). */
+  role: string;
+  /** Its display / owner name, so the admin recognises the account. */
+  name: string;
+  /** Its row id: the portal user_id, district admin_id or seller_id. */
+  id: string;
+}
+
+/**
+ * The cross-role collision a contact-email update answered (`email_belongs_to_other_role`), or null
+ * for any other failure. The gateway names the role, account and id in the envelope.
+ */
+export function contactEmailCollision(err: unknown): ContactEmailCollision | null {
+  if (!(err instanceof ApiError) || err.code !== "email_belongs_to_other_role") return null;
+  const d = err.details ?? {};
+  const text = (key: string) => (typeof d[key] === "string" ? (d[key] as string) : "");
+  const details = (d["details"] ?? {}) as Record<string, unknown>;
+  const pick = (key: string) =>
+    text(key) || (typeof details[key] === "string" ? (details[key] as string) : "");
+  return { role: pick("conflictRole"), name: pick("conflictName"), id: pick("conflictId") };
+}
+
 /**
  * Move every shop of `sourceSellerId` onto `targetSellerId` and retire the source account
  * (`POST /sellers/{id}/merge-into/{targetSellerId}`, superadmin only). It is the recommended fix for
@@ -2947,6 +2971,7 @@ export async function updateSeller(sellerId: string, patch: SellerProfilePatch):
     if (patch.pan !== undefined) beforeValues.pan = before.pan;
     if (patch.businessAddress !== undefined) beforeValues.businessAddress = before.businessAddress;
     if (patch.contactPhone !== undefined) beforeValues.contactPhone = before.contactPhone;
+    if (patch.contactEmail !== undefined) beforeValues.contactEmail = before.contactEmail;
   }
   audit({
     action: "SELLER_PROFILE_UPDATE",

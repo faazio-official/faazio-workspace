@@ -28,6 +28,12 @@ import { SectorPill, StatusPill } from "@/components/patterns/Pills";
 import { maskPan } from "@/components/patterns/SellerIdentityCard";
 import { SellerSourceBadge } from "@/components/sellers/SellerSourceBadge";
 import { SellerLoginCollisionDialog } from "@/components/sellers/SellerLoginCollisionDialog";
+import {
+  SellerContactEmailWarning,
+  collisionFromError,
+  findContactEmailOwner,
+  type EmailCollision,
+} from "@/components/sellers/SellerContactEmailCollision";
 import { ShopEditDialog } from "@/components/sellers/ShopEditDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,6 +47,7 @@ import { uploadPrivateDocument } from "@/lib/media/kyc";
 import { ApiError } from "@/lib/api/http";
 import {
   fetchPrivateDocumentUrl,
+  listPortalCredentials,
   loginEmailCollision,
   rejectSellerApplication,
   requestSellerDocument,
@@ -54,9 +61,14 @@ import {
   verifySellerKyc,
   type LoginEmailCollision,
 } from "@/lib/api";
+import { useDistrictAdmins } from "@/lib/api/hooks";
+import { usePortalStore } from "@/lib/api/store";
+import { listAdmins, type DelegatedAdmin } from "@/lib/api/hierarchy";
 import type {
   BankAccount,
+  DistrictAdmin,
   KycDocument,
+  PortalCredential,
   SellerDetail,
   SellerLoginCredential,
   SellerStatus,
@@ -82,6 +94,8 @@ const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/;
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 /** A Food shop's FSSAI licence is 14 digits (0207); the gateway refuses anything else. */
 const FSSAI_RE = /^[0-9]{14}$/;
+/** The contact email is the seller's sign-in identity: shaped like the gateway's own check. */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Which inline editor (or action) is in flight, so every button disables on its own write. */
 type Busy =
@@ -266,8 +280,14 @@ export function SellerTwoStepApplication({
   const [ownerDraft, setOwnerDraft] = useState({
     ownerName: detail.ownerName,
     contactPhone: detail.contactPhone,
+    contactEmail: detail.contactEmail ?? "",
     businessAddress: detail.businessAddress,
   });
+  // Cross-role sources for the contact-email check: every portal login (admins + sellers), the
+  // district-admin roster (pending invites have no login yet) and the loaded seller roster.
+  const [loginDirectory, setLoginDirectory] = useState<PortalCredential[]>([]);
+  const [teamAdmins, setTeamAdmins] = useState<DelegatedAdmin[]>([]);
+  const [serverEmailConflict, setServerEmailConflict] = useState<EmailCollision | null>(null);
   const [editingTax, setEditingTax] = useState(false);
   const [taxDraft, setTaxDraft] = useState({ pan: detail.pan, gstin: detail.gstin ?? "" });
 
@@ -287,10 +307,18 @@ export function SellerTwoStepApplication({
     setOwnerDraft({
       ownerName: detail.ownerName,
       contactPhone: detail.contactPhone,
+      contactEmail: detail.contactEmail ?? "",
       businessAddress: detail.businessAddress,
     });
     setEditingOwner(false);
-  }, [detail.sellerId, detail.ownerName, detail.contactPhone, detail.businessAddress]);
+    setServerEmailConflict(null);
+  }, [
+    detail.sellerId,
+    detail.ownerName,
+    detail.contactPhone,
+    detail.contactEmail,
+    detail.businessAddress,
+  ]);
 
   useEffect(() => {
     setTaxDraft({ pan: detail.pan, gstin: detail.gstin ?? "" });
@@ -314,6 +342,47 @@ export function SellerTwoStepApplication({
     detail.bankAccount?.ifsc,
     detail.bankAccount?.upiId,
   ]);
+
+  // The email check reads the team & access logins when the owner form opens, so a typed address
+  // that already belongs to an admin tier or another seller is caught before Save is pressed.
+  useEffect(() => {
+    if (!editingOwner) return;
+    let cancelled = false;
+    void Promise.allSettled([listAdmins(), listPortalCredentials()]).then(([admins, logins]) => {
+      if (cancelled) return;
+      setTeamAdmins(admins.status === "fulfilled" ? admins.value : []);
+      setLoginDirectory(logins.status === "fulfilled" ? logins.value : []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editingOwner]);
+
+  const districtRoster: DistrictAdmin[] = useDistrictAdmins();
+  const sellers = usePortalStore((s) => s.sellers);
+  // Live cross-role match on the typed address, plus the gateway's 409 if it landed first.
+  const emailConflict: EmailCollision | null = useMemo(() => {
+    if (!editingOwner) return null;
+    const local = findContactEmailOwner(ownerDraft.contactEmail, detail.sellerId, {
+      credentials: loginDirectory,
+      admins: teamAdmins,
+      districtAdmins: districtRoster,
+      sellers,
+    });
+    return local ?? serverEmailConflict;
+  }, [
+    editingOwner,
+    ownerDraft.contactEmail,
+    detail.sellerId,
+    loginDirectory,
+    teamAdmins,
+    districtRoster,
+    sellers,
+    serverEmailConflict,
+  ]);
+
+  const emailDraft = ownerDraft.contactEmail.trim().toLowerCase();
+  const emailChanged = emailDraft !== (detail.contactEmail ?? "").trim().toLowerCase();
 
   // A document request is per (docType, shop): a licence ask names its shop, an account-level KYC ask
   // carries no shop at all (SellerShopList applies the same rule to the shop cards).
@@ -414,21 +483,43 @@ export function SellerTwoStepApplication({
       toast.error("The owner number is 10 digits");
       return;
     }
+    if (!EMAIL_RE.test(emailDraft)) {
+      toast.error("Enter a valid contact email");
+      return;
+    }
+    if (emailConflict) return;
+    const changed = emailChanged;
     setBusy("owner");
+    setServerEmailConflict(null);
     try {
       await updateSeller(detail.sellerId, {
         ownerName,
         contactPhone: ownerDraft.contactPhone.trim(),
+        contactEmail: emailDraft,
         businessAddress: ownerDraft.businessAddress.trim(),
       });
-      toast.success("Business details saved");
+      toast.success(changed ? "Contact email updated" : "Business details saved");
+      setEditingOwner(false);
       await onChanged();
     } catch (err) {
+      const clash = collisionFromError(err);
+      if (clash) {
+        // The gateway checked the same roles in its transaction: show the same inline card.
+        setServerEmailConflict(clash);
+        return;
+      }
       toast.error("Could not save those details", { description: refusal(err, "") });
     } finally {
       setBusy(null);
     }
-  }, [detail.sellerId, onChanged, ownerDraft]);
+  }, [
+    detail.sellerId,
+    emailChanged,
+    emailConflict,
+    emailDraft,
+    onChanged,
+    ownerDraft,
+  ]);
 
   const saveTax = useCallback(async () => {
     const pan = taxDraft.pan.trim().toUpperCase();
@@ -696,6 +787,19 @@ export function SellerTwoStepApplication({
                 }
               />
             </Field>
+            <Field label="Contact email">
+              <Input
+                type="email"
+                className="num"
+                autoComplete="off"
+                value={ownerDraft.contactEmail}
+                onChange={(e) => {
+                  setServerEmailConflict(null);
+                  setOwnerDraft((d) => ({ ...d, contactEmail: e.target.value }));
+                }}
+              />
+            </Field>
+            {emailConflict ? <SellerContactEmailWarning conflict={emailConflict} /> : null}
             <Field label="Business address">
               <Textarea
                 rows={2}
@@ -703,10 +807,6 @@ export function SellerTwoStepApplication({
                 onChange={(e) => setOwnerDraft((d) => ({ ...d, businessAddress: e.target.value }))}
               />
             </Field>
-            <p className="text-[12px] text-muted-foreground">
-              The contact email is the application&apos;s sign-in address and the customer-app owner is
-              fixed at submission, so neither is editable here.
-            </p>
             <div className="flex justify-end gap-2">
               <Button
                 size="sm"
@@ -716,7 +816,13 @@ export function SellerTwoStepApplication({
               >
                 Cancel
               </Button>
-              <Button size="sm" disabled={busy === "owner"} onClick={() => void saveOwner()}>
+              <Button
+                size="sm"
+                disabled={
+                  busy === "owner" || Boolean(emailConflict) || !EMAIL_RE.test(emailDraft)
+                }
+                onClick={() => void saveOwner()}
+              >
                 {busy === "owner" ? "Saving…" : "Save business details"}
               </Button>
             </div>
