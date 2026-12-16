@@ -41,29 +41,28 @@ portal row are the same code path; only the entry point differs.
 | 16 | Mark delivered | Portal → Order → `Mark delivered` | `PUT /orders/{id}/status` | [order-lifecycle.md](docs/user-interaction-workflow/seller/orders/order-lifecycle.md) |
 | 17 | Print the kitchen ticket | Portal → Order → `Print KOT` / `Print` | — (print only) | [order-lifecycle.md](docs/user-interaction-workflow/seller/orders/order-lifecycle.md) |
 | 18 | Search order history | Portal → Order history | `GET /seller/orders` (filtered) | [order-lifecycle.md](docs/user-interaction-workflow/seller/orders/order-lifecycle.md) |
-| 19 | Returns — approve / reject | Portal → Returns | `PUT /seller/returns/{id}` | [order-lifecycle.md](docs/user-interaction-workflow/seller/orders/order-lifecycle.md) |
-| 20 | Notifications + deep links | Portal header bell | `POST /notifications/{id}/read`, `/read-all` | [notifications.md](docs/user-interaction-workflow/seller/web-portal/notifications.md) |
-| 21 | Payouts ledger + invoices | Portal → Payments | `GET /settlements`, `/payouts`, `/seller/payout-invoices/{id}` | [payouts-ledger.md](docs/user-interaction-workflow/seller/orders/payouts-ledger.md) |
-| 22 | Business profile | Portal → Settings → Profile | `PATCH /sellers/{id}` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
-| 23 | Bank account change (request → Super Admin approval) | Portal → Settings → Bank & shop | `POST /sellers/{id}/change-requests` (`PUT /sellers/{id}/bank-account` answers `202` with the same request) | [change-requests.md](docs/user-interaction-workflow/seller/web-portal/change-requests.md) |
-| 23b | Approve/reject a seller change request | Admin → Super → Seller change requests | `PATCH /admin/seller-change-requests/{requestId}/approve` or `…/reject` | [change-requests.md](docs/user-interaction-workflow/seller/web-portal/change-requests.md) |
-| 24 | Notification preferences | Portal → Settings → Notifications | `PUT /seller/notifications/preferences` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
-| 25 | Theme | Portal → Settings → Appearance | device-local | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
-| 26 | Invite a sub-user | Portal → Settings → Sub-users | `POST /seller/sub-users` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
-| 27 | Accept an invite | `/accept-invite?token=…` | `POST /seller/sub-users/accept` | [accept-invite.md](docs/user-interaction-workflow/seller/web-portal/accept-invite.md) |
-| 28 | Change email / password | Portal → Settings → Security | `PUT /auth/portal/email`, `/password` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
-| 29 | Run an ad campaign | Portal → Ads → `New hero campaign` | `POST /ads` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 30 | Fill a prescription | Portal → Prescriptions | `PUT /seller/prescriptions/{id}/quote`, status | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 31 | Approve a fee change | Admin → Fee change requests board | `PATCH /seller/fee-change-requests/{id}/approve` or `…/reject` | [fee-change-requests.md](docs/user-interaction-workflow/seller/web-portal/fee-change-requests.md) |
-| 32 | Home, tabs and range | Portal → Home | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 33 | Analytics | Portal → Analytics | `GET /analytics/series|ranks` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 34 | Answer or flag a review | Portal → Reviews | `POST /vendors/{id}/reviews/{id}/reply`, `…/flag` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 35 | Explore + sign out | Portal → Explore | session end | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 36 | Outlet profile (read-only) | Portal → Outlet info | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 37 | Go offline with a reason | Portal → Restaurant/Store status | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 38 | Delivery settings | Portal → Status → Delivery settings | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 39 | Rush mode | Portal → Rush in kitchen | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
-| 40 | Support ticket | Portal → Support | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 19 | Notifications + deep links | Portal header bell | `POST /notifications/{id}/read`, `/read-all` | [notifications.md](docs/user-interaction-workflow/seller/web-portal/notifications.md) |
+| 20 | Payouts ledger + invoices | Portal → Payments | `GET /settlements`, `/payouts`, `/seller/payout-invoices/{id}` | [payouts-ledger.md](docs/user-interaction-workflow/seller/orders/payouts-ledger.md) |
+| 21 | Business profile | Portal → Settings → Profile | `PATCH /sellers/{id}` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
+| 22 | Bank account change (request → Super Admin approval) | Portal → Settings → Bank & shop | `POST /sellers/{id}/change-requests` (`PUT /sellers/{id}/bank-account` answers `202` with the same request) | [change-requests.md](docs/user-interaction-workflow/seller/web-portal/change-requests.md) |
+| 22b | Approve/reject a seller change request | Admin → Super → Seller change requests | `PATCH /admin/seller-change-requests/{requestId}/approve` or `…/reject` | [change-requests.md](docs/user-interaction-workflow/seller/web-portal/change-requests.md) |
+| 23 | Notification preferences | Portal → Settings → Notifications | `PUT /seller/notifications/preferences` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
+| 24 | Theme | Portal → Settings → Appearance | device-local | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
+| 25 | Invite a sub-user | Portal → Settings → Sub-users | `POST /seller/sub-users` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
+| 26 | Accept an invite | `/accept-invite?token=…` | `POST /seller/sub-users/accept` | [accept-invite.md](docs/user-interaction-workflow/seller/web-portal/accept-invite.md) |
+| 27 | Change email / password | Portal → Settings → Security | `PUT /auth/portal/email`, `/password` | [settings.md](docs/user-interaction-workflow/seller/web-portal/settings.md) |
+| 28 | Run an ad campaign | Portal → Ads → `New hero campaign` | `POST /ads` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 29 | Fill a prescription | Portal → Prescriptions | `PUT /seller/prescriptions/{id}/quote`, status | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 30 | Approve a fee change | Admin → Fee change requests board | `PATCH /seller/fee-change-requests/{id}/approve` or `…/reject` | [fee-change-requests.md](docs/user-interaction-workflow/seller/web-portal/fee-change-requests.md) |
+| 31 | Home, tabs and range | Portal → Home | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 32 | Analytics | Portal → Analytics | `GET /analytics/series|ranks` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 33 | Answer or flag a review | Portal → Reviews | `POST /vendors/{id}/reviews/{id}/reply`, `…/flag` | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 34 | Explore + sign out | Portal → Explore | session end | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 35 | Outlet profile (read-only) | Portal → Outlet info | reads only | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 36 | Go offline with a reason | Portal → Restaurant/Store status | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 37 | Delivery settings | Portal → Status → Delivery settings | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 38 | Rush mode | Portal → Rush in kitchen | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
+| 39 | Support ticket | Portal → Support | client-local today | [seller-console.md](docs/user-interaction-workflow/seller/web-portal/seller-console.md) |
 
 ## Gap analysis (as of this revision)
 

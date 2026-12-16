@@ -28,8 +28,7 @@
    and notifies the customer.
 7. Further transitions use `PUT /orders/{id}/status`; illegal moves are rejected by
    `checkout.TransitionCheckoutOrder`, which also rewrites `status_date = now()`.
-8. Returns/cancellations appear in `/seller/returns`; `advanceOrder` updates them.
-9. New orders are fanned out to seller portal users through the notifications outbox.
+8. New orders are fanned out to seller portal users through the notifications outbox.
 
 ## State
 

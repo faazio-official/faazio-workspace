@@ -38,7 +38,7 @@ application) reuses `seller-onboarding.ts` unchanged.
 | 4 | Maintain your catalog | 6 | catalog-list → catalog-edit → catalog-trash | [product-trash.md](./catalog/product-trash.md) |
 | 5 | Reprice and restock | 2 | pricing, inventory | [price-update.md](./catalog/price-update.md) |
 | 6 | Menus, offers and add-ons | 9 | menus, offers, addons | [offers.md](./catalog/offers.md) · [addons.md](./web-portal/addons.md) |
-| 7 | Take and fulfil orders | 8 | orders-board → orders-detail → pickup-qr, returns | [order-lifecycle.md](./orders/order-lifecycle.md) |
+| 7 | Take and fulfil orders | 8 | orders-board → orders-detail → pickup-qr | [order-lifecycle.md](./orders/order-lifecycle.md) |
 | 8 | Print, search and reject | 6 | orders-detail, order-history, orders-reject | [order-lifecycle.md](./orders/order-lifecycle.md) |
 | 9 | Notifications | 4 | hub → notifications | [notifications.md](./web-portal/notifications.md) |
 | 10 | Payouts | 5 | payouts | [payouts-ledger.md](./orders/payouts-ledger.md) |
@@ -152,7 +152,7 @@ carries `Step n of 5`; the fixed bar reads `Continue` until the last step, then 
 | Add add-on to a dish | tap | `POST /seller/menu-addons` / `DELETE /seller/menu-addons/{venueId}/{dishId}/{addonId}` |
 | Submit for review | tap | `POST /seller/addons/{addonId}/submit-for-review` |
 
-### 7. Take and fulfil orders (portal `/seller/orders`, `/seller/orders/[id]`, `/seller/returns`)
+### 7. Take and fulfil orders (portal `/seller/orders`, `/seller/orders/[id]`)
 
 The board's tabs read `Preparing / Ready / Out for delivery / Delivered` for a Food shop and
 `New / Packed / Shipped / Delivered` elsewhere, with counts on each tab.
@@ -166,7 +166,6 @@ The board's tabs read `Preparing / Ready / Out for delivery / Delivered` for a F
 | Scan the QR at pickup | scan | `POST /delivery/pickup/verify` (rider side) |
 | Mark delivered | tap | `PUT /orders/{id}/status` → `SHIPPED` → `DELIVERED` |
 | Reject | tap | `PUT /seller/orders/{id}/reject` (reason per sector, refund + notify) |
-| Handle a return (`Reject`) | tap | `/seller/returns` — approve or reject the return; the refund is drawn from the next settlement |
 
 ### 8. Print, search and reject (portal `/seller/orders/[id]`, `/seller/order-history`, `/seller/orders`)
 

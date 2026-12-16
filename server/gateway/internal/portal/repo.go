@@ -664,6 +664,89 @@ func (r *Repo) ReassignSellerLogin(ctx context.Context, userID, sellerID, displa
 	return tag.RowsAffected() == 1, nil
 }
 
+// StoreCount returns how many shops (`directory.stores` rows) a seller account owns. The approval
+// provisioner reads it to tell an EMPTY account shell (0 shops) from a working account: an empty
+// shell's login is re-linked to the newly approved seller instead of being refused as a collision.
+func (r *Repo) StoreCount(ctx context.Context, sellerID string) (int, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	sellerID = strings.TrimSpace(sellerID)
+	if sellerID == "" {
+		return 0, nil
+	}
+	var n int
+	if err := r.pool.QueryRow(ctx, `
+		select count(*)::int from directory.stores where seller_id = $1`, sellerID).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// RelinkSellerLogin repoints an EMPTY account shell's owner login at the newly approved seller
+// WITHOUT touching its password: the merchant keeps the sign-in they already have and lands straight
+// on the shop they were approved for. It only ever moves a live SELLER owner credential whose
+// current seller owns no shop, so a working account is never silently taken away from its owner.
+// ok=false when the row no longer qualifies (a shop was added, or the row moved or was trashed).
+func (r *Repo) RelinkSellerLogin(ctx context.Context, userID, sellerID, displayName string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	sellerID = strings.TrimSpace(sellerID)
+	displayName = strings.TrimSpace(displayName)
+	if sellerID == "" {
+		return false, nil
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update admins.portal_users pu
+		   set seller_id = $2,
+		       display_name = case when $3 <> '' then $3 else pu.display_name end,
+		       active = true,
+		       failed_attempts = 0,
+		       locked_until = null,
+		       updated_at = now()
+		 where pu.user_id = $1
+		   and pu.role = 'SELLER'
+		   and pu.sub_role is null
+		   and pu.deleted_at is null
+		   and pu.seller_id is distinct from $2
+		   and not exists (select 1 from directory.stores st where st.seller_id = pu.seller_id)`,
+		userID, sellerID, displayName)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// RetireShellSeller closes the EMPTY account shell a re-linked login used to point at: it owns no
+// shop, so it is retired as REJECTED (superseded) and its login verdict records the skip, so no
+// board or console page can scope to an account nobody can sign in to any more. Guarded by
+// `not exists (directory.stores …)`, so an account with a shop is never retired.
+func (r *Repo) RetireShellSeller(ctx context.Context, sellerID, reason string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	sellerID = strings.TrimSpace(sellerID)
+	if sellerID == "" {
+		return false, nil
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update sellers.sellers s
+		   set status = 'REJECTED'::seller_status,
+		       rejection_reason = $2,
+		       login_state = 'SKIPPED',
+		       login_block_reason = $2,
+		       updated_at = now()
+		 where s.seller_id = $1
+		   and s.status::text <> 'REJECTED'
+		   and not exists (select 1 from directory.stores st where st.seller_id = s.seller_id)`,
+		sellerID, strings.TrimSpace(reason))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // PasswordView returns the sealed display copy of the credential's password (0181). Empty and
 // ok=false when the superadmin console never issued the current password; trashed rows are excluded.
 func (r *Repo) PasswordView(ctx context.Context, userID string) (string, bool, error) {
