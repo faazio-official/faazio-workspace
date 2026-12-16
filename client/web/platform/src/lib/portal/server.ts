@@ -2,6 +2,7 @@
 // by these route handlers — never in localStorage — and every gateway call is proxied same-origin so
 // the browser never holds a bearer token that XSS could read.
 import { createHash, randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { SLOT_CLEARED_HEADER } from "@/lib/portal/slotEvents";
@@ -273,16 +274,16 @@ export async function readJSON(res: Response): Promise<Record<string, unknown>> 
 
 /**
  * The real client headers the browser or the Seller WebView sent (0237): the User-Agent the
- * gateway parses into the device label and ua_hash, the proxy-written IP headers its rate limiter
- * and session rows key on, the UA client hints, and the shell/browser device telemetry. Nothing
- * else crosses — cookies, accept-language and every other browser header stay at this hop.
+ * gateway parses into the device label and ua_hash, the UA client hints, and the shell/browser
+ * device telemetry. The visitor IP rides as `x-faazio-client-ip`: `cf-connecting-ip` and
+ * `x-forwarded-for` are never forwarded to the Cloudflare-proxied gateway, whose edge rejects
+ * origin requests carrying them with a 403. Nothing else crosses — cookies, accept-language and
+ * every other browser header stay at this hop.
  */
 export function forwardedClientHeaders(req: NextRequest): Record<string, string> {
   const forwarded: Record<string, string> = {};
   for (const name of [
     "user-agent",
-    "cf-connecting-ip",
-    "x-forwarded-for",
     "sec-ch-ua",
     "sec-ch-ua-mobile",
     "sec-ch-ua-platform",
@@ -293,7 +294,25 @@ export function forwardedClientHeaders(req: NextRequest): Record<string, string>
     const value = req.headers.get(name);
     if (value) forwarded[name] = value;
   }
+  const ip = visitorIP(req);
+  if (ip) forwarded["x-faazio-client-ip"] = ip;
   return forwarded;
+}
+
+/** The visitor's IP from the browser-facing proxy headers, validated before it crosses the hop. */
+function visitorIP(req: NextRequest): string {
+  const forwardedFor = req.headers.get("x-forwarded-for") ?? "";
+  const candidate =
+    req.headers.get("cf-connecting-ip")?.trim() || forwardedFor.split(",")[0]?.trim() || "";
+  if (!candidate) return "";
+  let ip = candidate;
+  if (ip.startsWith("[")) {
+    const end = ip.indexOf("]");
+    if (end > 0) ip = ip.slice(1, end);
+  } else if (ip.split(":").length === 2) {
+    ip = ip.slice(0, ip.indexOf(":"));
+  }
+  return isIP(ip) !== 0 ? ip : "";
 }
 
 /** Request id for correlation: reuse the inbound id (or a fresh UUID) and echo it to the client. */

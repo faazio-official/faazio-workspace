@@ -104,6 +104,16 @@ func TestClientIPUsesProxyHeaders(t *testing.T) {
 	if got := clientIP(r); got != "203.0.113.9" {
 		t.Fatalf("invalid cf header fell through to %q", got)
 	}
+
+	r.Header.Set("X-Faazio-Client-IP", "192.0.2.44")
+	if got := clientIP(r); got != "192.0.2.44" {
+		t.Fatalf("x-faazio-client-ip = %q", got)
+	}
+
+	r.Header.Set("X-Faazio-Client-IP", "not-an-ip")
+	if got := clientIP(r); got != "203.0.113.9" {
+		t.Fatalf("invalid x-faazio-client-ip fell through to %q", got)
+	}
 }
 
 func TestDefaultForceChange(t *testing.T) {
