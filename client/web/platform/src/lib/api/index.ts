@@ -76,6 +76,7 @@ import type {
   SellerRecord,
   SellerStatus,
   SellerOptin,
+  SellerDocumentRequest,
   SduiSection,
   StoreRecord,
   DistrictAdmin,
@@ -1537,6 +1538,12 @@ export interface SellerProductRow {
   description?: string;
   nameTa?: string;
   descriptionTa?: string;
+  /**
+   * The listing's name and description in Tamil, Kannada, Hindi and Malayalam, keyed by language
+   * (`0214`). Sent by the seller detail read so the edit form loads the copy it authored in every
+   * language instead of refilling it from the English name.
+   */
+  translations?: MenusTranslations | undefined;
   unit?: string;
   emoji?: string;
   imageUrl?: string;
@@ -2794,6 +2801,35 @@ export async function uploadSellerDocument(
     assetId: upload.assetId,
   });
   return toCamel<KycDocument>(doc);
+}
+
+/**
+ * The signed-in seller's still-open document requests (`GET /sellers/me/document-requests`) — the
+ * admin "please (re)upload this document" asks the portal's notifications tab and Set up your shop
+ * panel show. An account with no application (or an unreachable gateway) gets an empty list, so a
+ * read hiccup never blanks the panel.
+ */
+export async function listMyDocumentRequests(): Promise<SellerDocumentRequest[]> {
+  if (!remoteConfigured()) return [];
+  try {
+    const rows = await remote.get<SellerDocumentRequest[]>("/sellers/me/document-requests");
+    return toCamel<SellerDocumentRequest[]>(rows);
+  } catch {
+    return [];
+  }
+}
+
+/** Fulfil one pending document request with the private upload the seller just made. */
+export async function fulfillDocumentRequest(
+  requestId: string,
+  upload: { key: string; assetId: string },
+): Promise<SellerDocumentRequest> {
+  if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
+  const row = await remote.post<SellerDocumentRequest>(
+    `/sellers/me/document-requests/${encodeURIComponent(requestId)}/fulfill`,
+    { fileKey: upload.key, assetId: upload.assetId },
+  );
+  return toCamel<SellerDocumentRequest>(row);
 }
 
 /** Public legal documents (`GET /public/legal`), optionally narrowed to one audience. */

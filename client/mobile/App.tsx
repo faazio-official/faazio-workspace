@@ -26,6 +26,7 @@ import {
 import { refreshLiveLocation, useLiveLocation } from './src/hooks/useLiveLocation';
 import { useCustomerLocationSync } from './src/hooks/useCustomerLocationSync';
 import { useServiceability } from './src/hooks/useServiceability';
+import { useLiveOriginRefresh } from './src/hooks/useLiveOriginRefresh';
 import { useLanguageStore } from './src/state/languageStore';
 import { useOnboardingStore } from './src/state/onboardingStore';
 import { useAuthFunnelStore } from './src/state/authFunnelStore';
@@ -154,6 +155,9 @@ export default function App() {
   // Match the live origin against the superadmin-enabled district coverage. Runs under the splash
   // on a cold start, so the hard gate is already decided by the time the navigator is visible.
   useServiceability();
+  // A usable fix (or a move past the threshold) re-reads every item surface, so the 25 km radius
+  // applies right away instead of waiting for the next mount or a pull-to-refresh.
+  useLiveOriginRefresh();
   // Report the covered origin's state/district/pincode so the admin directory gets a real location
   // and the stable customer id. Quiet until the origin is serviceable with a pincode.
   useCustomerLocationSync();

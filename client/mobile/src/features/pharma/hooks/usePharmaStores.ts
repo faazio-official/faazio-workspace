@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { StoreProfile } from '@data/types';
 import { sortByDistance, withLiveDistance } from '@/utils/distance';
 import { useLiveOrigin } from '@/hooks/useLiveLocation';
+import { useStoreDistanceMap } from '@/hooks/useStoreDistanceMap';
 import { gateway, type ReadSource } from '@/services/api/GatewayClient';
 
 /** The pharmacy outlets plus provenance so the rails can label a fixture/offline view. */
@@ -21,6 +22,7 @@ export interface PharmaStoresFeed {
 export function usePharmaStores(): PharmaStoresFeed {
   const [feed, setFeed] = useState<PharmaStoresFeed>({ stores: [], source: 'offline-fallback' });
   const origin = useLiveOrigin();
+  const storeDistances = useStoreDistanceMap('PHARMA');
 
   useEffect(() => {
     let active = true;
@@ -39,14 +41,18 @@ export function usePharmaStores(): PharmaStoresFeed {
     };
   }, []);
 
-  // Nearest pharmacy first, recomputed as the live fix moves (no re-fetch).
+  // Nearest pharmacy first, recomputed as the live fix moves (no re-fetch). With a live fix only
+  // pharmacies inside the 25 km service radius list (an unknown distance is outside); with no fix
+  // every district combined is shown.
   return useMemo(
     () => ({
       ...feed,
       stores: sortByDistance(
-        feed.stores.map((store) => withLiveDistance(store, origin)),
+        feed.stores
+          .map((store) => withLiveDistance(store, origin))
+          .filter((store) => storeDistances.isWithinRadius(store.id)),
       ),
     }),
-    [feed, origin],
+    [feed, origin, storeDistances],
   );
 }

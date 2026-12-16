@@ -2,13 +2,14 @@
 // Seller notifications — live inbox over `GET /notifications` (notifications.outbox). Rows deep-link
 // into the seller surface they describe; read state persists through the gateway. No local fixtures.
 import Link from "next/link";
-import { useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bell,
   CheckCheck,
   CheckCircle2,
   ChevronRight,
+  FileText,
   Layers,
   MessageSquareWarning,
   PackageCheck,
@@ -22,7 +23,21 @@ import {
 import { EmptyState } from "@/components/sellers/kit";
 import { SellerPageFrame } from "@/components/sellers/frame";
 import { useNotifications } from "@/lib/api/hooks";
+import { listMyDocumentRequests, type PortalNotification } from "@/lib/api";
+import type { SellerDocumentRequest } from "@/data/types";
 import { cn } from "@/lib/utils";
+
+/** Human label per KYC document type, shown on a document-request row. */
+const DOC_LABELS: Record<string, string> = {
+  GSTIN: "GSTIN certificate",
+  PAN: "PAN card",
+  BANK_PROOF: "bank proof",
+  SHOP_LICENSE: "shop licence",
+  PASSBOOK: "bank passbook",
+  FSSAI: "FSSAI licence",
+  SHOP_PHOTO: "shop photos",
+  DRUG_LICENSE: "drug licence",
+};
 
 const KIND_ROUTE: Record<string, string> = {
   PRODUCT_APPROVED: "/seller/products",
@@ -38,6 +53,9 @@ const KIND_ROUTE: Record<string, string> = {
   SELLER_REJECTED: "/seller/stores",
   SELLER_SUSPENDED: "/seller/stores",
   RX_READY: "/seller/prescriptions",
+  // The super-admin "Request document" ask opens Set up your shop, which carries the upload
+  // panel for every pending request.
+  SELLER_DOC_REQUEST: "/seller/setup",
 };
 
 const KIND_ICON: Record<string, { icon: LucideIcon; tint: string }> = {
@@ -54,6 +72,7 @@ const KIND_ICON: Record<string, { icon: LucideIcon; tint: string }> = {
   SELLER_APPROVED: { icon: Store, tint: "bg-success-soft text-success" },
   SELLER_REJECTED: { icon: Store, tint: "bg-warning-soft text-warning" },
   SELLER_SUSPENDED: { icon: Store, tint: "bg-warning-soft text-warning" },
+  SELLER_DOC_REQUEST: { icon: FileText, tint: "bg-info-soft text-info" },
   RX_READY: { icon: Pill, tint: "bg-info-soft text-info" },
 };
 
@@ -79,6 +98,14 @@ function routeFor(kind: string, data?: Record<string, unknown>): string | null {
   return KIND_ROUTE[kind] ?? null;
 }
 
+/** The requested document label carried by a SELLER_DOC_REQUEST row payload, or "" otherwise. */
+function requestedDocLabel(kind: string, data?: Record<string, unknown>): string {
+  if (kind !== "SELLER_DOC_REQUEST") return "";
+  const docType = typeof data?.["docType"] === "string" ? data["docType"] : "";
+  if (!docType) return "";
+  return DOC_LABELS[docType] ?? docType.replace(/_/g, " ");
+}
+
 /** Short, human time stamp: "Just now", "12m ago", "3h ago", "Yesterday", then a date. */
 function stamp(iso: string): string {
   const date = new Date(iso);
@@ -94,17 +121,91 @@ function stamp(iso: string): string {
 
 function Notifications() {
   const { items, loading, markRead, markAllRead, reload } = useNotifications();
-  const unread = items.filter((n) => !n.readAt).length;
+  const [pendingDocs, setPendingDocs] = useState<SellerDocumentRequest[]>([]);
+  // Read state for the rows derived from a still-open request (they have no outbox id to mark).
+  const [readDocs, setReadDocs] = useState<Set<string>>(new Set());
+
+  // Pending document requests are also read straight from the seller's open asks, so a request
+  // queued before the portal login existed (or one whose alert was already read) still appears on
+  // this page with a tap straight into the upload panel. A request the inbox already carries is not
+  // duplicated.
+  const loadPendingDocs = useCallback(() => {
+    void listMyDocumentRequests().then(setPendingDocs);
+  }, []);
+
+  useEffect(() => {
+    loadPendingDocs();
+  }, [loadPendingDocs]);
 
   // Coming back to the tab re-reads the inbox, so a review decision that landed while the seller
   // was away is already on the page instead of waiting for a manual refresh.
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") reload();
+      if (document.visibilityState === "visible") {
+        reload();
+        loadPendingDocs();
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [reload]);
+  }, [reload, loadPendingDocs]);
+
+  const rows = useMemo<PortalNotification[]>(() => {
+    const carried = new Set(
+      items
+        .filter((n) => n.kind === "SELLER_DOC_REQUEST")
+        .map((n) => (typeof n.data?.["requestId"] === "string" ? n.data["requestId"] : "")),
+    );
+    const docRows: PortalNotification[] = pendingDocs
+      .filter((request) => request.status === "PENDING" && !carried.has(request.requestId))
+      .map((request) => {
+        const data: Record<string, unknown> = {
+          docType: request.docType,
+          requestId: request.requestId,
+        };
+        if (request.storeId) data["storeId"] = request.storeId;
+        return {
+          id: `doc-request-${request.requestId}`,
+          kind: "SELLER_DOC_REQUEST",
+          title: "Faazio has requested a document",
+          body: `Please upload your ${DOC_LABELS[request.docType] ?? "document"} in Set up your shop.`,
+          data,
+          status: "PENDING",
+          createdAt: request.requestedAt,
+          ...(readDocs.has(request.requestId) ? { readAt: request.requestedAt } : {}),
+        };
+      });
+    return [...docRows, ...items].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  }, [items, pendingDocs, readDocs]);
+
+  const markRowRead = useCallback(
+    (n: PortalNotification) => {
+      if (n.id.startsWith("doc-request-")) {
+        const requestId = typeof n.data?.["requestId"] === "string" ? n.data["requestId"] : "";
+        if (requestId) {
+          setReadDocs((current) => {
+            const next = new Set(current);
+            next.add(requestId);
+            return next;
+          });
+        }
+        return;
+      }
+      markRead(n.id);
+    },
+    [markRead],
+  );
+
+  const markEveryRead = useCallback(() => {
+    markAllRead();
+    setReadDocs((current) => {
+      const next = new Set(current);
+      for (const request of pendingDocs) next.add(request.requestId);
+      return next;
+    });
+  }, [markAllRead, pendingDocs]);
+
+  const unread = rows.filter((n) => !n.readAt).length;
 
   return (
     <SellerPageFrame
@@ -114,7 +215,7 @@ function Notifications() {
       right={
         <button
           type="button"
-          onClick={markAllRead}
+          onClick={markEveryRead}
           disabled={unread === 0}
           className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-card"
         >
@@ -123,7 +224,7 @@ function Notifications() {
         </button>
       }
     >
-      {loading && items.length === 0 ? (
+      {loading && rows.length === 0 ? (
         <div className="overflow-hidden rounded-xl border border-border bg-card" aria-busy="true">
           {[0, 1, 2, 3].map((i) => (
             <div
@@ -138,18 +239,19 @@ function Notifications() {
             </div>
           ))}
         </div>
-      ) : items.length === 0 ? (
+      ) : rows.length === 0 ? (
         <EmptyState
           icon={<Bell className="h-12 w-12" strokeWidth={1.2} />}
           text="You're all caught up — no new notifications"
         />
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-          {items.map((n) => {
+          {rows.map((n) => {
             const href = routeFor(n.kind, n.data);
             const unreadRow = !n.readAt;
             const meta = KIND_ICON[n.kind] ?? { icon: Bell, tint: "bg-muted text-muted-foreground" };
             const Icon = meta.icon;
+            const docLabel = requestedDocLabel(n.kind, n.data);
             const inner = (
               <>
                 <span
@@ -179,8 +281,18 @@ function Notifications() {
                       {n.createdAt ? stamp(n.createdAt) : ""}
                     </time>
                   </span>
+                  {docLabel ? (
+                    <span className="mt-1 block text-xs font-semibold text-foreground">
+                      Requested: {docLabel}
+                    </span>
+                  ) : null}
                   {n.body ? (
-                    <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-muted-foreground">
+                    <span
+                      className={cn(
+                        "block text-xs leading-relaxed text-muted-foreground",
+                        docLabel ? "mt-0.5" : "mt-1",
+                      )}
+                    >
                       {n.body}
                     </span>
                   ) : null}
@@ -209,11 +321,11 @@ function Notifications() {
             return (
               <li key={n.id}>
                 {href ? (
-                  <Link href={href} onClick={() => markRead(n.id)} className={rowClass}>
+                  <Link href={href} onClick={() => markRowRead(n)} className={rowClass}>
                     {inner}
                   </Link>
                 ) : (
-                  <button type="button" onClick={() => markRead(n.id)} className={rowClass}>
+                  <button type="button" onClick={() => markRowRead(n)} className={rowClass}>
                     {inner}
                   </button>
                 )}

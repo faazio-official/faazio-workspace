@@ -125,9 +125,13 @@ type Product struct {
 	Gallery []string `json:"gallery,omitempty"`
 	Desc    string   `json:"desc"`
 	// Tamil display copy (0107). Empty means "not translated" → the app falls back to English.
-	NameTA  string `json:"nameTa,omitempty"`
-	DescTA  string `json:"descTa,omitempty"`
-	Badge   string `json:"badge,omitempty"`
+	NameTA string `json:"nameTa,omitempty"`
+	DescTA string `json:"descTa,omitempty"`
+	// Translations is the same name/description in Tamil, Kannada, Hindi and Malayalam, keyed by
+	// language (`ta` / `kn` / `hi` / `ml`, migration 0214). Filled on the product detail read
+	// only — list and search rows stay slim — so the PDP shows the shopper's language.
+	Translations map[string]map[string]string `json:"translations,omitempty"`
+	Badge        string                       `json:"badge,omitempty"`
 	Shop    string `json:"shop,omitempty"`
 	StoreID string `json:"storeId,omitempty"`
 	// Store hours (0155): the selling store's IST open/close window, mirrored onto every product row
@@ -490,8 +494,10 @@ type SduiSection struct {
 	// of the same title and CTA. When set, it replaces ActiveFrom/ActiveTo for liveness.
 	ActiveWindows []storehours.TimeSlot `json:"activeWindows,omitempty"`
 	// MaxDistanceKm bounds the section to rows whose store is within that straight-line band of the
-	// shopper's lat/lng. Zero means unbounded. Evaluated only when the request carries both coords,
-	// and only on sections that declare a limit — the phone never filters these client-side.
+	// shopper's lat/lng. Zero means the 25 km service radius default on located requests for every
+	// item/store section (product, dish, store and recently-viewed rails); a non-zero value is the
+	// authored band. Evaluated only when the request carries both coords, and only on sections that
+	// list items or shops — the phone never filters these client-side.
 	MaxDistanceKm float64 `json:"maxDistanceKm,omitempty"`
 	// InlineAds turns inline sponsored ads on for this rail (0208). nil means ON: every organic
 	// product/food rail interleaves up to four bought items unless the Studio turned it off.
@@ -934,6 +940,11 @@ type Notifier interface {
 	// EnqueueSeller fans a notification out to every active portal login that owns one of the
 	// given stores. Used for the seller app's new-order ping (no customer PII in data).
 	EnqueueSeller(ctx context.Context, storeIDs []string, kind, title, body string, data map[string]any) error
+	// EnqueueSellerAccount fans a notification out to every active owner portal login of one
+	// seller, whether or not the account owns a shop yet. Unlike EnqueueSeller (keyed by store),
+	// this still reaches an onboarding seller whose shop is not published; used for document
+	// requests and other account-level asks.
+	EnqueueSellerAccount(ctx context.Context, sellerID, kind, title, body string, data map[string]any) error
 }
 
 // SellerLogin is the outcome of auto-provisioning a SELLER portal login when an application is

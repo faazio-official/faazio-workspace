@@ -193,12 +193,13 @@ func (h *Handler) writeJSON(w http.ResponseWriter, r *http.Request, tag string, 
 // `hero_pharma` widget on the widget plane.
 func (h *Handler) pharma(w http.ResponseWriter, r *http.Request) {
 	locale := r.URL.Query().Get("locale")
-	sections, version, err := h.service.Pharma(r.Context(), locale, districtOf(r))
+	geo := geoOf(r)
+	sections, version, err := h.service.PharmaGeo(r.Context(), locale, districtOf(r), geo)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "sdui_unavailable", "pharma feed unavailable")
 		return
 	}
-	h.writeFeed(w, r, "pharma", locale, sections, version, nil)
+	h.writeFeed(w, r, "pharma", locale, sections, version, geo)
 }
 
 // campaigns serves the compiled anon editorial-campaign list (display-only projection).

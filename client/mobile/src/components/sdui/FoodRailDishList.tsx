@@ -15,6 +15,7 @@ import { useCartStore } from '@/state/cartStore';
 import { requestQuickAdd } from '@/services/quickAdd';
 import { localizedDishName } from '@/lib/localizedText';
 import { useLanguageStore } from '@/state/languageStore';
+import { useRefreshStore } from '@/state/refreshStore';
 import { parentRamp } from '@/theme/brandTokens';
 import MenuItemRow from '@/features/food/components/MenuItemRow';
 import { sectionDishes } from '@/features/food/services/restaurantFeedService';
@@ -43,6 +44,9 @@ export function FoodRailDishList({ sectionId, dishIds, onDishPress }: FoodRailDi
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  // A usable fix (or a pull) bumps the shared `food` counter: the list re-reads with the
+  // shopper's coordinate so the 25 km radius applies here too.
+  const foodTick = useRefreshStore((s) => s.food);
 
   useEffect(() => {
     let active = true;
@@ -77,7 +81,7 @@ export function FoodRailDishList({ sectionId, dishIds, onDishPress }: FoodRailDi
     return () => {
       active = false;
     };
-  }, [sectionId, dishIds, retry]);
+  }, [sectionId, dishIds, retry, foodTick]);
 
   // Non-reactive on purpose: each row reads its own cart line; a tap must not re-render the list.
   const qtyOf = (id: string) => useCartStore.getState().cart.find((c) => c.id === id)?.quantity ?? 0;

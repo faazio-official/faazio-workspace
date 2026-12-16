@@ -8,7 +8,15 @@ import { PageHeader, Card, Sheet, RadioRow, TextField, Toggle, EmptyState, Fixed
 import { CategoryPicker } from "@/components/sellers/CategoryPicker";
 import { ShopSetupGate } from "@/components/sellers/ShopStatusStrip";
 import { AutoTransliterateFields } from "@/components/sellers/AutoTransliterateFields";
-import { useLiveTamil } from "@/lib/transliterateLive";
+import {
+  DescriptionTranslationFields,
+  type TranslatedDescriptions,
+} from "@/components/sellers/DescriptionTranslationFields";
+import {
+  LOCALIZED_LANGUAGES,
+  localizedFieldError,
+  localizedTranslations,
+} from "@/lib/translationFields";
 import { formatINR, parseRupeesToPaisa } from "@/lib/format";
 import { createProduct, type CategoryRow, type SellerStoreSummary } from "@/lib/api";
 import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/AvailabilitySlotsEditor";
@@ -176,13 +184,18 @@ export function ProductFormView({
   const [nameHi, setNameHi] = useState("");
   const [nameMl, setNameMl] = useState("");
   const [descriptionTa, setDescriptionTa] = useState("");
-  // Same contract as the name: live Tamil stops once the seller writes their own description wording.
-  const [descriptionTaEdited, setDescriptionTaEdited] = useState(false);
-  const liveDescriptionTamil = useLiveTamil(description);
-  useEffect(() => {
-    if (!descriptionTaEdited && liveDescriptionTamil.text) setDescriptionTa(liveDescriptionTamil.text);
-  }, [liveDescriptionTamil.text, descriptionTaEdited]);
-  const descriptionTaError = tamilFieldError(descriptionTa, 4000);
+  const [descriptionKn, setDescriptionKn] = useState("");
+  const [descriptionHi, setDescriptionHi] = useState("");
+  const [descriptionMl, setDescriptionMl] = useState("");
+  // The four description boxes fill from the English copy by default and stay editable, the same
+  // contract as the four name boxes.
+  const descriptions = useMemo<TranslatedDescriptions>(
+    () => ({ ta: descriptionTa, kn: descriptionKn, hi: descriptionHi, ml: descriptionMl }),
+    [descriptionTa, descriptionKn, descriptionHi, descriptionMl],
+  );
+  const descriptionErrors = LOCALIZED_LANGUAGES.map((language) =>
+    localizedFieldError(language, descriptions[language], 4000),
+  ).filter((error): error is string => Boolean(error));
   const [unit, setUnit] = useState("1 unit");
   const [image, setImage] = useState<string | null>(null);
   const [isPrescription, setIsPrescription] = useState(false);
@@ -343,7 +356,7 @@ export function ProductFormView({
         description.trim().length > 5 ? "" : "Description needs at least 6 characters",
         image ? "" : "Add the product photo",
         tamilFieldError(nameTa, 200) ?? "",
-        descriptionTaError ?? "",
+        ...descriptionErrors,
       ].filter(Boolean),
     },
     {
@@ -392,14 +405,12 @@ export function ProductFormView({
         description: description.trim(),
         nameTa: nameTa.trim(),
         descriptionTa: descriptionTa.trim(),
-        // The listing in all five languages: filled from the English name by default and still
+        // The listing in all five languages: filled from the English copy by default and still
         // editable, with the gateway checking each script before it stores the map.
-        translations: {
-          ...(nameTa.trim() ? { ta: { name: nameTa.trim() } } : {}),
-          ...(nameKn.trim() ? { kn: { name: nameKn.trim() } } : {}),
-          ...(nameHi.trim() ? { hi: { name: nameHi.trim() } } : {}),
-          ...(nameMl.trim() ? { ml: { name: nameMl.trim() } } : {}),
-        },
+        translations: localizedTranslations(
+          { ta: nameTa, kn: nameKn, hi: nameHi, ml: nameMl },
+          descriptions,
+        ),
         sector,
         category: taxonomyName.trim(),
         taxonomyCategoryId,
@@ -448,7 +459,9 @@ export function ProductFormView({
           ...(sector === "PHARMA" && saltComposition.trim() ? { saltComposition: saltComposition.trim() } : {}),
           ...(storage.trim() ? { storage: storage.trim() } : {}),
         },
-        isVeg: sector !== "PHARMA",
+        // A seller listing is never a Food dish (Food shops list dishes in Menu), so only the
+        // pharmacy's Rx flag is authored here and a Mart product is never created as vegetarian.
+        isVeg: false,
         isPrescription: sector === "PHARMA" ? isPrescription : false,
         ...(slots.length > 0 ? { availabilitySlots: slots } : {}),
         status: "PENDING_REVIEW",
@@ -581,20 +594,21 @@ export function ProductFormView({
               required
               error={showErrors && description.trim().length <= 5 ? "At least 6 characters" : null}
             />
-            <div className="md:grid md:grid-cols-2 md:gap-x-4">
-              <div>
-                <TextField
-                  label="Description (Tamil)"
-                  lang="ta"
-                  value={descriptionTa}
-                  onChange={(v) => {
-                    setDescriptionTaEdited(true);
-                    setDescriptionTa(v);
-                  }}
-                  placeholder="Fills in as you type the English description"
-                />
-                {descriptionTaError ? <p className="text-[11px] text-destructive">{descriptionTaError}</p> : null}
-              </div>
+            <div>
+              <DescriptionTranslationFields
+                baseId="product-description"
+                english={description}
+                value={descriptions}
+                onChange={(language, v) =>
+                  language === "ta"
+                    ? setDescriptionTa(v)
+                    : language === "kn"
+                      ? setDescriptionKn(v)
+                      : language === "hi"
+                        ? setDescriptionHi(v)
+                        : setDescriptionMl(v)
+                }
+              />
             </div>
             <div
               className={cn(

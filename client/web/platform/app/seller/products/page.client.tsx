@@ -17,7 +17,6 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Card, EmptyState, Sheet, Toggle } from "@/components/sellers/kit";
@@ -34,13 +33,11 @@ import { formatINR } from "@/lib/format";
 import { remoteConfigured } from "@/lib/config";
 import { refreshSellerProducts } from "@/lib/api/sync";
 import { usePortalLoading, useProducts, useSellerScope, useStock } from "@/lib/api/hooks";
-import { sectorLabel } from "@/lib/sector";
 import { productImage } from "@/lib/media/productImages";
 import { foldGroups, packLabelOf, type VariantGroup } from "@/lib/variants/group";
 import { cn } from "@/lib/utils";
-import type { ProductRecord, ProductStatus, Sector } from "@/data/types";
+import type { ProductRecord, ProductStatus } from "@/data/types";
 
-const SECTORS: (Sector | "ALL")[] = ["ALL", "MART", "FOOD", "PHARMA"];
 const STATUSES: (ProductStatus | "ALL")[] = [
   "ALL",
   "ACTIVE",
@@ -69,7 +66,6 @@ function SellerProducts() {
   const { sellerId, storeId, activeStore } = useSellerScope();
   const loading = usePortalLoading();
   const [query, setQuery] = useState("");
-  const [sector, setSector] = useState<Sector | "ALL">(activeStore?.sector ?? "ALL");
   const [status, setStatus] = useState<ProductStatus | "ALL">("ALL");
   const [onlyOut, setOnlyOut] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -77,13 +73,9 @@ function SellerProducts() {
   const [oos, setOos] = useState<OosItem>(null);
   const [lot, setLot] = useState<LotItem>(null);
 
-  // The page stays mounted across a StoreSwitcher change, so a Mart → Food switch would otherwise
-  // leave the dropdown stuck on the previous sector. Re-derive it from the newly active shop.
-  useEffect(() => {
-    setSector(activeStore?.sector ?? "ALL");
-  }, [activeStore?.storeId, activeStore?.sector]);
-
-  const products = useProducts({ sellerId, storeId, query, sector, status });
+  // The list is always the active shop's sector: the shop sells in one vertical and the StoreSwitcher
+  // is what changes scope, so the page never offers a sector pill for a row the shop cannot carry.
+  const products = useProducts({ sellerId, storeId, query, sector: activeStore?.sector, status });
   const stock = useStock(sellerId, storeId);
   const stockById = useMemo(
     () => new Map(stock.map((row) => [row.productId, row])),
@@ -106,11 +98,7 @@ function SellerProducts() {
   const groups = foldGroups(products, (p) => p, usableOf);
   const visible = onlyOut ? groups.filter((g) => !g.inStock) : groups;
   const rows = visible.slice(0, limit);
-  // The active store's own sector is the default, not a user-applied filter.
-  const filtersActive = (sector !== "ALL" && sector !== activeStore?.sector) || status !== "ALL";
-  // A single shop has exactly one sector, so the pills only offer that sector (plus "All" for the
-  // org-level view) instead of tempting a Mart owner to filter for Food rows that can never exist.
-  const sectorOptions: (Sector | "ALL")[] = activeStore ? ["ALL", activeStore.sector] : SECTORS;
+  const filtersActive = status !== "ALL";
 
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -152,16 +140,9 @@ function SellerProducts() {
     <>
       <PageHeader title="Products" sub="Shop" />
 
-      <div className="space-y-3 px-4 pt-3 pb-6">
+      <div className="space-y-3 px-4 pt-3 pb-24">
         {/* The Shop action bar: every catalog surface one tap from the list, no hub page. */}
         <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1">
-          <Link
-            href="/seller/products/new"
-            className="flex shrink-0 items-center gap-1 rounded-full bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add
-          </Link>
           <Link href="/seller/offers" className={chipCls}>
             Offers
           </Link>
@@ -205,21 +186,6 @@ function SellerProducts() {
         </div>
 
         <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
-          {sectorOptions.map((option) => (
-            <button
-              key={option}
-              onClick={() => setSector(sector === option ? "ALL" : option)}
-              className={cn(
-                "flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium",
-                sector === option
-                  ? "border-foreground bg-foreground text-background"
-                  : "border-border bg-card",
-              )}
-            >
-              {option === "ALL" ? "All" : sectorLabel(option)}
-              {sector === option && option !== "ALL" && <X className="h-3 w-3" />}
-            </button>
-          ))}
           <button
             onClick={() => setOnlyOut((v) => !v)}
             aria-pressed={onlyOut}
@@ -333,6 +299,19 @@ function SellerProducts() {
         }}
         onClose={() => setLot(null)}
       />
+
+      {/* The one way to list a new product: a rounded pill floating bottom-right, clear of the
+          mobile nav bar (the same offsets every seller action bar uses) and pinned bottom-right
+          on desktop too. An empty catalogue keeps its single "Add your first product" button. */}
+      {groups.length > 0 || loading ? (
+        <Link
+          href="/seller/products/new"
+          className="fixed right-4 bottom-[calc(var(--seller-nav-gap)+var(--seller-nav-h)+0.75rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-1.5 rounded-full bg-foreground px-4 py-2.5 text-sm font-semibold text-background shadow-lg md:right-8 md:bottom-6"
+        >
+          <Plus className="h-4 w-4" />
+          Add
+        </Link>
+      ) : null}
     </>
   );
 }

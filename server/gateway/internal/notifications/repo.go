@@ -228,6 +228,46 @@ func (r *Repo) EnqueueSeller(ctx context.Context, storeIDs []string, kind, title
 	return errors.Join(errs...)
 }
 
+// EnqueueSellerAccount fans a notification out to the active owner portal login(s) of one seller,
+// keyed by seller id rather than by store. EnqueueSeller joins through directory.stores, so an
+// account still in onboarding (no published shop) would never receive the row; a document request
+// has to reach the seller web portal before the shop exists too. Sub-user staff logins and deleted
+// or inactive logins are skipped — the owner is the account.
+func (r *Repo) EnqueueSellerAccount(ctx context.Context, sellerID, kind, title, body string, data map[string]any) error {
+	if r.pool == nil || sellerID == "" {
+		return nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select distinct user_id
+		  from admins.portal_users
+		 where seller_id = $1 and active and role = 'SELLER' and sub_role is null
+		   and deleted_at is null
+		 order by user_id`, sellerID)
+	if err != nil {
+		return err
+	}
+	userIDs := []string{}
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			rows.Close()
+			return err
+		}
+		userIDs = append(userIDs, userID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var errs []error
+	for _, userID := range userIDs {
+		if err := r.Enqueue(ctx, userID, kind, title, body, data); err != nil {
+			errs = append(errs, fmt.Errorf("notify seller login %s: %w", userID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // ActiveSuperAdminIDs resolves the login ids of every active, unlocked Super Admin so a module can
 // fan an actionable inbox row out to the people who run the review queue (PRODUCT_SUBMITTED /
 // PRODUCT_RESUBMITTED). Mirrors the blood module's district-admin fan-out: a tokenless admin still

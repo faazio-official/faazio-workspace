@@ -15,9 +15,9 @@ describe('withinServiceRadius', () => {
     expect(withinServiceRadius(25.1)).toBe(false);
   });
 
-  it('never hides a row whose distance is unknown', () => {
-    expect(withinServiceRadius(undefined)).toBe(true);
-    expect(withinServiceRadius(Number.NaN)).toBe(true);
+  it('drops a row whose distance is unknown when a fix exists', () => {
+    expect(withinServiceRadius(undefined)).toBe(false);
+    expect(withinServiceRadius(Number.NaN)).toBe(false);
   });
 
   it('accepts a per-surface radius', () => {
@@ -43,6 +43,6 @@ describe('liveDistanceKm', () => {
   it('treats a 0,0 projection as unknown instead of a shop 6,000 km away', () => {
     const km = liveDistanceKm({ latitude: 0, longitude: 0 }, HERE);
     expect(km).toBeUndefined();
-    expect(withinServiceRadius(km)).toBe(true);
+    expect(withinServiceRadius(km)).toBe(false);
   });
 });

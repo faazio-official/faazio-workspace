@@ -9,6 +9,7 @@ import {
   prefetchRouteData,
 } from '@/services/routePrefetchCache';
 import { ROUTE_PREFETCH_KEYS } from '@/services/routePrefetch';
+import { useRefreshStore } from '@/state/refreshStore';
 import { fetchRestaurantFeed, type RestaurantFeed } from '../services/restaurantFeedService';
 import type { FoodRestaurant } from '../types';
 
@@ -82,6 +83,16 @@ export function useRestaurantFeed(): RestaurantFeedState {
   }, [reloadKey]);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+
+  // A usable fix (or a pull) bumps the shared `food` counter: re-read with the shopper's
+  // coordinate so the 25 km radius applies the moment location access arrives.
+  const foodTick = useRefreshStore((s) => s.food);
+  const seenFoodTick = useRef(foodTick);
+  useEffect(() => {
+    if (foodTick === seenFoodTick.current) return;
+    seenFoodTick.current = foodTick;
+    setReloadKey((key) => key + 1);
+  }, [foodTick]);
 
   // A kitchen that paused while this screen sat behind another one must already be grey when the
   // shopper comes back, so the rows are re-read on focus and on foreground — the same rule the SDUI

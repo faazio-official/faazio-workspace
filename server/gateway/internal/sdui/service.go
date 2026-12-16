@@ -461,8 +461,9 @@ func (s *Service) Food(ctx context.Context, locale, district string) ([]contract
 }
 
 // HomeGeo / MartGeo / FoodGeo are the located variants of Home / Mart / Food: a request that carries
-// the shopper's coordinate applies every section's MaxDistanceKm server-side. The cache is still shared
-// per locale+district — the coordinate is never part of a cache key.
+// the shopper's coordinate bounds every item/store section server-side — the section's authored
+// MaxDistanceKm, or the 25 km service radius when it authored none. The cache is still shared
+// per locale+district and holds the unfiltered feed — the coordinate is never part of a cache key.
 func (s *Service) HomeGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
 	sections, version, err := s.compileWith(ctx, verticalHome, locale, district, cache.SduiHome(localeOrDefault(locale), district), geo)
 	if err != nil {
@@ -482,7 +483,14 @@ func (s *Service) FoodGeo(ctx context.Context, locale, district string, geo *Geo
 // Pharma returns the compiled Pharma sections of the Pharma document joined to the catalog, and the
 // layout version. Cached separately from the Home feed.
 func (s *Service) Pharma(ctx context.Context, locale, district string) ([]contracts.HomeSection, int64, error) {
-	return s.compile(ctx, verticalPharma, locale, district, cache.SduiPharma(localeOrDefault(locale), district))
+	return s.PharmaGeo(ctx, locale, district, nil)
+}
+
+// PharmaGeo is the located variant of Pharma: a request that carries the shopper's coordinate bounds
+// every Pharma item rail to the section's authored MaxDistanceKm, or the 25 km service radius when it
+// authored none (the same rule HomeGeo/MartGeo/FoodGeo apply).
+func (s *Service) PharmaGeo(ctx context.Context, locale, district string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
+	return s.compileWith(ctx, verticalPharma, locale, district, cache.SduiPharma(localeOrDefault(locale), district), geo)
 }
 
 // cachedCampaigns is the internal Valkey value for the anon editorial-campaign projection.
@@ -630,15 +638,19 @@ func (s *Service) compile(ctx context.Context, vertical, locale, district, cache
 }
 
 // GeoPoint is the shopper's coordinate for distance-bounded rails. Both zero (or nil) means the
-// request carries no location, so no MaxDistanceKm is applied and nothing is guessed.
+// request carries no location: no radius is applied at all (the shopper sees the combined
+// all-districts feed) and nothing is guessed.
 type GeoPoint struct {
 	Lat float64
 	Lng float64
 }
 
 // compileWith is compile plus the optional shopper location. The layout is cached per locale+district
-// (a shopper's coordinate must never key the cache), so a located request re-filters the cached feed
-// per request: one stores batch read, no catalog join.
+// (a shopper's coordinate must never key the cache), so the cache always holds the unfiltered
+// compiled feed and a located request re-filters a copy per request: one stores batch read, no
+// catalog join. That keeps a located read from ever baking one shopper's radius into the shared
+// cache, so a no-fix request still gets every district and another shopper's coordinate is
+// measured against their own position.
 func (s *Service) compileWith(ctx context.Context, vertical, locale, district, cacheKey string, geo *GeoPoint) ([]contracts.HomeSection, int64, error) {
 	if locale == "" {
 		locale = "en"
@@ -669,11 +681,18 @@ func (s *Service) compileWith(ctx context.Context, vertical, locale, district, c
 	// the plain copy the phone renders before the join and before the cache write, so the cached
 	// body (keyed per locale) is already in the requested language and a cached read needs no pass.
 	sections = localizedSections(sections, locale)
-	out, err := s.compileDraftWith(ctx, sections, district, vertical, geo)
+	out, err := s.compileDraftWith(ctx, sections, district, vertical, nil)
 	if err != nil {
 		return nil, 0, err
 	}
 	s.cache.SetJSON(ctx, cacheKey, cachedHome{Version: version, Sections: out}, cache.TTLSdui)
+	if geo != nil {
+		filtered, err := s.applyDistance(ctx, out, *geo)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = filtered
+	}
 	return out, version, nil
 }
 
@@ -691,12 +710,58 @@ func revalidateCached(sections []contracts.HomeSection, district string, now tim
 	return out
 }
 
-// applyDistance keeps, on every section that declares MaxDistanceKm, only the products and stores
-// whose store is within that straight-line band of the shopper. A row whose store coordinates are
-// unknown is dropped: an unverifiable row is not "probably close enough", and a rail that empties
-// collapses (HideWhenEmpty) rather than showing rows outside the author's threshold.
+// defaultServiceRadiusKm is the straight-line service radius every item/store rail promises when the
+// Studio left its MaxDistanceKm at 0: a located shopper never sees an item or shop more than 25 km
+// away, whatever a single section authored. It matches SERVICE_RADIUS_KM on the phone and the nearby
+// read's 25 km default, so one number bounds every surface.
+const defaultServiceRadiusKm = 25
+
+// defaultRadiusKinds are the section kinds whose rows are items or shops and therefore follow the
+// 25 km service radius when the section authored no MaxDistanceKm. Editorial kinds (chips, audience
+// grid, promo cards, nearby-offer pins) carry their own authored scope and are never bounded here.
+var defaultRadiusKinds = map[string]bool{
+	"productRail": true,
+	"dishRail":    true,
+	"storeRail":   true,
+	"recentRail":  true,
+}
+
+// withinDefaultRadius reports whether a section's rows follow the 25 km service radius when it
+// authored no MaxDistanceKm. A legacy row whose kind is still empty after normalization counts
+// when it carries item/store rows — it is one of the same rails, just published before `kind`.
+func withinDefaultRadius(section contracts.HomeSection) bool {
+	kind := KindOf(section.SduiSection)
+	if defaultRadiusKinds[kind] {
+		return true
+	}
+	if kind == "" {
+		return len(section.Products) > 0 || len(section.Stores) > 0 || len(section.Dishes) > 0
+	}
+	return false
+}
+
+// applyDistance bounds every item/store section to its authored MaxDistanceKm — or the 25 km service
+// radius when the section authored none (0) — keeping only the products, dishes and stores whose
+// shop is within that straight-line band of the shopper. An editorial section (chips, audience grid,
+// nearby-offer pins, promo cards) is never touched. A row whose store coordinates are unknown is
+// dropped: an unverifiable row is not "probably close enough", and a rail that empties collapses
+// (HideWhenEmpty) rather than showing rows outside the radius.
 func (s *Service) applyDistance(ctx context.Context, sections []contracts.HomeSection, geo GeoPoint) ([]contracts.HomeSection, error) {
 	if s.stores == nil {
+		return sections, nil
+	}
+	limits := make(map[int]float64, len(sections))
+	for i, section := range sections {
+		limit := section.MaxDistanceKm
+		if limit <= 0 {
+			if !withinDefaultRadius(section) {
+				continue
+			}
+			limit = defaultServiceRadiusKm
+		}
+		limits[i] = limit
+	}
+	if len(limits) == 0 {
 		return sections, nil
 	}
 	ids := make([]string, 0, 32)
@@ -711,20 +776,21 @@ func (s *Service) applyDistance(ctx context.Context, sections []contracts.HomeSe
 		seen[id] = struct{}{}
 		ids = append(ids, id)
 	}
-	needed := false
-	for _, section := range sections {
-		if section.MaxDistanceKm <= 0 {
+	for i := range sections {
+		if _, ok := limits[i]; !ok {
 			continue
 		}
-		needed = true
-		for _, p := range section.Products {
+		for _, p := range sections[i].Products {
 			add(p.StoreID)
 		}
-		for _, st := range section.Stores {
+		for _, st := range sections[i].Stores {
 			add(st.ID)
 		}
+		for _, d := range sections[i].Dishes {
+			add(d.VenueID)
+		}
 	}
-	if !needed || len(ids) == 0 {
+	if len(ids) == 0 {
 		return sections, nil
 	}
 	stores, err := s.stores.ByIDs(ctx, ids)
@@ -741,8 +807,8 @@ func (s *Service) applyDistance(ctx context.Context, sections []contracts.HomeSe
 	out := make([]contracts.HomeSection, len(sections))
 	copy(out, sections)
 	for i := range out {
-		limit := out[i].MaxDistanceKm
-		if limit <= 0 {
+		limit, ok := limits[i]
+		if !ok {
 			continue
 		}
 		products := make([]contracts.Product, 0, len(out[i].Products))
@@ -757,8 +823,15 @@ func (s *Service) applyDistance(ctx context.Context, sections []contracts.HomeSe
 				stores = append(stores, st)
 			}
 		}
+		dishes := make([]contracts.DishCard, 0, len(out[i].Dishes))
+		for _, dish := range out[i].Dishes {
+			if d, ok := distance[dish.VenueID]; ok && d <= limit {
+				dishes = append(dishes, dish)
+			}
+		}
 		out[i].Products = products
 		out[i].Stores = stores
+		out[i].Dishes = dishes
 	}
 	return out, nil
 }

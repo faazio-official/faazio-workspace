@@ -14,6 +14,8 @@ import { AgreementViewerDialog } from "@/components/sellers/AgreementViewerDialo
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import {
   fetchSellerMe,
+  fulfillDocumentRequest,
+  listMyDocumentRequests,
   listPublicLegal,
   signSellerAgreements,
   updateSeller,
@@ -26,7 +28,13 @@ import { uploadPrivateDocument } from "@/lib/media/kyc";
 import { useSellerScope } from "@/lib/api/hooks";
 import { confirmPhoneOtp, firebaseConfigured, sendPhoneOtp } from "@/lib/firebaseClient";
 import { cn } from "@/lib/utils";
-import type { KycDocument, LegalDocument, SellerProfilePatch, SellerRecord } from "@/data/types";
+import type {
+  KycDocument,
+  LegalDocument,
+  SellerDocumentRequest,
+  SellerProfilePatch,
+  SellerRecord,
+} from "@/data/types";
 
 const FIELD_LABELS: Record<string, string> = {
   ownerName: "Owner name",
@@ -44,6 +52,9 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 const DOC_LABELS: Record<string, string> = {
+  GSTIN: "GSTIN certificate",
+  PAN: "PAN card",
+  BANK_PROOF: "bank proof",
   PASSBOOK: "Passbook or cancelled cheque",
   FSSAI: "FSSAI certificate",
   DRUG_LICENSE: "Drug licence certificate",
@@ -68,10 +79,11 @@ function needsReady(me: SellerRecord | null): boolean {
 
 export default function SellerSetupPage() {
   const router = useRouter();
-  const { activeStore } = useSellerScope();
+  const { activeStore, stores } = useSellerScope();
   const [me, setMe] = useState<SellerRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [docs, setDocs] = useState<LegalDocument[]>([]);
+  const [requests, setRequests] = useState<SellerDocumentRequest[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<ProfileForm>({
@@ -99,17 +111,23 @@ export default function SellerSetupPage() {
   const [openDoc, setOpenDoc] = useState<LegalDocument | null>(null);
 
   const reload = useCallback(async () => {
-    const row = await fetchSellerMe();
+    const [row, open] = await Promise.all([fetchSellerMe(), listMyDocumentRequests()]);
     setMe(row);
+    setRequests(open);
     return row;
   }, []);
 
   useEffect(() => {
     void (async () => {
       setLoading(true);
-      const [row, legal] = await Promise.all([fetchSellerMe(), listPublicLegal("SELLER")]);
+      const [row, legal, open] = await Promise.all([
+        fetchSellerMe(),
+        listPublicLegal("SELLER"),
+        listMyDocumentRequests(),
+      ]);
       setMe(row);
       setDocs(legal);
+      setRequests(open);
       if (row) {
         setProfile({
           ownerName: row.ownerName ?? "",
@@ -123,6 +141,16 @@ export default function SellerSetupPage() {
     })();
   }, []);
 
+  // Coming back to the tab re-reads the open asks, so a document request the super admin made
+  // while the seller was away is already on the page instead of waiting for a manual refresh.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void reload();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [reload]);
+
   useEffect(() => {
     if (activeStore?.address) setShopAddress((cur) => cur || activeStore.address || "");
     if (activeStore?.latitude && activeStore?.longitude) {
@@ -131,6 +159,17 @@ export default function SellerSetupPage() {
   }, [activeStore?.address, activeStore?.latitude, activeStore?.longitude]);
 
   const readiness = me?.readiness;
+  const pendingRequests = useMemo(
+    () => requests.filter((request) => request.status === "PENDING"),
+    [requests],
+  );
+  const storeName = useCallback(
+    (storeId: string | undefined) =>
+      (storeId ? stores.find((store) => store.storeId === storeId)?.name : undefined) ??
+      storeId ??
+      "",
+    [stores],
+  );
   const missingFields = useMemo(() => readiness?.missingFields ?? [], [readiness]);
   const missingDocs = useMemo(() => readiness?.missingDocuments ?? [], [readiness]);
   const phoneVerified = phoneVerifiedLocal || Boolean(readiness?.phoneVerified);
@@ -267,6 +306,20 @@ export default function SellerSetupPage() {
     );
   }
 
+  // A super-admin document request is fulfilled with the same private upload, then the request clears
+  // from this panel (the re-read drops the FULFILLED row).
+  async function uploadRequestedDoc(request: SellerDocumentRequest, file: File | undefined) {
+    if (!file) return;
+    await run(
+      `request-${request.requestId}`,
+      async () => {
+        const upload = await uploadPrivateDocument(file);
+        await fulfillDocumentRequest(request.requestId, upload);
+      },
+      `${DOC_LABELS[request.docType] ?? request.docType} uploaded`,
+    );
+  }
+
   async function sendOtp() {
     const phone = readiness?.targetPhone ?? "";
     if (!firebaseConfigured() || !phone) {
@@ -362,6 +415,56 @@ export default function SellerSetupPage() {
             : "Complete every item below to unlock adding products and dishes."
         }
       />
+
+      {pendingRequests.length > 0 ? (
+        <Card>
+          <p className="text-sm font-bold">Requested documents</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Faazio has asked you to upload these documents. Upload a clear photo or PDF for each
+            request and it clears from this panel.
+          </p>
+          <div className="mt-2 space-y-2">
+            {pendingRequests.map((request) => (
+              <div
+                key={request.requestId}
+                className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3 py-2.5"
+              >
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold">
+                    {DOC_LABELS[request.docType] ?? request.docType}
+                  </span>
+                  {request.storeId ? (
+                    <span className="block text-[11px] text-muted-foreground">
+                      For shop: {storeName(request.storeId)}
+                    </span>
+                  ) : null}
+                  {request.note ? (
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      {request.note}
+                    </span>
+                  ) : null}
+                  <span className="block text-[11px] text-muted-foreground">
+                    {busy === `request-${request.requestId}`
+                      ? "Uploading…"
+                      : "Upload a clear photo or PDF"}
+                  </span>
+                </span>
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-[11px] font-semibold">
+                  <FileUp className="h-3.5 w-3.5" />
+                  Choose
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="hidden"
+                    disabled={busy === `request-${request.requestId}`}
+                    onChange={(e) => void uploadRequestedDoc(request, e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
 
       {setupDone ? (
         <Card className="border-success/40 bg-success-soft">
