@@ -145,8 +145,8 @@ interface Props {
   catalog: HierarchyCatalog | null;
   geo: HierarchyGeo | null;
   editing: DelegatedAdmin | null;
-  presetRole?: DelegableRole;
-  lockedDistrict?: string;
+  presetRole?: DelegableRole | undefined;
+  lockedDistrict?: string | undefined;
   onSaved: (admin: DelegatedAdmin, created: boolean) => void;
 }
 
@@ -201,7 +201,7 @@ export function AdminCreateDrawer({
         expiresAt: toLocalInput(editing.grantExpiresAt),
         maxSubAdmins: limits.maxSubAdmins,
         maxPayoutAmount: limits.maxPayoutAmount,
-        canManageSubAdmins: editing.delegationFlags?.canManageSubAdmins === true,
+        canManageSubAdmins: editing.delegationFlags?.["canManageSubAdmins"] === true,
       });
     } else {
       setForm(emptyForm(scope, presetRole, lockedDistrict));

@@ -87,35 +87,35 @@ export interface CreateAdminInput {
   email: string;
   displayName: string;
   role: DelegableRole;
-  districtCode?: string;
-  districts?: string[];
-  jillas?: string[];
-  zones?: string[];
-  phone?: string;
+  districtCode?: string | undefined;
+  districts?: string[] | undefined;
+  jillas?: string[] | undefined;
+  zones?: string[] | undefined;
+  phone?: string | undefined;
   capabilities: string[];
-  limits?: Record<string, unknown>;
-  expiresAt?: string;
-  password?: string;
-  inviteMode?: "invite" | "password";
-  martAccess?: boolean;
-  foodAccess?: boolean;
-  pharmaAccess?: boolean;
-  delegation?: Record<string, boolean>;
+  limits?: Record<string, unknown> | undefined;
+  expiresAt?: string | undefined;
+  password?: string | undefined;
+  inviteMode?: "invite" | "password" | undefined;
+  martAccess?: boolean | undefined;
+  foodAccess?: boolean | undefined;
+  pharmaAccess?: boolean | undefined;
+  delegation?: Record<string, boolean> | undefined;
 }
 
 export interface UpdateAdminPatch {
-  capabilities?: string[];
-  districts?: string[];
-  jillas?: string[];
-  zones?: string[];
-  limits?: Record<string, unknown>;
-  expiresAt?: string | null;
-  active?: boolean;
-  delegation?: Record<string, boolean>;
-  phone?: string;
-  martAccess?: boolean;
-  foodAccess?: boolean;
-  pharmaAccess?: boolean;
+  capabilities?: string[] | undefined;
+  districts?: string[] | undefined;
+  jillas?: string[] | undefined;
+  zones?: string[] | undefined;
+  limits?: Record<string, unknown> | undefined;
+  expiresAt?: string | null | undefined;
+  active?: boolean | undefined;
+  delegation?: Record<string, boolean> | undefined;
+  phone?: string | undefined;
+  martAccess?: boolean | undefined;
+  foodAccess?: boolean | undefined;
+  pharmaAccess?: boolean | undefined;
 }
 
 export async function listAdmins(): Promise<DelegatedAdmin[]> {

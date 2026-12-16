@@ -1021,10 +1021,10 @@ func manageBasis(actor auth.Identity, subject Admin) string {
 		switch subject.Role {
 		case auth.RoleJillaSubAdmin, auth.RoleDistrictAdmin:
 			// A jilla admin controls only a district (or jilla sub-admin) inside its own jilla set.
-			if len(subject.Jillas) > 0 && !intersects(actor.ScopeJillas, subject.Jillas) {
+			if len(subject.ScopeJillas) > 0 && !intersects(actor.ScopeJillas, subject.ScopeJillas) {
 				return ""
 			}
-			if len(subject.Jillas) == 0 && subject.DistrictCode != "" && len(actor.ScopeJillas) == 0 {
+			if len(subject.ScopeJillas) == 0 && subject.DistrictCode != "" && len(actor.ScopeJillas) == 0 {
 				return ""
 			}
 			return "jilla"
@@ -1234,79 +1234,6 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
-}
-
-// GeoDistrict is one district option for the hierarchy picker.
-type GeoDistrict struct {
-	DistrictCode  string `json:"districtCode"`
-	DistrictName  string `json:"districtName"`
-	StateCode     string `json:"stateCode"`
-	JillaCode     string `json:"jillaCode,omitempty"`
-	ZoneCode      string `json:"zoneCode,omitempty"`
-	MartEnabled   bool   `json:"martEnabled"`
-	FoodEnabled   bool   `json:"foodEnabled"`
-	PharmaEnabled bool   `json:"pharmaEnabled"`
-}
-
-// Geo is the full geographic picker payload: states, jillas, districts and zones derived from
-// admins.district_master so the UI never invents a region code.
-type Geo struct {
-	States    []string      `json:"states"`
-	Jillas    []string      `json:"jillas"`
-	Zones     []string      `json:"zones"`
-	Districts []GeoDistrict `json:"districts"`
-}
-
-// Geo reads the active district master once and returns the deduplicated picker lists.
-func (r *Repo) Geo(ctx context.Context) (Geo, error) {
-	if err := r.ready(); err != nil {
-		return Geo{}, err
-	}
-	rows, err := r.pool.Query(ctx, `
-		select district_code, district_name, coalesce(state_code,''), coalesce(jilla_code,''),
-		       coalesce(zone_code,''), mart_enabled, food_enabled, pharma_enabled
-		  from admins.district_master
-		 where is_active
-		 order by coalesce(state_code,''), district_name`)
-	if err != nil {
-		return Geo{}, err
-	}
-	defer rows.Close()
-	g := Geo{States: []string{}, Jillas: []string{}, Zones: []string{}, Districts: []GeoDistrict{}}
-	states, jillas, zones := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for rows.Next() {
-		var d GeoDistrict
-		if err := rows.Scan(&d.DistrictCode, &d.DistrictName, &d.StateCode, &d.JillaCode,
-			&d.ZoneCode, &d.MartEnabled, &d.FoodEnabled, &d.PharmaEnabled); err != nil {
-			return Geo{}, err
-		}
-		g.Districts = append(g.Districts, d)
-		if d.StateCode != "" {
-			states[d.StateCode] = true
-		}
-		if d.JillaCode != "" {
-			jillas[d.JillaCode] = true
-		}
-		if d.ZoneCode != "" {
-			zones[d.ZoneCode] = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return Geo{}, err
-	}
-	for v := range states {
-		g.States = append(g.States, v)
-	}
-	for v := range jillas {
-		g.Jillas = append(g.Jillas, v)
-	}
-	for v := range zones {
-		g.Zones = append(g.Zones, v)
-	}
-	sort.Strings(g.States)
-	sort.Strings(g.Jillas)
-	sort.Strings(g.Zones)
-	return g, nil
 }
 
 func isUniqueViolation(err error) bool {

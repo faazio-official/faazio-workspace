@@ -26,7 +26,7 @@ interface Props {
   role: string;
   value: GeoValue;
   onChange: (next: GeoValue) => void;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
 }
 
 type Mode = "none" | "district" | "jilla" | "zonal" | "districts";
@@ -65,7 +65,7 @@ function ChipPicker({
   onChange: (next: string[]) => void;
   label: string;
   placeholder: string;
-  disabled?: boolean;
+  disabled?: boolean | undefined;
 }) {
   const [query, setQuery] = useState("");
   const chosen = useMemo(() => new Set(value), [value]);
