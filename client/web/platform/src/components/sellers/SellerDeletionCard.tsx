@@ -33,10 +33,13 @@ function rupees(paisa: number): string {
 export function SellerDeletionCard({
   sellerId,
   onChanged,
+  onDeleted,
   initialOpen = false,
 }: {
   sellerId: string;
   onChanged: () => void;
+  /** Called once the removal actually landed, so a detail page can leave the retired seller. */
+  onDeleted?: (() => void) | undefined;
   /** Open the confirmation dialog as soon as the preview lands (the list page's Delete Seller action). */
   initialOpen?: boolean;
 }) {
@@ -80,7 +83,9 @@ export function SellerDeletionCard({
           ? "Seller removed and all their data purged"
           : "Seller hidden; removal completes when the last live order ends",
       );
-      onChanged();
+      // A detail page leaves the retired seller at once; only a list page re-reads in place.
+      if (onDeleted) onDeleted();
+      else onChanged();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Could not remove the seller");
     } finally {

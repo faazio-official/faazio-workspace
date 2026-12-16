@@ -40,6 +40,7 @@ export function SellerLoginCollisionDialog({
   open,
   onOpenChange,
   onResolved,
+  onMerged,
   onCredential,
 }: {
   seller: SellerRecord | null;
@@ -49,6 +50,11 @@ export function SellerLoginCollisionDialog({
   onOpenChange: (open: boolean) => void;
   /** Called after a fix landed, so the caller re-reads the seller roster. */
   onResolved?: (() => void) | undefined;
+  /**
+   * Called after the merge landed: the source seller is retired, so a detail page navigates
+   * back to the list instead of re-reading the retired seller.
+   */
+  onMerged?: (() => void) | undefined;
   /** Called with the credential a retry minted, so the caller can show it once. */
   onCredential?: ((credential: SellerLoginCredential) => void) | undefined;
 }) {
@@ -84,7 +90,8 @@ export function SellerLoginCollisionDialog({
           } under one login — the merchant signs in there.`,
         },
       );
-      onResolved?.();
+      if (onMerged) onMerged();
+      else onResolved?.();
       onOpenChange(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not merge the shop.");

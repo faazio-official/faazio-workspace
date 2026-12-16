@@ -32,6 +32,10 @@ Deleting a seller never breaks a paid order and never leaves half a seller behin
      the list.
    - **Live orders** → the response is `{ queued: true }`; the seller stays in the list with the
      status pill **Scheduled for deletion** and a "N active orders left" note on the row and detail.
+   - From the seller's detail page a completed removal (or a merge into another account) navigates
+     straight back to `/admin/super/sellers` instead of re-reading a retired `seller_id`; a detail
+     fetch that answers `404` is terminal, so the ledger and device polls never start against a
+     purged seller (and any live read that answers `404` stops polling and retrying).
 4. The row keeps the stored `deletion_requested_at` / `deletion_requested_by` for the audit trail.
 5. **Cancel.** A queued seller shows **Cancel deletion** (`POST /sellers/{id}/cancel-deletion`), which
    returns the account to its previous status and sets its stores live again. Only possible before
