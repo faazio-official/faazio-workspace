@@ -16,10 +16,6 @@ import (
 // alternate-email retry, or the superadmin override, is the fix.
 const loginTakenReason = "contact email already has a portal login"
 
-// shellRetiredReason is persisted on the EMPTY account shell a re-linked login used to point at: the
-// shell owns no shop, so it is retired as REJECTED (superseded) and can never be scoped to again.
-const shellRetiredReason = "superseded — its login now signs in to the approved shop"
-
 // SellerLoginProvisioner creates the scoped SELLER portal credential the seller app signs in with
 // once an application is approved. It is deliberately idempotent: re-approving a seller (or a
 // concurrent approval) reuses the existing login instead of minting a second credential, so a
@@ -93,32 +89,10 @@ func (p *SellerLoginProvisioner) ProvisionSellerLogin(ctx context.Context, selle
 	if existing, ok, err := p.repo.ByEmailLower(ctx, email); err != nil {
 		return contracts.SellerLogin{}, err
 	} else if ok {
-		// An EMPTY account shell (0 shops) never blocks the approval: the login is re-linked to the
-		// newly approved seller and the shell is retired, so the merchant signs straight into the
-		// shop they were approved for instead of hitting a collision nobody can fix. An explicit
-		// forceOverride keeps its own meaning (reassign AND reset the password).
-		if !forceOverride && p.emptyShell(ctx, existing, sellerID) {
-			return p.relink(ctx, existing, sellerID, displayName)
-		}
 		return p.resolveCollision(ctx, existing, sellerID, displayName, forceOverride)
 	}
 
 	return p.mint(ctx, sellerID, email, displayName)
-}
-
-// emptyShell reports whether the live login that already owns email points only at an EMPTY seller
-// account — a shell that owns no shop (0 directory.stores rows). Approving the new seller then
-// re-links that login instead of refusing it. A portal login that names no seller (an admin), a
-// staff credential, this seller's own login and a seller with a shop are never an empty shell.
-func (p *SellerLoginProvisioner) emptyShell(ctx context.Context, existing PortalUser, sellerID string) bool {
-	if existing.Role != auth.RoleSeller || existing.SubRole != "" {
-		return false
-	}
-	if existing.SellerID == "" || existing.SellerID == sellerID {
-		return false
-	}
-	n, err := p.repo.StoreCount(ctx, existing.SellerID)
-	return err == nil && n == 0
 }
 
 // CheckSellerLoginConflict reports the live login that already owns email, without minting,
@@ -148,11 +122,6 @@ func (p *SellerLoginProvisioner) CheckSellerLoginConflict(ctx context.Context, s
 	// override is the caller's separate, deliberate decision.
 	action, reason := collisionVerdict(existing, sellerID, false)
 	if action != collisionSkip {
-		return contracts.SellerLogin{}, nil
-	}
-	// An EMPTY account shell (0 shops) is not a conflict: the approval re-links that login to the
-	// newly approved seller, so the activation may proceed and the merchant keeps their sign-in.
-	if p.emptyShell(ctx, existing, sellerID) {
 		return contracts.SellerLogin{}, nil
 	}
 	conflict := contracts.SellerLogin{Skipped: true, Reason: reason, Email: existing.Email}
@@ -215,36 +184,6 @@ func (p *SellerLoginProvisioner) resolveCollision(ctx context.Context, existing 
 		TemporaryPassword:      password,
 		Created:                true,
 		ReassignedFromSellerID: existing.SellerID,
-	}, nil
-}
-
-// relink hands the merchant's existing sign-in to the newly approved seller when the login only
-// points at an EMPTY account shell (0 shops): the row is repointed WITHOUT resetting its password
-// (the merchant keeps the sign-in they already have), and the shell is retired as REJECTED so no
-// board or console page can scope to it. When the shell stopped qualifying meanwhile (a shop was
-// added, or the row moved) the ordinary collision verdict decides, so an approval never terminates
-// silently.
-func (p *SellerLoginProvisioner) relink(ctx context.Context, existing PortalUser, sellerID, displayName string) (contracts.SellerLogin, error) {
-	if displayName == "" {
-		displayName = existing.DisplayName
-	}
-	if displayName == "" {
-		displayName = existing.Email
-	}
-	ok, err := p.repo.RelinkSellerLogin(ctx, existing.UserID, sellerID, displayName)
-	if err != nil {
-		return contracts.SellerLogin{}, err
-	}
-	if !ok {
-		return p.resolveCollision(ctx, existing, sellerID, displayName, false)
-	}
-	if _, rerr := p.repo.RetireShellSeller(ctx, existing.SellerID, shellRetiredReason); rerr != nil {
-		return contracts.SellerLogin{}, rerr
-	}
-	return contracts.SellerLogin{
-		UserID:               existing.UserID,
-		Email:                existing.Email,
-		RelinkedFromSellerID: existing.SellerID,
 	}, nil
 }
 

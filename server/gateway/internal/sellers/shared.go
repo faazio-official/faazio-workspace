@@ -103,20 +103,6 @@ func maskPhone(raw string) string {
 	return "+91 " + key[:2] + "****" + key[6:]
 }
 
-// maskEmail renders a merchant email for an audit entry without the full address: "ravi@shop.in"
-// becomes "r***@shop.in". A value with no "@" is masked whole, never echoed as typed.
-func maskEmail(raw string) string {
-	trimmed := strings.ToLower(strings.TrimSpace(raw))
-	if trimmed == "" {
-		return ""
-	}
-	at := strings.LastIndex(trimmed, "@")
-	if at <= 0 {
-		return trimmed[:1] + "***"
-	}
-	return trimmed[:1] + "***" + trimmed[at:]
-}
-
 // phoneDigits keeps only the decimal digits of a phone string.
 func phoneDigits(raw string) string {
 	var b strings.Builder

@@ -862,40 +862,11 @@ func (r *Repo) GetByPhone(ctx context.Context, q contracts.Querier, phone string
 	return s, true, nil
 }
 
-// GetByEmail returns the application whose lower-cased contact email matches, preferring a live
-// application over a rejected one. It is the email-side twin of GetByPhone: a landing-page submission
-// is written with user_id NULL, so the address is a second handle on it (the phone is the first)
-// until the merchant signs in and ClaimByPhone / ClaimByEmail bind the row.
-func (r *Repo) GetByEmail(ctx context.Context, q contracts.Querier, email string) (Seller, bool, error) {
-	mail := strings.ToLower(strings.TrimSpace(email))
-	if mail == "" {
-		return Seller{}, false, nil
-	}
-	s, err := scanSellerWithVendors(q.QueryRow(ctx, sellerSelectWithVendors+`
-		where lower(coalesce(s.contact_email,'')) = $1
-		order by case s.status
-		           when 'ACTIVE' then 0
-		           when 'PENDING_REVIEW' then 1
-		           when 'SUSPENDED' then 2
-		           when 'REJECTED' then 3
-		           else 4
-		         end,
-		         s.updated_at desc nulls last
-		limit 1`, mail))
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Seller{}, false, nil
-		}
-		return Seller{}, false, err
-	}
-	return s, true, nil
-}
-
 // ClaimByPhone binds an application that was filed without an account (a landing-page submission, or
 // a legacy enquiry) to the authenticated shopper, when the stored owner phone and the phone verified
-// on the caller's token are the same number. It only ever touches a row with user_id NULL, so a
-// second account can never take over an application that already belongs to someone; otp_verified is
-// set because the claim itself proves the phone. Returns ok=false when there is nothing to claim.
+// on the caller's token are the same number. It only ever touches a row with user_id NULL, so a second
+// account can never take over an application that already belongs to someone; otp_verified is set
+// because the claim itself proves the phone. Returns ok=false when there is nothing to claim.
 func (r *Repo) ClaimByPhone(ctx context.Context, userID, phone string) (Seller, bool, error) {
 	if r.pool == nil {
 		return Seller{}, false, fmt.Errorf("sellers: database not configured")
@@ -908,44 +879,13 @@ func (r *Repo) ClaimByPhone(ctx context.Context, userID, phone string) (Seller, 
 		return Seller{}, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
 	candidate, ok, err := r.GetByPhone(ctx, tx, phone)
 	if err != nil || !ok {
 		return Seller{}, false, err
 	}
-	return r.claimSeller(ctx, tx, userID, candidate, true)
-}
-
-// ClaimByEmail is the email-side twin of ClaimByPhone: an unclaimed web application whose contact
-// email is the address the signed-in shopper proved is bound to them. Without it a merchant who
-// signed in on the Customer App with an email instead of a phone could not see the application they
-// had just filed from the landing page, and filed a second seller row.
-func (r *Repo) ClaimByEmail(ctx context.Context, userID, email string) (Seller, bool, error) {
-	if r.pool == nil {
-		return Seller{}, false, fmt.Errorf("sellers: database not configured")
-	}
-	if userID == "" || strings.TrimSpace(email) == "" {
-		return Seller{}, false, nil
-	}
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return Seller{}, false, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	candidate, ok, err := r.GetByEmail(ctx, tx, email)
-	if err != nil || !ok {
-		return Seller{}, false, err
-	}
-	return r.claimSeller(ctx, tx, userID, candidate, false)
-}
-
-// claimSeller binds one unclaimed row to the authenticated shopper inside the caller's transaction.
-// It locks the row and reads its owner first: the binding below must only ever fill an empty
-// user_id, so an application that already belongs to an account is never taken over by a second
-// sign-in. provenPhone is true for a claim by phone (the claim proves the number, so otp_verified is
-// set) and false for a claim by email, which proves the login identity and never the phone number.
-// The user_id IS NULL guard makes the claim atomic: a concurrent sign-in from a second device
-// updates the row first and this statement reports no rows instead of stealing the binding.
-func (r *Repo) claimSeller(ctx context.Context, tx pgx.Tx, userID string, candidate Seller, provenPhone bool) (Seller, bool, error) {
+	// Lock the row and read its owner: the binding below must only ever fill an empty user_id, so an
+	// application that already belongs to an account is never taken over by a second sign-in.
 	var owner string
 	if err := tx.QueryRow(ctx, `
 		select coalesce(user_id,'') from sellers.sellers where seller_id = $1 for update`,
@@ -955,15 +895,17 @@ func (r *Repo) claimSeller(ctx context.Context, tx pgx.Tx, userID string, candid
 	if owner != "" {
 		return Seller{}, false, nil
 	}
+	// The user_id IS NULL guard makes the claim atomic: a concurrent sign-in from a second device
+	// updates the row first and this statement reports no rows instead of stealing the binding.
 	tag, err := tx.Exec(ctx, `
 		update sellers.sellers
 		   set user_id = $2,
-		       otp_verified = case when $3 then true else otp_verified end,
-		       otp_verified_at = case when $3 then coalesce(otp_verified_at, now()) else otp_verified_at end,
+		       otp_verified = true,
+		       otp_verified_at = coalesce(otp_verified_at, now()),
 		       updated_at = now()
 		 where seller_id = $1
 		   and user_id is null
-		   and status::text <> 'PENDING_DELETION'`, candidate.SellerID, userID, provenPhone)
+		   and status::text <> 'PENDING_DELETION'`, candidate.SellerID, userID)
 	if err != nil {
 		return Seller{}, false, err
 	}
@@ -991,162 +933,85 @@ type ExistingApplication struct {
 	BusinessName string
 	Phone        string
 	Status       string
-	// MatchedField names the submitted identifier this row matched: "shop_phone", "phone", "email",
-	// "login_email" or "both" (shop phone + email). The guard matches every column in one query, so
-	// only these booleans know which one collided — and the 409 says it.
+	// MatchedField names the submitted identifier this row matched: "shop_phone", "email" or "both".
+	// The guard matches both columns in one query, so only these booleans know which one collided —
+	// and the 409 says it, so the applicant changes the field that is actually taken.
 	MatchedField string
-	// PortalLoginExists is true when the conflict is a live portal login already holding the email
-	// (matchedField "login_email"): the answer is login_email_in_use, and SellerID / UserID name the
-	// account and the credential that hold it.
-	PortalLoginExists bool
 }
 
 // matchedFieldName turns the duplicate guard's match booleans into the field name the 409 carries.
-// The submitted shop phone, the owner phone and the contact email are the three identifiers a new
-// account may not reuse: each one belongs to one account, and the 409 has to name the one that
-// collided so the form can point at it. When several match, the most specific one is named (shop
-// phone first, and shop phone + email keeps the "both" the landing page already renders).
-func matchedFieldName(shopPhoneMatch, ownerPhoneMatch, emailMatch bool) string {
+// The submitted shop phone (directory.stores.phone, or a live account's owner number) and the
+// contact email are the two things a new account may not reuse (0233): an owner phone alone is free.
+func matchedFieldName(shopPhoneMatch, emailMatch bool) string {
 	switch {
 	case shopPhoneMatch && emailMatch:
 		return "both"
-	case shopPhoneMatch:
-		return "shop_phone"
-	case ownerPhoneMatch:
-		return "phone"
 	case emailMatch:
 		return "email"
+	case shopPhoneMatch:
+		return "shop_phone"
 	default:
 		return ""
 	}
 }
 
-// LoginEmailTakenCode / LoginEmailTakenMessage are the 409 the submission answers when the email
-// already owns a portal login: the merchant already has a sign-in, so no seller row nobody could
-// ever sign in to may be filed — they sign in to the console or use another address.
-const (
-	LoginEmailTakenCode    = "login_email_in_use"
-	LoginEmailTakenMessage = "This email is already registered to an existing portal login. Sign in to the Seller Console or use a different email."
-)
-
-// FindActiveConflict returns the account a new submission collides with. The 1:1 identity lock
-// matches THREE identifiers against the live applications (PENDING_REVIEW, ACTIVE or SUSPENDED):
+// FindActiveConflict returns the live application (PENDING_REVIEW, ACTIVE or SUSPENDED) a new
+// submission collides with: a submitted SHOP phone already held by a non-rejected shop of that
+// account or equal to a live account's owner number ("shop_phone"), or the contact email already on
+// that account ("email"). A new submission for the same merchant is a second row on the reviewer's
+// queue, so the handler answers 409 with this record instead of inserting. REJECTED and
+// PENDING_DELETION rows are excluded: those are resubmitted through the normal promote path.
 //
-//	1. the normalised ten-digit SHOP phone (a non-rejected directory.stores.phone),
-//	2. the normalised ten-digit OWNER phone (sellers.sellers.phone),
-//	3. the lower-cased contact email (sellers.sellers.contact_email).
+// 0233: one shop phone maps to one seller account, but an OWNER phone may own many accounts — a
+// second submission under the same owner number with a fresh shop phone and a fresh contact email
+// creates a new account (its own portal login and payouts). Only the shop phone and the contact
+// email are conflicts, and both comparisons are the normalised trailing ten digits, exactly like
+// the unique indexes, because a row written before 0197 may still hold the digits as typed while
+// the submitter sends "+91 …".
 //
-// matchedField names which one collided ("shop_phone", "phone", "email", or "both" for the shop
-// phone + email), and the handler answers 409 application_already_exists instead of inserting a
-// second row for a merchant who already holds an account. Both comparisons are the normalised
-// trailing ten digits, exactly like the unique indexes, because a row written before 0197 may still
-// hold the digits as typed while the submitter sends "+91 …".
-//
-// The same email is then matched against admins.portal_users: a live portal login on the address
-// means the merchant already has a sign-in, so no seller row nobody could log in to may be created
-// (matchedField "login_email", code login_email_in_use). Two states are deliberately NOT a login
-// conflict: a login whose seller row is REJECTED (that merchant is resubmitting the same account,
-// which CreateExtended promotes in place) and a login pointing only at an EMPTY account shell with
-// 0 directory.stores rows (the approval re-links it to the newly approved seller).
-//
-// REJECTED and PENDING_DELETION seller rows are excluded from the seller-row lookup: those are
-// resubmitted through the normal promote path.
-func (r *Repo) FindActiveConflict(ctx context.Context, shopPhone, ownerPhone, email string) (ExistingApplication, bool, error) {
+// A portal login's email is deliberately NOT matched here: a second application on an address that
+// already owns another account's login is legal and is resolved at approval (the login-collision
+// 409 with the merge rescue, 0209), which is what TestApprovalRefusesLoginEmailCollision pins.
+func (r *Repo) FindActiveConflict(ctx context.Context, shopPhone, email string) (ExistingApplication, bool, error) {
 	if r.pool == nil {
 		return ExistingApplication{}, false, fmt.Errorf("sellers: database not configured")
 	}
-	shopKey := phoneMatchKey(shopPhone)
-	ownerKey := phoneMatchKey(ownerPhone)
+	key := phoneMatchKey(shopPhone)
 	mail := strings.ToLower(strings.TrimSpace(email))
-	if shopKey == "" && ownerKey == "" && mail == "" {
+	if key == "" && mail == "" {
 		return ExistingApplication{}, false, nil
 	}
 	var out ExistingApplication
-	var shopPhoneMatch, ownerPhoneMatch, emailMatch bool
+	var shopPhoneMatch, emailMatch bool
 	err := r.pool.QueryRow(ctx, `
 		select seller_id, coalesce(user_id,''), owner_name, coalesce(phone,''), status::text,
 		       coalesce((select st.name from directory.stores st where st.seller_id = s.seller_id
 		                  order by st.created_at limit 1), owner_name),
-		       ($1 <> '' and exists(select 1 from directory.stores st
+		       ($1 <> '' and (exists(select 1 from directory.stores st
 		                             where st.seller_id = s.seller_id
 		                               and st.approval_status <> 'REJECTED'::seller_status
-		                               and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)),
-		       ($2 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2),
-		       ($3 <> '' and lower(coalesce(contact_email,'')) = $3)
+		                               and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)
+		                  or right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1)),
+		       ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
 		  from sellers.sellers s
 		 where status::text in ('PENDING_REVIEW', 'ACTIVE', 'SUSPENDED')
-		   and (($1 <> '' and exists(select 1 from directory.stores st
+		   and (($1 <> '' and (exists(select 1 from directory.stores st
 		                              where st.seller_id = s.seller_id
 		                                and st.approval_status <> 'REJECTED'::seller_status
-		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1))
-		     or ($2 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $2)
-		     or ($3 <> '' and lower(coalesce(contact_email,'')) = $3))
+		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $1)
+		                  or right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $1))
+		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2))
 		 order by updated_at desc nulls last
-		 limit 1`, shopKey, ownerKey, mail).
+		 limit 1`, key, mail).
 		Scan(&out.SellerID, &out.UserID, &out.OwnerName, &out.Phone, &out.Status,
-			&out.BusinessName, &shopPhoneMatch, &ownerPhoneMatch, &emailMatch)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return r.findLoginEmailConflict(ctx, mail)
-		}
-		return ExistingApplication{}, false, err
-	}
-	out.MatchedField = matchedFieldName(shopPhoneMatch, ownerPhoneMatch, emailMatch)
-	return out, true, nil
-}
-
-// findLoginEmailConflict reports the live portal login that already owns email as a conflict on
-// "login_email", so a submission can never create a seller row nobody could sign in to. It reads the
-// login and the seller it points at:
-//
-//   - an admin login (no seller_id) is always a conflict — a seller can never take over a sign-in;
-//   - a login pointing at a REJECTED seller is that merchant resubmitting in place (no conflict);
-//   - a login pointing only at an EMPTY account shell (0 shops) is re-linked by the approval
-//     (no conflict), so the merchant keeps their sign-in and lands on the approved shop;
-//   - anything else — a working account that owns shops — is a conflict the admin resolves at
-//     approval by merging this shop into it or transferring the login.
-func (r *Repo) findLoginEmailConflict(ctx context.Context, email string) (ExistingApplication, bool, error) {
-	if email == "" {
-		return ExistingApplication{}, false, nil
-	}
-	var (
-		out        ExistingApplication
-		sellerID   string
-		ownerName  string
-		status     string
-		business   string
-		storeCount int
-	)
-	err := r.pool.QueryRow(ctx, `
-		select pu.user_id, coalesce(pu.seller_id,''), coalesce(s.owner_name,''),
-		       coalesce(s.status::text,''),
-		       coalesce((select st.name from directory.stores st where st.seller_id = pu.seller_id
-		                  order by st.created_at limit 1), coalesce(s.owner_name,'')),
-		       (select count(*)::int from directory.stores st where st.seller_id = pu.seller_id)
-		  from admins.portal_users pu
-		  left join sellers.sellers s on s.seller_id = pu.seller_id
-		 where lower(pu.email) = $1
-		   and pu.deleted_at is null
-		 order by pu.created_at
-		 limit 1`, email).
-		Scan(&out.UserID, &sellerID, &ownerName, &status, &business, &storeCount)
+			&out.BusinessName, &shopPhoneMatch, &emailMatch)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExistingApplication{}, false, nil
 		}
 		return ExistingApplication{}, false, err
 	}
-	if sellerID == "" || status == "REJECTED" || storeCount == 0 {
-		// An admin login, a rejection being resubmitted in place, or an empty shell the approval
-		// re-links: none of them blocks the submission.
-		return ExistingApplication{}, false, nil
-	}
-	out.SellerID = sellerID
-	out.OwnerName = ownerName
-	out.Status = status
-	out.BusinessName = business
-	out.MatchedField = "login_email"
-	out.PortalLoginExists = true
+	out.MatchedField = matchedFieldName(shopPhoneMatch, emailMatch)
 	return out, true, nil
 }
 
@@ -1436,13 +1301,7 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 	}
 	resuming := false
 	if existingID == "" {
-		// The shop phone is the account identifier a shop owns, so a rejected submission matches the
-		// earlier attempt on it as well as on the account, the contact email and the owner phone.
-		shopPhone := s.ContactPhone
-		if len(vendors) > 0 && strings.TrimSpace(vendors[0].Phone) != "" {
-			shopPhone = vendors[0].Phone
-		}
-		existingID, inheritedPhotos, err = r.matchRejectedApplication(ctx, tx, userID, s.ContactPhone, shopPhone, s.ContactEmail)
+		existingID, inheritedPhotos, err = r.matchRejectedApplication(ctx, tx, userID, s.ContactPhone, s.ContactEmail)
 		if err != nil {
 			return Seller{}, err
 		}
@@ -1714,19 +1573,17 @@ func (r *Repo) matchOpenInquiry(ctx context.Context, q contracts.Querier, phone,
 }
 
 // matchRejectedApplication finds a rejected application this account is resubmitting, by owner
-// account (the customer-app user), by contact email, or by the normalised ten-digit owner phone /
-// shop phone. A resubmission of a rejected application always rewrites that row in place instead of
-// inserting a second seller row — which the contact-email unique index would refuse, and which left
-// the first attempt behind as a duplicate account nobody could reach.
+// account (the customer-app user), by contact email, or — for a legacy rejected row with no email on
+// file — by owner phone. Resubmitting rewrites that row instead of inserting a second application,
+// which the contact-email unique index would refuse.
 //
-// The phone match no longer stops at a row with no email on file: a rejected attempt that carries
-// its contact email AND the merchant's owner/shop number is still the same merchant resubmitting
-// when they correct the email, so matching by phone is what keeps the row single.
-func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier, userID, phone, shopPhone, email string) (string, []ShopPhoto, error) {
-	ownerKey := phoneMatchKey(phone)
-	shopKey := phoneMatchKey(shopPhone)
+// 0233: the phone is only a fallback for a row with no contact email, because one owner phone may
+// own many accounts: a new account under the same owner number with a fresh email and shop phone
+// must be a new row, not a rewrite of the earlier attempt.
+func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier, userID, phone, email string) (string, []ShopPhoto, error) {
+	key := phoneMatchKey(phone)
 	mail := strings.ToLower(strings.TrimSpace(email))
-	if userID == "" && ownerKey == "" && shopKey == "" && mail == "" {
+	if userID == "" && key == "" && mail == "" {
 		return "", nil, nil
 	}
 	var (
@@ -1738,11 +1595,9 @@ func (r *Repo) matchRejectedApplication(ctx context.Context, q contracts.Querier
 		 where status = 'REJECTED'
 		   and ((nullif($1,'') is not null and user_id = $1)
 		     or ($2 <> '' and lower(coalesce(contact_email,'')) = $2)
-		     or ($3 <> '' and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $3)
-		     or ($4 <> '' and exists(select 1 from directory.stores st
-		                              where st.seller_id = sellers.sellers.seller_id
-		                                and right(regexp_replace(coalesce(st.phone, ''), '\D', '', 'g'), 10) = $4)))
-		 order by updated_at desc limit 1`, userID, mail, ownerKey, shopKey).Scan(&id, &photos)
+		     or ($3 <> '' and coalesce(contact_email,'') = ''
+		         and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 10) = $3))
+		 order by updated_at desc limit 1`, userID, mail, key).Scan(&id, &photos)
 	if err != nil {
 		if isNoRows(err) {
 			return "", nil, nil

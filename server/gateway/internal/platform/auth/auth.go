@@ -105,10 +105,6 @@ type Identity struct {
 	// Phone is the verified `phone_number` claim of a Firebase ID token. Empty for portal/legacy
 	// tokens — a caller with an empty Phone has no server-verified phone, so OTPSigned rejects them.
 	Phone string
-	// Email is the verified, lower-cased `email` claim of a Firebase ID token. Empty for portal and
-	// legacy tokens and for a phone-only sign-in, so a caller with an empty Email can never claim an
-	// unclaimed application by email.
-	Email string
 	// Vertical scope (0130): only a DISTRICT_ADMIN portal login carries it. VerticalSet=false means
 	// the caller is unrestricted (every non-district-admin, and a pre-0130 district login).
 	VerticalSet  bool
@@ -199,7 +195,6 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 				id.Jti = claims.Jti
 				id.MustChange = claims.MustChange
 				id.Phone = claims.Phone
-				id.Email = strings.ToLower(strings.TrimSpace(claims.Email))
 				id.VerticalSet = claims.VerticalScoped
 				id.MartAccess = claims.MartAccess
 				id.FoodAccess = claims.FoodAccess
@@ -848,15 +843,6 @@ func claimsFromRequest(r *http.Request, secret []byte) (jwtClaims, error) {
 func Phone(ctx context.Context) string {
 	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
 		return id.Phone
-	}
-	return ""
-}
-
-// Email returns the verified, lower-cased `email` claim of a Firebase ID token, or "" for anonymous,
-// portal, legacy and phone-only callers — none of them carries a verified address.
-func Email(ctx context.Context) string {
-	if id, ok := ctx.Value(identityKey{}).(Identity); ok {
-		return id.Email
 	}
 	return ""
 }
