@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -449,4 +450,60 @@ func TestCapabilityRegistryAndHierarchyScopes(t *testing.T) {
 		// fallback is exercised through the token path; direct Can uses the identity set
 		t.Log("identity without minted caps reports false (expected for a hand-built identity)")
 	}
+}
+
+
+// TestMiddlewareAuthenticatedNoStoreHeaders covers the header block every authenticated reply
+// carries: the CDN headers are what stop Cloudflare (a Cache Rule's max-age included) from storing a
+// per-account read and replaying it for another tenant, and Vary names the credentials.
+func TestMiddlewareAuthenticatedNoStoreHeaders(t *testing.T) {
+	secret := []byte("test-secret")
+	token := signHS256(t, secret, map[string]any{"sub": "auth-uid-1", "exp": time.Now().Add(time.Hour).Unix()})
+	h := Middleware(Config{
+		JWTSecret: secret,
+		Resolver:  resolverFunc(func(context.Context, string) (string, error) { return "user-1", nil }),
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	want := map[string]string{
+		"Cache-Control":                "private, no-store, no-cache, must-revalidate",
+		"CDN-Cache-Control":            "no-store",
+		"Cloudflare-CDN-Cache-Control": "no-store",
+	}
+
+	// A live or stale bearer header both get the block (the header alone is enough for an edge to
+	// key on credentials); a guest read with no credentials at all is left alone.
+	cases := map[string]*http.Request{
+		"bearer header": func() *http.Request {
+			req := httptest.NewRequest(http.MethodGet, "/seller/stores", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			return req
+		}(),
+		"stale bearer header": func() *http.Request {
+			req := httptest.NewRequest(http.MethodGet, "/seller/stores", nil)
+			req.Header.Set("Authorization", "Bearer not-a-token")
+			return req
+		}(),
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			for header, value := range want {
+				if got := rec.Header().Get(header); got != value {
+					t.Fatalf("%s = %q, want %q", header, got, value)
+				}
+			}
+			if !strings.Contains(rec.Header().Get("Vary"), "Authorization") {
+				t.Fatalf("Vary = %q, want Authorization", rec.Header().Get("Vary"))
+			}
+		})
+	}
+
+	t.Run("guest read keeps no no-store override", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/public/categories", nil))
+		if got := rec.Header().Get("Cloudflare-CDN-Cache-Control"); got != "" {
+			t.Fatalf("guest Cloudflare-CDN-Cache-Control = %q, want empty", got)
+		}
+	})
 }

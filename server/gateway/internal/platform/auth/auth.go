@@ -168,6 +168,16 @@ type Config struct {
 	Resolver UserResolver
 }
 
+// authenticatedNoStore is the header block every authenticated reply carries out of the origin. An
+// authenticated read is per-account (the seller console's boards share a URL across tenants), so a
+// proxy that stores one replays it for the next session: Cloudflare reads Cloudflare-CDN-Cache-Control
+// and CDN-Cache-Control, which outrank Cache-Control at the edge and so beat a Cache Rule's max-age.
+var authenticatedNoStore = map[string]string{
+	"Cache-Control":                "private, no-store, no-cache, must-revalidate",
+	"CDN-Cache-Control":            "no-store",
+	"Cloudflare-CDN-Cache-Control": "no-store",
+}
+
 // Middleware returns a chi-compatible middleware that attaches the caller identity to the
 // request context. A missing, malformed or expired token never fails the request here: the
 // identity stays empty and the handler or a later gate (Require / RequireRole) decides. That is
@@ -218,6 +228,14 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 				}
 				id.GrantVersion = claims.GrantVersion
 				id.GrantExpired = claims.grantExpired(time.Now().Unix())
+			}
+			if r.Header.Get("Authorization") != "" || id.UserID != "" || id.Role != "" || id.SellerID != "" {
+				// Authenticated reply: no proxy (Cloudflare's Cache Rule included) may store it, and
+				// Vary keeps an edge copy from being replayed for another account's credentials.
+				for name, value := range authenticatedNoStore {
+					w.Header().Set(name, value)
+				}
+				w.Header().Add("Vary", "Authorization, If-None-Match")
 			}
 			if id.Portal && id.MustChange && id.Role != RoleSuperAdmin && !strings.HasPrefix(r.URL.Path, "/auth/portal/") {
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")

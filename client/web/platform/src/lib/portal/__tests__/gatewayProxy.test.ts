@@ -81,8 +81,40 @@ describe("gateway proxy", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get("ETag")).toBe('"abc"');
-    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Cache-Control")).toBe(
+      "private, no-store, no-cache, must-revalidate, max-age=0",
+    );
+    expect(res.headers.get("CDN-Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Cloudflare-CDN-Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Pragma")).toBe("no-cache");
+    expect(res.headers.get("Expires")).toBe("0");
+    expect(res.headers.get("Vary")).toBe(
+      "Authorization, Cookie, If-None-Match, Accept-Encoding",
+    );
     await expect(res.json()).resolves.toEqual([{ id: "d1" }]);
+  });
+
+  it("keeps the no-store block on an error response and drops an upstream Age header", async () => {
+    gw.callGateway.mockResolvedValue(
+      new Response(JSON.stringify({ code: "not_found" }), {
+        status: 404,
+        headers: {
+          "Content-Type": "application/json",
+          Age: "7200",
+          "Cache-Control": "public, max-age=7200",
+        },
+      }),
+    );
+
+    const res = await postProduct();
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Age")).toBeNull();
+    expect(res.headers.get("Cloudflare-CDN-Cache-Control")).toBe("no-store");
+    expect(res.headers.get("CDN-Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Cache-Control")).toBe(
+      "private, no-store, no-cache, must-revalidate, max-age=0",
+    );
   });
 
   it("attaches the active slot's own bearer token", async () => {
@@ -154,6 +186,8 @@ describe("gateway proxy", () => {
     expect(res.status).toBe(401);
     await expect(res.json()).resolves.toMatchObject({ code: "session_expired" });
     expect(res.headers.get("X-Portal-Slot-Cleared")).toBe("all");
+    expect(res.headers.get("Cloudflare-CDN-Cache-Control")).toBe("no-store");
+    expect(res.headers.get("CDN-Cache-Control")).toBe("no-store");
   });
 
   it("names the cleared slot when the active slot's tokens are gone", async () => {

@@ -26,11 +26,33 @@ export const maxDuration = 30;
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
 /**
+ * Every reply this proxy returns is per-account. Cloudflare's Cache Rules can set a `max-age` (7200)
+ * that overrides a bare `Cache-Control: no-store`, which is how the cross-tenant
+ * `/api/gateway/seller/stores` read was served from the edge; `Cloudflare-CDN-Cache-Control`
+ * outranks `Cache-Control` there, so the two CDN headers close that override. `Vary` names the
+ * credentials too, so an edge or browser holding one account's copy never replays it for another.
+ */
+const NO_STORE_HEADERS: Record<string, string> = {
+  "Cache-Control": "private, no-store, no-cache, must-revalidate, max-age=0",
+  "CDN-Cache-Control": "no-store",
+  "Cloudflare-CDN-Cache-Control": "no-store",
+  Pragma: "no-cache",
+  Expires: "0",
+  Vary: "Authorization, Cookie, If-None-Match, Accept-Encoding",
+};
+
+/** Enforces the no-store header block on every response the handler returns (errors included). */
+function noStore(res: NextResponse): NextResponse {
+  for (const [name, value] of Object.entries(NO_STORE_HEADERS)) res.headers.set(name, value);
+  return res;
+}
+
+/**
  * Same-origin gateway proxy for portal mode. The browser never receives the bearer token: it lives
  * in an HttpOnly cookie that this handler reads, so an XSS payload cannot exfiltrate it. A 401 is
  * retried once after rotating the refresh token.
  */
-async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const id = requestID(req);
   const started = Date.now();
   const ip = ipHash8(req);
@@ -131,9 +153,12 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   }
   log(upstream.ok || upstream.status === 304 ? "ok" : "upstream_error", upstream.status);
 
+  // Only these upstream headers are copied: an upstream `Age`/`Cache-Control` never reaches the
+  // client, and every reply leaves with the no-store block below (the wrapper re-applies it to the
+  // error paths too).
   const headers: Record<string, string> = {
+    ...NO_STORE_HEADERS,
     "Content-Type": upstream.headers.get("content-type") ?? "application/json",
-    "Cache-Control": "no-store",
   };
   const nextCursor = upstream.headers.get("x-next-cursor");
   if (nextCursor) headers["X-Next-Cursor"] = nextCursor;
@@ -170,6 +195,10 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   });
   if (rotated) setAuthCookies(out, rotated, slot, rememberPersisted(req, slot));
   return withRequestID(out, id);
+}
+
+async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  return noStore(await handle(req, ctx));
 }
 
 export const GET = proxy;

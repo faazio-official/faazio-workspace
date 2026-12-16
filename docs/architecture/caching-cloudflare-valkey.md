@@ -67,9 +67,17 @@ the edge). Free-tier allows ~5 rules, so prefixes are combined:
 | `/coupons*`, `/promo/*`, `/ads/live*` | 300 s | 60 s | Public promo content |
 
 **Never edge-cache (Bypass)** `/cart*`, `/orders*`, `/profile*`, `/checkout*`, `/favourites*`,
-`/events`, `/app-config*`, `/admin/customers` — auth-scoped or a live-control value. `/admin/customers`
+`/events`, `/app-config*`, `/admin/customers`, `/api/gateway/*` — auth-scoped or a live-control value.
+`/api/gateway/*` is the portal proxy: the browser sends no `Authorization` header (the bearer token
+lives in an HttpOnly cookie), so a bearer-only bypass never matches it and one seller's
+`/api/gateway/seller/stores` body would be replayed to the next. `/admin/customers`
 (the portal user directory) is PII-bearing and role-scoped per token, so a shared URL-keyed edge cache
 would leak one admin's scope to another; it is cached one tier down instead (Valkey + portal memory).
+Both layers enforce it in code, not only in the dashboard: the Next proxy stamps every reply with
+`Cloudflare-CDN-Cache-Control: no-store` / `CDN-Cache-Control: no-store` / `Vary: Authorization,
+Cookie, If-None-Match, Accept-Encoding`, and the gateway's auth middleware stamps the same CDN headers
+on every request that carries an `Authorization` header or a resolved identity (those headers outrank a
+Cache Rule `max-age=7200` at the edge, so a rule cannot widen it).
 Also bypass any request bearing an
 `Authorization` header or returning `Set-Cookie`, plus lat/long-dependent reads
 (`/stores/nearby*`, `/checkout/delivery-fee*`) that must reach the origin.
