@@ -133,6 +133,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/seller/menus/{venueId}/{dishId}", h.upsertMenu)
 		g.Put("/seller/menus/{venueId}/{dishId}/status", h.setMenuStatus)
 		g.Delete("/seller/menus/{venueId}/{dishId}", h.deleteMenu)
+		g.Group(func(a chi.Router) {
+			a.Use(auth.RequireRole(auth.RoleSuperAdmin))
+			a.Patch("/admin/items/menu/{venueId}/{dishId}/override", h.adminMenuOverride)
+		})
 		g.Get("/seller/menu-sections", h.storeSections)
 		g.Post("/seller/menu-sections", h.saveStoreSection)
 		g.Put("/seller/menu-sections/{sectionId}", h.saveStoreSection)
@@ -1967,4 +1971,35 @@ func isStorageKey(k string) bool {
 		return false
 	}
 	return true
+}
+
+// adminMenuOverride handles PATCH /admin/items/menu/{venueId}/{dishId}/override: a Super Admin
+// locks or unlocks a dish platform-wide; the seller can never undo it.
+func (h *Handler) adminMenuOverride(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Disabled *bool  `json:"disabled"`
+		Reason   string `json:"reason"`
+	}
+	if err := httpx.Decode(r, &body); err != nil || body.Disabled == nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "disabled (boolean) is required")
+		return
+	}
+	venueID := chi.URLParam(r, "venueId")
+	dishID := chi.URLParam(r, "dishId")
+	reason := strings.TrimSpace(body.Reason)
+	found, err := h.repo.SetMenuAdminOverride(r.Context(), venueID, dishID, *body.Disabled, reason)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "dish not found")
+		return
+	}
+	h.cache.Del(r.Context(), cache.Menu(venueID))
+	h.log(r, "directory.menus", "MENU_OVERRIDE", venueID+":"+dishID)
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"venueId": venueID, "dishId": dishID,
+		"disabled": *body.Disabled, "reason": reason,
+	})
 }
