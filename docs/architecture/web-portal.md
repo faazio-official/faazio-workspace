@@ -65,8 +65,12 @@ state — `/login` shows a skeleton instead of the form and `RoleGate` shows its
 of "Sign in to continue" (both keyed off `sessionStatus === "unknown"`) — so a signed-in refresh never
 flashes unauthenticated UI. The native shell holds its splash until the WebView reaches `/seller/*`
 (see `mobile-app.md`). The native layer injects its
-FCM token into `window.__faazioPushToken`; `SellerPushBridge`
-registers it through `/api/gateway/notifications/register` and removes it on sign-out. Portal
+FCM token into `window.__faazioPushToken` and the portal bridge (`window.FaazioShell`) for
+permission checks/asks/settings; `SellerPushBridge` registers the token through
+`/api/gateway/notifications/register` tagged `platform: "android_shell"` and removes it on sign-out.
+Browser consoles use the same 3-state alert manager (`src/lib/notifications/alertManager.ts`), an
+on-demand FCM Web SDK token with `/firebase-messaging-sw.js` (`platform: "web"`), and a live
+Permissions API/focus re-check so an existing blocked admin is guided back without a reload. Portal
 sign-out is the only seller session authority (HttpOnly cookies). The sign-out control renders on
 every viewport: the desktop sidebar (`SellerDesktopShell`) on ≥ `md` and a **Sign out** row at the
 bottom of the mobile Explore hub (`app/seller/explore`) — so the native WebView app can log out at

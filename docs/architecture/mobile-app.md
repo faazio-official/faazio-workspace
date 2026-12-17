@@ -1469,7 +1469,12 @@ WKWebView owns its own prompts. A denial is reported as `granted: false` — the
 a grant. The seller photo uploader calls `storage` before opening the file chooser on legacy Android.
 `react-native-webview` is pinned to `14.0.1`; `react-native-sound` plays the bundled
 `src/assets/orderBeep.wav`. The portal registers the injected FCM token through its authenticated
-`/api/gateway` proxy (`POST /notifications/register`), so native never needs a portal bearer token.
+`/api/gateway` proxy (`POST /notifications/register`, tagged `platform: "android_shell"`), so native
+never needs a portal bearer token. The shell also injects `window.FaazioShell` (a postMessage
+request/response bridge) so the portal's alert manager delegates permission checks, Android 13+
+`POST_NOTIFICATIONS` asks, app notification settings, and FCM token reads to native instead of the
+WebView's unsupported `window.Notification`. Returning from Settings (`AppState → active`) re-checks
+the permission and syncs the FCM token automatically; `startSellerPush` never prompts on mount.
 On the gateway, `POST /orders` fans the new-order notification out to every active seller portal
 user owning a store in the order (`contracts.Notifier.EnqueueSeller`); the outbox payload is
 PII-free (`orderId`, `kind`). The seller Android channel (`seller_orders`) uses the bundled beep;

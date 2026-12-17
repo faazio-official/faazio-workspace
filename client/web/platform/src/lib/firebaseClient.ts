@@ -14,6 +14,8 @@
 // site key, fetched from /recaptchaParams with the web API key, exactly as the Firebase Web SDK
 // does under the hood: a hidden widget is rendered once and executed per send.
 
+import { config as portalConfig } from "@/lib/config";
+
 const IDENTITY_TOOLKIT = "https://identitytoolkit.googleapis.com/v1";
 const RECAPTCHA_ENTERPRISE_SCRIPT = "https://www.google.com/recaptcha/enterprise.js";
 const RECAPTCHA_V2_SCRIPT = "https://www.google.com/recaptcha/api.js?render=explicit";
@@ -21,10 +23,10 @@ const RECAPTCHA_SLOT_ID = "faazio-recaptcha-slot";
 
 function config() {
   return {
-    apiKey: process.env["NEXT_PUBLIC_FIREBASE_API_KEY"] ?? "",
-    projectId: process.env["NEXT_PUBLIC_FIREBASE_PROJECT_ID"] ?? "",
-    appId: process.env["NEXT_PUBLIC_FIREBASE_APP_ID"] ?? "",
-    recaptchaSiteKey: process.env["NEXT_PUBLIC_FIREBASE_RECAPTCHA_SITE_KEY"] ?? "",
+    apiKey: portalConfig.firebase.apiKey,
+    projectId: portalConfig.firebase.projectId,
+    appId: portalConfig.firebase.appId,
+    recaptchaSiteKey: portalConfig.firebase.recaptchaSiteKey,
   };
 }
 

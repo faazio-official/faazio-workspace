@@ -1018,6 +1018,7 @@ func (h *Handler) notifyAddonModeration(r *http.Request, a Addon, decision, reas
 	_ = h.notifier.EnqueueSeller(r.Context(), []string{a.VenueID}, kind, title, body, map[string]any{
 		"addonId": a.AddonID, "venueId": a.VenueID, "status": decision,
 		"deepLink": "/seller/inventory?tab=addons",
+		"url":      "/seller/inventory?tab=addons",
 	})
 }
 

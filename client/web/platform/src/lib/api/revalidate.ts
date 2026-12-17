@@ -112,7 +112,12 @@ export function PortalAutoRefresh(): null {
   }, [version]);
 
   useEffect(() => {
-    const resume = () => notifyPortalResume();
+    const resume = () => {
+      notifyPortalResume();
+      // Let the alert manager re-check the permission / token on the same return-to-page signal,
+      // including the native seller shell's AppState → active (`window.__faazioResume`).
+      window.dispatchEvent(new Event("faazio:resume"));
+    };
     const onVisible = () => {
       if (document.visibilityState === "visible") resume();
     };

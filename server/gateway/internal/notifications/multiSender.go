@@ -18,7 +18,8 @@ const (
 
 // RoutedMessage is one drainable outbox row plus the transport hints from its push token.
 type RoutedMessage struct {
-	// Platform is the registered device platform: ios, android, web ("" when unrecorded).
+	// Platform is the registered device platform: ios, android, web, android_shell or ios_shell
+	// ("" when unrecorded).
 	Platform string
 	// TokenKind is push or voip (see TokenKindPush / TokenKindVoIP).
 	TokenKind string

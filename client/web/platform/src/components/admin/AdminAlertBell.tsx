@@ -3,7 +3,7 @@
 // admins.order_alerts holds, written by the gateway scanner — and rings until they are acknowledged:
 // one browser notification per new alert, plus a looping chime that only starts after a user
 // gesture, because browsers block audio until then. Nothing here asks for notification permission:
-// the console header's "Enable desktop alerts" button is the only place that prompts.
+// the console header's alert status control (and the top-strip banner) is the only place that prompts.
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BellRing, Check } from "lucide-react";

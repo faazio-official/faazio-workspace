@@ -1453,6 +1453,7 @@ func (h *Handler) notifyModeration(r *http.Request, p SellerProduct, status, rea
 		"storeId":   p.StoreID,
 		"status":    status,
 		"deepLink":  "/seller/products/" + p.ID + "/edit",
+		"url":       "/seller/products/" + p.ID + "/edit",
 	}); err != nil {
 		// The status write already persisted, so this stays a warning — but a silent failure here
 		// means the seller never learns about the review decision, so it must be visible in logs.
@@ -1490,6 +1491,7 @@ func (h *Handler) notifySuperAdmins(r *http.Request, p SellerProduct, kind, titl
 			"storeId":   p.StoreID,
 			"status":    p.Status,
 			"deepLink":  "/admin/super/products?productId=" + p.ID,
+			"url":       "/admin/super/products?productId=" + p.ID,
 		})
 }
 

@@ -24,6 +24,7 @@
 
     { "key": "orders.read", "label": "View orders", "description": "View orders in scope.", "scope": "district", "risk": "normal" },
     { "key": "orders.manage", "label": "Manage orders", "description": "Advance order status and review pricing.", "scope": "district", "risk": "normal" },
+    { "key": "customers.read", "label": "View customers", "description": "View the customer directory in scope.", "scope": "district", "risk": "normal" },
     { "key": "delivery.read", "label": "View delivery", "description": "View rider dispatch and delivery operations.", "scope": "district", "risk": "normal" },
     { "key": "delivery.dispatch", "label": "Dispatch riders", "description": "Allocate orders to riders manually.", "scope": "district", "risk": "normal" },
     { "key": "riders.read", "label": "View riders", "description": "View rider profiles and live status.", "scope": "district", "risk": "normal" },
@@ -85,7 +86,7 @@
       "approvals.read", "approvals.decide",
       "portalUsers.read", "districtAdmins.read", "districts.read",
       "audit.read", "coverage.read", "coverage.manage",
-      "orders.read", "orders.manage", "delivery.read", "delivery.dispatch",
+      "orders.read", "orders.manage", "customers.read", "delivery.read", "delivery.dispatch",
       "riders.read", "riders.manage", "riders.blacklist",
       "deliveryPayouts.read", "deliveryPayouts.markPaid",
       "sellers.read", "sellers.review", "sellers.manage", "sellers.delete",
@@ -105,7 +106,7 @@
     "SUPER_ZONAL_ADMIN": [
       "approvals.read", "approvals.decide",
       "audit.read", "coverage.read",
-      "orders.read", "orders.manage", "delivery.read", "delivery.dispatch",
+      "orders.read", "orders.manage", "customers.read", "delivery.read", "delivery.dispatch",
       "riders.read", "riders.manage", "riders.blacklist",
       "deliveryPayouts.read", "deliveryPayouts.markPaid",
       "sellers.read", "sellers.review", "sellers.manage", "sellers.delete",
@@ -119,7 +120,7 @@
       "reports.read", "analytics.read", "blood.manage"
     ],
     "DISTRICT_ADMIN": [
-      "orders.read", "delivery.read", "delivery.dispatch", "riders.read",
+      "orders.read", "customers.read", "delivery.read", "delivery.dispatch", "riders.read",
       "sellers.read", "sellers.review",
       "enquiries.read", "enquiries.manage", "support.read", "support.manage",
       "catalog.read", "pricing.read", "tax.read", "promo.read", "festival.read",
@@ -128,7 +129,7 @@
     ],
     "DISTRICT_SUB_ADMIN": [],
     "JILLA_ADMIN": [
-      "orders.read", "delivery.read", "delivery.dispatch", "riders.read",
+      "orders.read", "customers.read", "delivery.read", "delivery.dispatch", "riders.read",
       "sellers.read", "sellers.review",
       "enquiries.read", "enquiries.manage", "support.read", "support.manage",
       "catalog.read", "pricing.read", "tax.read", "promo.read", "festival.read",
@@ -138,7 +139,7 @@
     ],
     "JILLA_SUB_ADMIN": [],
     "ZONAL_ADMIN": [
-      "orders.read", "delivery.read", "riders.read",
+      "orders.read", "customers.read", "delivery.read", "riders.read",
       "sellers.read",
       "enquiries.read", "support.read",
       "catalog.read", "pricing.read", "reports.read", "analytics.read"

@@ -27,6 +27,9 @@ import { usePortalStore } from "@/lib/api/store";
 import { useSession } from "@/lib/hooks/useSession";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { SellerPushBridge } from "@/components/layout/SellerPushBridge";
+import { AlertPermissionBanner } from "@/components/notifications/AlertPermissionBanner";
+import { AlertStatusDot } from "@/components/notifications/AlertStatusDot";
+import { NotificationPushBridge } from "@/components/notifications/NotificationPushBridge";
 import { SellerDesktopShell } from "@/components/sellers/desktop-shell";
 import { StoreSwitcher } from "@/components/sellers/StoreSwitcher";
 import { SellerLocaleProvider, useSellerT } from "@/lib/i18n/seller";
@@ -210,6 +213,7 @@ export function SellerBottomNav({
             >
               <span className="relative">
                 <Icon className="h-4 w-4" />
+                {tab.key === "notifications" ? <AlertStatusDot /> : null}
                 {badge && (
                   <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold leading-none text-primary-foreground">
                     {unread > 99 ? "99+" : unread}
@@ -259,6 +263,7 @@ export function OutletHeader({
           className="relative shrink-0 rounded-full p-1.5 hover:bg-muted"
         >
           <Bell className="h-5 w-5" />
+          <AlertStatusDot />
           {unread > 0 && (
             <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold leading-none text-primary-foreground">
               {unread > 99 ? "99+" : unread}
@@ -435,6 +440,7 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
           second store, and a switch re-renders this shell (nav labels included) immediately. */}
       <SellerLocaleProvider>
         <SellerPushBridge />
+        <NotificationPushBridge scope="seller" />
         <div className="font-seller flex min-h-[100dvh] bg-background">
           <SellerDesktopShell />
           <div className="flex min-w-0 flex-1 flex-col">
@@ -445,6 +451,7 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
                   Viewer access — you can browse the console but cannot make changes.
                 </div>
               ) : null}
+              <AlertPermissionBanner />
               <SellerStatusBanner />
               <SellerStoresRetryNotice />
               {scopeSwitching ? (

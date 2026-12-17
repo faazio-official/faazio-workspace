@@ -393,7 +393,8 @@ type PendingMessage struct {
 	ID     string
 	UserID string
 	Token  string
-	// Platform is the token's registered platform (ios/android/web; "" when unrecorded).
+	// Platform is the token's registered platform (ios/android/web/android_shell/ios_shell; "" when
+	// unrecorded).
 	Platform string
 	// TokenKind is push (FCM/APNs alert) or voip (PushKit, incoming calls only).
 	TokenKind string
@@ -561,7 +562,8 @@ func (r *Repo) Register(ctx context.Context, userID, token, platform, kind strin
 		return fmt.Errorf("notifications: database not configured")
 	}
 	var plat any
-	if platform == "ios" || platform == "android" || platform == "web" {
+	switch platform {
+	case "ios", "android", "web", "android_shell", "ios_shell":
 		plat = platform
 	}
 	if kind != TokenKindVoIP {
