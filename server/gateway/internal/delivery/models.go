@@ -21,11 +21,12 @@ const (
 	VehicleFourWheeler = "FOUR_WHEELER"
 )
 
-// CapacityByVehicle is the hard cap enforced at intake (user decision: bounded by vehicle).
+// CapacityByVehicle is the hard cap enforced at intake (register), on profile edit and on order
+// accept: BICYCLE 2, TWO_WHEELER 3, FOUR_WHEELER 4 orders at once.
 var CapacityByVehicle = map[string]int{
-	VehicleBicycle:     1,
-	VehicleTwoWheeler:  2,
-	VehicleFourWheeler: 5,
+	VehicleBicycle:     2,
+	VehicleTwoWheeler:  3,
+	VehicleFourWheeler: 4,
 }
 
 // Rider statuses mirror delivery_partner_status.
@@ -139,6 +140,22 @@ func (e *ErrOrderBlocked) Error() string {
 	return "rider is blocked from accepting orders until " + e.Until.UTC().Format(time.RFC3339)
 }
 
+// ErrDuplicateCredential is returned when a driving licence, RC number or bank account already
+// belongs to another non-rejected rider (0241 partial unique indexes on the SHA-256 hashes).
+var ErrDuplicateCredential = errors.New("delivery: duplicate credential")
+
+// ErrFaceCheckRequired means the rider must pass a face verification before going online or
+// accepting the next offer. Reason is the server-owned gate reason (SHIFT_START,
+// RANDOM_MID_SHIFT, ADMIN_RESET or PENALTY) so the app can say why the gate is up.
+type ErrFaceCheckRequired struct{ Reason string }
+
+func (e *ErrFaceCheckRequired) Error() string {
+	if e.Reason == "" {
+		return "a face verification is required before continuing"
+	}
+	return "a face verification is required before continuing (" + e.Reason + ")"
+}
+
 // Blackmark reasons stored in delivery.rider_blackmarks.
 const (
 	BlackmarkDelay         = "DELAY"
@@ -175,6 +192,9 @@ type Rider struct {
 	FullName         string  `json:"fullName"`
 	StateCode        string  `json:"stateCode"`
 	HubZone          string  `json:"hubZone"`
+	// DistrictCode is the admins.district_master code resolved at registration (0241). It is the
+	// authoritative admin scope; a legacy row without one falls back to state_code.
+	DistrictCode string `json:"districtCode,omitempty"`
 	Address          string  `json:"address,omitempty"`
 	City             string  `json:"city"`
 	Pincode          string  `json:"pincode"`
@@ -196,8 +216,20 @@ type Rider struct {
 	CurrentCategory string `json:"currentCategory,omitempty"`
 	RejectionReason string `json:"rejectionReason,omitempty"`
 	// FaceRegistered tells the app-open gate whether a reference embedding exists (0203).
-	FaceRegistered bool   `json:"faceRegistered"`
-	CreatedAt      string `json:"createdAt"`
+	FaceRegistered bool `json:"faceRegistered"`
+	// 0241 face hardening: the server owns the gate state, so a device never decides for itself
+	// whether a check is due.
+	FaceCheckRequired bool   `json:"faceCheckRequired"`
+	FaceCheckReason   string `json:"faceCheckReason,omitempty"`
+	DuplicateFaceFlag bool   `json:"duplicateFaceFlag"`
+	// DuplicateFaceMatchRiderID is the other rider a duplicate face matched. It is admin-only:
+	// never projected to /delivery/me, because the applicant must not learn who they matched.
+	DuplicateFaceMatchRiderID string `json:"-"`
+	// 0241 lifecycle: a higher vehicle tier requested by an ACTIVE rider is staged until an admin
+	// reviews the new documents; the old capacity stays active meanwhile.
+	PendingVehicleType   string `json:"pendingVehicleType,omitempty"`
+	PendingVehicleReview bool   `json:"pendingVehicleReview"`
+	CreatedAt            string `json:"createdAt"`
 
 	// 0239 enterprise controls. Effective flags are derived from the timestamps so the client never
 	// has to trust its own clock.
@@ -240,11 +272,19 @@ type BankAccount struct {
 	CreatedAt           string `json:"createdAt"`
 }
 
-// Detail is the admin review projection.
+// Detail is the admin review projection. DuplicateFaceMatchRiderID is admin-only: the applicant's
+// /delivery/me response never carries the other rider's identity.
 type Detail struct {
 	Rider
 	Documents   []Document   `json:"documents"`
 	BankAccount *BankAccount `json:"bankAccount,omitempty"`
+	// DuplicateFaceMatchRiderID is the rider whose enrolled face matched this applicant's at
+	// enrolment (0241 pgvector search, cosine >= 0.82). Rendered only on the admin board.
+	DuplicateFaceMatchRiderID string `json:"duplicateFaceMatchRiderId,omitempty"`
+	// DlNumberMasked is the masked tail of the driving licence number. The raw number is never
+	// stored or returned.
+	DlNumberMasked string `json:"dlNumberMasked,omitempty"`
+	RcNumberMasked string `json:"rcNumberMasked,omitempty"`
 }
 
 // Stop is one delivery_stops row. customer_otp_hash is never projected.
@@ -419,8 +459,27 @@ type ApplyRequest struct {
 	VehicleType      string          `json:"vehicleType"`
 	MaxCapacity      int             `json:"maxCapacity"`
 	Phone            string          `json:"phone,omitempty"`
-	Documents        []DocumentInput `json:"documents"`
-	Bank             BankInput       `json:"bank"`
+	// DistrictCode is the admins.district_master code the rider works in (0241). When omitted the
+	// gateway resolves the district from hubZone, and a hub zone that names no district is a 400.
+	DistrictCode string `json:"districtCode,omitempty"`
+	// DLNumber is the driving licence number (motorized vehicles only) and RCNumber the
+	// registration certificate number. Both are transient: only their SHA-256 hash and masked tail
+	// are stored.
+	DLNumber string          `json:"dlNumber,omitempty"`
+	RCNumber string          `json:"rcNumber,omitempty"`
+	Documents []DocumentInput `json:"documents"`
+	Bank     BankInput       `json:"bank"`
+}
+
+// CredentialHashes is the SHA-256 hex of the normalized identity documents plus the masked tails
+// for display. The raw DL / RC / bank account number never reaches the database.
+type CredentialHashes struct {
+	DlHash       string
+	RcHash       string
+	BankHash     string
+	DlMasked     string
+	RcMasked     string
+	BankMasked   string
 }
 
 // DocumentInput is one captured document key.
@@ -452,6 +511,13 @@ type ListFilter struct {
 func CapacityForVehicle(vehicle string) (int, bool) {
 	cap, ok := CapacityByVehicle[strings.ToUpper(strings.TrimSpace(vehicle))]
 	return cap, ok
+}
+
+// HasCapacity reports whether a rider can take another order: their current load must stay
+// strictly below the stored max_capacity (the vehicle's 2 / 3 / 4 cap). It mirrors the
+// `current_load < max_capacity` predicate AcceptOrder enforces in SQL.
+func HasCapacity(rider Rider) bool {
+	return rider.CurrentLoad < rider.MaxCapacity
 }
 
 // validRiderStatus reports whether status is one of the delivery_partner_status enum values.

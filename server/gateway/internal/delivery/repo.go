@@ -46,7 +46,12 @@ func (r *Repo) ready() error {
 
 // CreateApplication upserts a rider application in PENDING_REVIEW and replaces its document/bank
 // rows. An ACTIVE/VERIFIED/SUSPENDED/BLACKLISTED rider cannot re-apply through this path.
-func (r *Repo) CreateApplication(ctx context.Context, phone, userID string, req ApplyRequest, maskedAccount string) (Rider, error) {
+//
+// 0241: only the SHA-256 hash and masked tail of the DL, RC and bank account are stored; a
+// credential already held by another non-rejected rider is a conflict (409 DUPLICATE_CREDENTIAL)
+// caught by the partial unique indexes. Completing the application never enrolls the face: the
+// rider lands in PENDING_REVIEW and an admin cannot approve them until the anchor exists.
+func (r *Repo) CreateApplication(ctx context.Context, phone, userID string, req ApplyRequest, cred CredentialHashes) (Rider, error) {
 	if err := r.ready(); err != nil {
 		return Rider{}, err
 	}
@@ -66,11 +71,18 @@ func (r *Repo) CreateApplication(ctx context.Context, phone, userID string, req 
 		_, err = tx.Exec(ctx, `
 			insert into delivery.delivery_boys
 			  (rider_id, user_id, phone, full_name, state_code, hub_zone, address, city,
-			   pincode, emergency_contact, vehicle_type, max_capacity, email, status)
-			values ($1,nullif($2,''),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'PENDING_REVIEW')`,
+			   pincode, emergency_contact, vehicle_type, max_capacity, email, status,
+			   district_code, dl_number_hash, rc_number_hash, bank_account_hash,
+			   dl_number_masked, rc_number_masked, next_face_check_after_orders)
+			values ($1,nullif($2,''),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'PENDING_REVIEW',
+			        $14,nullif($15,''),nullif($16,''),nullif($17,''),$18,$19,3)`,
 			riderID, userID, phone, req.FullName, strings.ToUpper(req.StateCode), req.HubZone,
 			req.Address, req.City, req.Pincode, req.EmergencyContact, req.VehicleType, req.MaxCapacity,
-			req.Email)
+			req.Email, strings.ToUpper(strings.TrimSpace(req.DistrictCode)),
+			cred.DlHash, cred.RcHash, cred.BankHash, cred.DlMasked, cred.RcMasked)
+		if isUniqueViolation(err) {
+			return Rider{}, fmt.Errorf("%w: this driving licence, RC or bank account is already registered", ErrDuplicateCredential)
+		}
 		if err != nil {
 			return Rider{}, err
 		}
@@ -85,11 +97,18 @@ func (r *Repo) CreateApplication(ctx context.Context, phone, userID string, req 
 			   set user_id=coalesce(nullif($2,''),user_id),
 			       full_name=$3, state_code=$4, hub_zone=$5, address=$6, city=$7, pincode=$8,
 			       emergency_contact=$9, vehicle_type=$10, max_capacity=$11, email=$12,
-			       status='PENDING_REVIEW', rejection_reason='', updated_at=now()
+			       status='PENDING_REVIEW', rejection_reason='',
+			       district_code=$13, dl_number_hash=nullif($14,''), rc_number_hash=nullif($15,''),
+			       bank_account_hash=nullif($16,''), dl_number_masked=$17, rc_number_masked=$18,
+			       updated_at=now()
 			 where rider_id=$1`,
 			riderID, userID, req.FullName, strings.ToUpper(req.StateCode), req.HubZone,
 			req.Address, req.City, req.Pincode, req.EmergencyContact, req.VehicleType, req.MaxCapacity,
-			req.Email)
+			req.Email, strings.ToUpper(strings.TrimSpace(req.DistrictCode)),
+			cred.DlHash, cred.RcHash, cred.BankHash, cred.DlMasked, cred.RcMasked)
+		if isUniqueViolation(err) {
+			return Rider{}, fmt.Errorf("%w: this driving licence, RC or bank account is already registered", ErrDuplicateCredential)
+		}
 		if err != nil {
 			return Rider{}, err
 		}
@@ -114,7 +133,7 @@ func (r *Repo) CreateApplication(ctx context.Context, phone, userID string, req 
 		insert into delivery.delivery_bank_accounts
 		  (bank_account_id, rider_id, account_name, account_number_masked, ifsc, cheque_key, cheque_asset_id, status)
 		values ($1,$2,$3,$4,$5,$6,$7,'PENDING')`,
-		"bank-"+shortID(), riderID, req.Bank.AccountName, maskedAccount, strings.ToUpper(req.Bank.IFSC),
+		"bank-"+shortID(), riderID, req.Bank.AccountName, cred.BankMasked, strings.ToUpper(req.Bank.IFSC),
 		nullString(req.Bank.ChequeKey), nullString(req.Bank.ChequeAssetID))
 	if err != nil {
 		return Rider{}, err
@@ -130,6 +149,96 @@ func (r *Repo) CreateApplication(ctx context.Context, phone, userID string, req 
 		return Rider{}, ErrNotFound
 	}
 	return detail.Rider, nil
+}
+
+// ResolveDistrict validates the applicant's state + district/hub zone against admins.district_master
+// and returns the district code to persist. A hub zone that names no district, a district outside
+// the state, or an unknown state ("ZZ") is rejected so a rider can never register against a
+// made-up zone.
+func (r *Repo) ResolveDistrict(ctx context.Context, stateCode, districtCode, hubZone string) (string, bool, error) {
+	if err := r.ready(); err != nil {
+		return "", false, err
+	}
+	state := strings.ToUpper(strings.TrimSpace(stateCode))
+	district := strings.ToUpper(strings.TrimSpace(districtCode))
+	zone := strings.ToUpper(strings.TrimSpace(hubZone))
+	if district != "" {
+		var distState string
+		err := r.pool.QueryRow(ctx, `
+			select state_code from admins.district_master
+			 where district_code=$1 and is_active`, district).Scan(&distState)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !strings.EqualFold(strings.TrimSpace(distState), state) {
+			return "", false, nil
+		}
+		return district, true, nil
+	}
+	// No explicit district: the hub zone is matched to an active district code or district name
+	// inside the state, so "Madhapur" style free text still has to name a real district. When the
+	// app already resolved a zone code that lives outside the state scope it was paired with, the
+	// district code itself is authoritative (the codes are globally unique); an unknown zone
+	// ("ZZ", "HUB") is still a 400.
+	if zone == "" {
+		return "", false, nil
+	}
+	var code string
+	err := r.pool.QueryRow(ctx, `
+		select district_code from admins.district_master
+		 where state_code=$1 and is_active
+		   and (upper(district_code) = $2 or upper(district_name) = $2)
+		 limit 1`, state, zone).Scan(&code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var globalCode, globalState string
+		gerr := r.pool.QueryRow(ctx, `
+			select district_code, state_code from admins.district_master
+			 where is_active
+			   and (upper(district_code) = $1 or upper(district_name) = $1)
+			 limit 1`, zone).Scan(&globalCode, &globalState)
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		if gerr != nil {
+			return "", false, gerr
+		}
+		if !strings.EqualFold(strings.TrimSpace(globalState), state) {
+			return "", false, nil
+		}
+		return globalCode, true, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return code, true, nil
+}
+
+// MediaAssetOwner returns the owner id of a private media asset, looked up by asset id or by
+// object key, and whether it exists at all. The registration path checks it so one rider cannot
+// attach another rider's uploaded document: a missing or foreign key is a 403, never a silent
+// accept.
+func (r *Repo) MediaAssetOwner(ctx context.Context, idOrKey string) (string, bool, error) {
+	if err := r.ready(); err != nil {
+		return "", false, err
+	}
+	if strings.TrimSpace(idOrKey) == "" {
+		return "", false, nil
+	}
+	var owner string
+	err := r.pool.QueryRow(ctx, `
+		select coalesce(owner_id,'') from media.assets
+		 where id = $1 or r2_key = $1
+		 limit 1`, idOrKey).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return owner, true, nil
 }
 
 // List returns rider rows scoped by the filter.
@@ -166,7 +275,10 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Rider, error) {
 		       shift_earnings_paisa, shift_reset_at,
 		       upi_qr_url, upi_qr_asset_id, health_score, order_blocked_until, incentive_restricted_until,
 		       daily_reject_count, coalesce(referral_code,''), coalesce(referred_by_rider_id,''),
-		       coalesce(zone_head_id,'')
+		       coalesce(zone_head_id,''),
+		       face_embedding_anchor is not null, face_check_required, face_check_reason,
+		       duplicate_face_flag, coalesce(duplicate_face_match_rider_id,''),
+		       coalesce(pending_vehicle_type,''), pending_vehicle_review, district_code
 		  from delivery.delivery_boys
 		 where `+strings.Join(where, " and ")+`
 		 order by created_at desc
@@ -188,7 +300,10 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Rider, error) {
 			&x.IsAvailable, &x.CurrentLoad, &x.Rating, &x.CompletedOrders, &last, &x.RejectionReason,
 			&created, &x.ShiftEarningsPaisa, &shiftReset,
 			&x.UPIQRURL, &x.UPIQRAssetID, &x.HealthScore, &blockedUntil, &restrictedUntil,
-			&x.DailyRejectCount, &x.ReferralCode, &x.ReferredByRiderID, &x.ZoneHeadID); err != nil {
+			&x.DailyRejectCount, &x.ReferralCode, &x.ReferredByRiderID, &x.ZoneHeadID,
+			&x.FaceRegistered, &x.FaceCheckRequired, &x.FaceCheckReason,
+			&x.DuplicateFaceFlag, &x.DuplicateFaceMatchRiderID,
+			&x.PendingVehicleType, &x.PendingVehicleReview, &x.DistrictCode); err != nil {
 			return nil, err
 		}
 		x.ShiftResetAt = shiftReset
@@ -242,17 +357,23 @@ func (r *Repo) riderByID(ctx context.Context, q interface {
 		select rider_id, coalesce(user_id,''), phone, coalesce(email,''), full_name, state_code, hub_zone,
 		       address, city, pincode, emergency_contact, vehicle_type::text, max_capacity, status::text,
 		       is_available, current_load, rating, completed_orders, last_heartbeat_at, rejection_reason,
-		       created_at, shift_earnings_paisa, shift_reset_at, face_embedding is not null,
+		       created_at, shift_earnings_paisa, shift_reset_at, face_embedding_anchor is not null,
 		       upi_qr_url, upi_qr_asset_id, health_score, order_blocked_until, incentive_restricted_until,
 		       daily_reject_count, coalesce(referral_code,''), coalesce(referred_by_rider_id,''),
-		       coalesce(zone_head_id,'')
+		       coalesce(zone_head_id,''),
+		       face_check_required, face_check_reason, duplicate_face_flag,
+		       coalesce(duplicate_face_match_rider_id,''), coalesce(pending_vehicle_type,''),
+		       pending_vehicle_review, district_code
 		  from delivery.delivery_boys where rider_id = $1`, riderID).
 		Scan(&x.RiderID, &x.UserID, &x.Phone, &x.Email, &x.FullName, &x.StateCode, &x.HubZone,
 			&x.Address, &x.City, &x.Pincode, &x.EmergencyContact, &x.VehicleType, &x.MaxCapacity,
 			&x.Status, &x.IsAvailable, &x.CurrentLoad, &x.Rating, &x.CompletedOrders, &last,
 			&x.RejectionReason, &created, &x.ShiftEarningsPaisa, &shiftReset, &x.FaceRegistered,
 			&x.UPIQRURL, &x.UPIQRAssetID, &x.HealthScore, &blockedUntil, &restrictedUntil,
-			&x.DailyRejectCount, &x.ReferralCode, &x.ReferredByRiderID, &x.ZoneHeadID)
+			&x.DailyRejectCount, &x.ReferralCode, &x.ReferredByRiderID, &x.ZoneHeadID,
+			&x.FaceCheckRequired, &x.FaceCheckReason, &x.DuplicateFaceFlag,
+			&x.DuplicateFaceMatchRiderID, &x.PendingVehicleType, &x.PendingVehicleReview,
+			&x.DistrictCode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Rider{}, ErrNotFound
 	}
@@ -289,9 +410,33 @@ func (r *Repo) RiderByPhone(ctx context.Context, phone string) (Rider, error) {
 
 // UpdateProfile changes the rider-editable profile fields: contact email, vehicle type, capacity
 // (bounded by the vehicle) and hub zone. Identity, KYC documents and bank details stay admin-owned.
+//
+// 0241: an ACTIVE rider moving to a HIGHER vehicle tier (e.g. TWO_WHEELER -> FOUR_WHEELER) cannot
+// self-upgrade: the new tier is staged in pending_vehicle_type with pending_vehicle_review = true
+// and the current vehicle and capacity stay in force until an admin approves the new documents.
 func (r *Repo) UpdateProfile(ctx context.Context, riderID, email, vehicleType string, maxCapacity int, hubZone string) (Rider, error) {
 	if err := r.ready(); err != nil {
 		return Rider{}, err
+	}
+	var currentVehicle, currentStatus string
+	err := r.pool.QueryRow(ctx, `
+		select vehicle_type::text, status::text from delivery.delivery_boys where rider_id=$1`, riderID).
+		Scan(&currentVehicle, &currentStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Rider{}, ErrNotFound
+	}
+	if err != nil {
+		return Rider{}, err
+	}
+	if currentStatus == StatusActive && vehicleTier(vehicleType) > vehicleTier(currentVehicle) {
+		if _, err := r.pool.Exec(ctx, `
+			update delivery.delivery_boys
+			   set email=$2, hub_zone=$3, pending_vehicle_type=$4, pending_vehicle_review=true,
+			       updated_at=now()
+			 where rider_id=$1`, riderID, email, hubZone, vehicleType); err != nil {
+			return Rider{}, err
+		}
+		return r.riderByID(ctx, r.pool, riderID)
 	}
 	tag, err := r.pool.Exec(ctx, `
 		update delivery.delivery_boys
@@ -302,6 +447,151 @@ func (r *Repo) UpdateProfile(ctx context.Context, riderID, email, vehicleType st
 	}
 	if tag.RowsAffected() == 0 {
 		return Rider{}, ErrNotFound
+	}
+	return r.riderByID(ctx, r.pool, riderID)
+}
+
+// vehicleTier ranks a vehicle type by carrying capability so a higher-tier request is staged for
+// admin review while a lateral or lower-tier change stays self-service.
+func vehicleTier(vehicle string) int {
+	switch strings.ToUpper(strings.TrimSpace(vehicle)) {
+	case VehicleFourWheeler:
+		return 3
+	case VehicleTwoWheeler:
+		return 2
+	case VehicleBicycle:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// ApproveVehicleUpgrade applies a staged vehicle upgrade once an admin has reviewed the rider's
+// new documents: the pending tier becomes the active vehicle and its capacity cap is enforced.
+func (r *Repo) ApproveVehicleUpgrade(ctx context.Context, riderID, reviewer string) (Rider, error) {
+	if err := r.ready(); err != nil {
+		return Rider{}, err
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Rider{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var pending string
+	var review bool
+	err = tx.QueryRow(ctx, `
+		select coalesce(pending_vehicle_type,''), pending_vehicle_review
+		  from delivery.delivery_boys where rider_id=$1 for update`, riderID).Scan(&pending, &review)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Rider{}, ErrNotFound
+	}
+	if err != nil {
+		return Rider{}, err
+	}
+	if !review || pending == "" {
+		return Rider{}, fmt.Errorf("%w: no vehicle upgrade is awaiting review", ErrConflict)
+	}
+	cap, ok := CapacityForVehicle(pending)
+	if !ok {
+		return Rider{}, fmt.Errorf("%w: unknown pending vehicle type", ErrConflict)
+	}
+	if _, err := tx.Exec(ctx, `
+		update delivery.delivery_boys
+		   set vehicle_type=$2, max_capacity=$3, pending_vehicle_type=null,
+		       pending_vehicle_review=false, updated_at=now()
+		 where rider_id=$1`, riderID, pending, cap); err != nil {
+		return Rider{}, err
+	}
+	if _, err := tx.Exec(ctx, `
+		insert into delivery.rider_health_events (event_id, rider_id, delta, reason, ref_id, created_by)
+		values ($1,$2,0,'VEHICLE_UPGRADE',$3,$4)`,
+		"he-"+shortID(), riderID, pending, reviewer); err != nil {
+		return Rider{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Rider{}, err
+	}
+	return r.riderByID(ctx, r.pool, riderID)
+}
+
+// SetBankStatus marks the rider's payout account VERIFIED / REJECTED. It is the missing half of
+// the 0203 review flow: without it a PENDING account could never reach the VERIFIED state that
+// 0241 approval now requires.
+func (r *Repo) SetBankStatus(ctx context.Context, riderID, status, reason, reviewer string) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	ct, err := r.pool.Exec(ctx, `
+		update delivery.delivery_bank_accounts
+		   set status=$2::delivery_doc_status, rejection_reason=$3, reviewed_at=now()
+		 where rider_id=$1`, riderID, status, reason)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	_ = reviewer
+	return nil
+}
+
+// UnsuspendRider returns a SUSPENDED rider to ACTIVE and clears an expired temporary order block.
+// The reason is audit-only (the handler writes the audit row).
+func (r *Repo) UnsuspendRider(ctx context.Context, riderID string) (Rider, error) {
+	if err := r.ready(); err != nil {
+		return Rider{}, err
+	}
+	ct, err := r.pool.Exec(ctx, `
+		update delivery.delivery_boys
+		   set status='ACTIVE',
+		       rejection_reason='',
+		       order_blocked_until=case
+		         when order_blocked_until is not null and order_blocked_until <= now() then null
+		         else order_blocked_until end,
+		       updated_at=now()
+		 where rider_id=$1 and status='SUSPENDED'`, riderID)
+	if err != nil {
+		return Rider{}, err
+	}
+	if ct.RowsAffected() == 0 {
+		var exists bool
+		if e := r.pool.QueryRow(ctx, `select exists(select 1 from delivery.delivery_boys where rider_id=$1)`, riderID).Scan(&exists); e != nil {
+			return Rider{}, e
+		}
+		if !exists {
+			return Rider{}, ErrNotFound
+		}
+		return Rider{}, fmt.Errorf("%w: only a suspended rider can be un-suspended", ErrConflict)
+	}
+	return r.riderByID(ctx, r.pool, riderID)
+}
+
+// UnblacklistRider returns a BLACKLISTED rider to VERIFIED so they re-enter the activation path
+// (an admin then activates them) instead of jumping straight to an active shift. Only a Super
+// Admin reaches this path.
+func (r *Repo) UnblacklistRider(ctx context.Context, riderID string) (Rider, error) {
+	if err := r.ready(); err != nil {
+		return Rider{}, err
+	}
+	ct, err := r.pool.Exec(ctx, `
+		update delivery.delivery_boys
+		   set status='VERIFIED',
+		       rejection_reason='',
+		       order_blocked_until=null,
+		       updated_at=now()
+		 where rider_id=$1 and status='BLACKLISTED'`, riderID)
+	if err != nil {
+		return Rider{}, err
+	}
+	if ct.RowsAffected() == 0 {
+		var exists bool
+		if e := r.pool.QueryRow(ctx, `select exists(select 1 from delivery.delivery_boys where rider_id=$1)`, riderID).Scan(&exists); e != nil {
+			return Rider{}, e
+		}
+		if !exists {
+			return Rider{}, ErrNotFound
+		}
+		return Rider{}, fmt.Errorf("%w: only a blacklisted rider can be un-blacklisted", ErrConflict)
 	}
 	return r.riderByID(ctx, r.pool, riderID)
 }
@@ -326,7 +616,51 @@ func (r *Repo) Detail(ctx context.Context, riderID string) (Detail, bool, error)
 	if err != nil {
 		return Detail{}, false, err
 	}
-	return Detail{Rider: rider, Documents: docs, BankAccount: bank}, true, nil
+	d := Detail{Rider: rider, Documents: docs, BankAccount: bank}
+	// Admin-only projections: the matched duplicate rider and the masked credential tails (the raw
+	// DL / RC numbers are never stored, so they can never be projected).
+	d.DuplicateFaceMatchRiderID = rider.DuplicateFaceMatchRiderID
+	if err := r.pool.QueryRow(ctx, `
+		select dl_number_masked, rc_number_masked from delivery.delivery_boys where rider_id=$1`,
+		riderID).Scan(&d.DlNumberMasked, &d.RcNumberMasked); err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Detail{}, false, err
+		}
+	}
+	return d, true, nil
+}
+
+// ArmShiftStartCheckIfStale enforces the 6-hour shift-start rule: going online with no face
+// verification, or one older than FaceShiftCheckValidity, arms a SHIFT_START check and reports
+// true so the handler answers 403 FACE_CHECK_REQUIRED. The rider's stored verification still
+// decides the first pass and the request only writes when the gate has to be raised.
+func (r *Repo) ArmShiftStartCheckIfStale(ctx context.Context, riderID string) (bool, error) {
+	if err := r.ready(); err != nil {
+		return false, err
+	}
+	var verified *time.Time
+	err := r.pool.QueryRow(ctx, `
+		select face_verified_at from delivery.delivery_boys where rider_id=$1`, riderID).Scan(&verified)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC()
+	if verified != nil && !verified.Before(now.Add(-FaceShiftCheckValidity)) {
+		return false, nil
+	}
+	if _, err := r.pool.Exec(ctx, `
+		update delivery.delivery_boys
+		   set face_check_required = true,
+		       face_check_reason = $2,
+		       face_check_due_at = now(),
+		       updated_at = now()
+		 where rider_id=$1`, riderID, FaceCheckReasonShift); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (r *Repo) documents(ctx context.Context, riderID string) ([]Document, error) {
@@ -485,6 +819,23 @@ func (r *Repo) ApproveProfile(ctx context.Context, riderID, reviewer string) err
 	}
 	if bankStatus == "REJECTED" {
 		return fmt.Errorf("%w: bank account is rejected", ErrConflict)
+	}
+	// 0241: a PENDING payout account used to slip through approval and stranded the rider's
+	// money. The bank account must be VERIFIED (the admin verifies it through the same
+	// /delivery/register/{id}/verify call with docType BANK).
+	if bankStatus != "VERIFIED" {
+		return fmt.Errorf("%w: the payout account must be verified first", ErrConflict)
+	}
+	// 0241: no approval without an enrolled 3-pose face anchor — the gate must have something
+	// to compare against, otherwise the rider is unverifiable from the first shift.
+	var hasAnchor bool
+	if err := tx.QueryRow(ctx, `
+		select face_embedding_anchor is not null from delivery.delivery_boys where rider_id=$1`,
+		riderID).Scan(&hasAnchor); err != nil {
+		return err
+	}
+	if !hasAnchor {
+		return fmt.Errorf("%w: the rider must enrol their face before approval", ErrConflict)
 	}
 	if _, err = tx.Exec(ctx, `
 		update delivery.delivery_boys set status='VERIFIED', updated_at=now()
@@ -1001,6 +1352,12 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 					return Order{}, err
 				}
 				if err := qualifyReferralTx(ctx, r, tx, riderID); err != nil {
+					return Order{}, err
+				}
+				// 0241: count the completed delivery and arm the server-enforced between-order
+				// face check when the rider's randomized interval (3-5) is reached. The gate never
+				// blocks the delivery in hand: it blocks the NEXT accept.
+				if err := scheduleMidShiftFaceCheckTx(ctx, tx, riderID); err != nil {
 					return Order{}, err
 				}
 				// The customer order becomes Delivered here — the only place it can, keeping
@@ -1999,6 +2356,96 @@ func nullString(s string) any {
 		return nil
 	}
 	return s
+}
+
+// ZoneByCell returns the active delivery zone whose stored H3 resolution-7 cells contain cell —
+// the exact match GET /delivery/geo/resolve-zone answers with (`cell = any(h3_cells)`, instant
+// over the GIN index of 0245), joined with its district and state names. It never calls a
+// geocoding API (₹0).
+func (r *Repo) ZoneByCell(ctx context.Context, cell string) (Zone, bool, error) {
+	if r.pool == nil {
+		return Zone{}, false, fmt.Errorf("delivery: database not configured")
+	}
+	var z Zone
+	err := r.pool.QueryRow(ctx, `
+		select z.zone_code, z.zone_name, z.district_code, dm.district_name,
+		       z.state_code::text, coalesce(s.name, ''), z.h3_cells, dm.latitude, dm.longitude
+		  from delivery.zones z
+		  join admins.district_master dm on dm.district_code = z.district_code
+		  left join admins.states s on s.state_code = z.state_code
+		 where z.is_active
+		   and $1 = any(z.h3_cells)
+		 order by z.zone_code
+		 limit 1`, strings.TrimSpace(cell)).
+		Scan(&z.ZoneCode, &z.ZoneName, &z.DistrictCode, &z.DistrictName, &z.StateCode, &z.StateName,
+			&z.H3Cells, &z.Latitude, &z.Longitude)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Zone{}, false, nil
+	}
+	if err != nil {
+		return Zone{}, false, err
+	}
+	return z, true, nil
+}
+
+// NearestZoneCandidates loads the active zones closest to a fix by their parent district
+// centroid (admins.district_master, 0133): a cheap SQL pre-filter before the resolver re-ranks
+// by the real H3 cell centres in Go. A fix outside every polygon answers from these rows, so the
+// rider never types a zone.
+func (r *Repo) NearestZoneCandidates(ctx context.Context, lat, lng float64, limit int) ([]Zone, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("delivery: database not configured")
+	}
+	if limit <= 0 || limit > 200 {
+		limit = zoneCandidateLimit
+	}
+	rows, err := r.pool.Query(ctx, `
+		select z.zone_code, z.zone_name, z.district_code, dm.district_name,
+		       z.state_code::text, coalesce(s.name, ''), z.h3_cells, dm.latitude, dm.longitude
+		  from delivery.zones z
+		  join admins.district_master dm on dm.district_code = z.district_code
+		  left join admins.states s on s.state_code = z.state_code
+		 where z.is_active
+		   and dm.deleted_at is null
+		 order by case
+		   when dm.latitude is null or dm.longitude is null then 1e9
+		   else 2 * 6371.0088 * asin(least(1::float8, sqrt(
+		     power(sin(radians(dm.latitude - $1) / 2), 2) +
+		     cos(radians($1)) * cos(radians(dm.latitude)) *
+		     power(sin(radians(dm.longitude - $2) / 2), 2))))
+		 end
+		 limit $3`, lat, lng, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Zone, 0, limit)
+	for rows.Next() {
+		var z Zone
+		if err := rows.Scan(&z.ZoneCode, &z.ZoneName, &z.DistrictCode, &z.DistrictName,
+			&z.StateCode, &z.StateName, &z.H3Cells, &z.Latitude, &z.Longitude); err != nil {
+			return nil, err
+		}
+		out = append(out, z)
+	}
+	return out, rows.Err()
+}
+
+// ZoneActive reports whether zoneCode is an active delivery.zones row inside stateCode. It is
+// the strict check POST /delivery/register and PUT /delivery/me apply, so a rider can never
+// persist a zone code the database does not know.
+func (r *Repo) ZoneActive(ctx context.Context, stateCode, zoneCode string) (bool, error) {
+	if r.pool == nil {
+		return false, fmt.Errorf("delivery: database not configured")
+	}
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		select exists (select 1 from delivery.zones
+		                where zone_code = $1
+		                  and upper(state_code::text) = upper($2)
+		                  and is_active)`,
+		strings.TrimSpace(zoneCode), strings.TrimSpace(stateCode)).Scan(&exists)
+	return exists, err
 }
 
 // ZoneCells resolves the district master zone that owns the rider's hub_zone and returns its

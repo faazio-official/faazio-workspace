@@ -35,8 +35,10 @@ func TestNormalizePhone(t *testing.T) {
 	}
 }
 
+// TestCapacityForVehicle pins the exact 2 / 3 / 4 caps: bicycle 2, two-wheeler 3,
+// four-wheeler 4. The same map gates registration, profile edit and order acceptance.
 func TestCapacityForVehicle(t *testing.T) {
-	want := map[string]int{VehicleBicycle: 1, VehicleTwoWheeler: 2, VehicleFourWheeler: 5}
+	want := map[string]int{VehicleBicycle: 2, VehicleTwoWheeler: 3, VehicleFourWheeler: 4}
 	for vehicle, capacity := range want {
 		got, ok := CapacityForVehicle(vehicle)
 		if !ok || got != capacity {
@@ -45,6 +47,25 @@ func TestCapacityForVehicle(t *testing.T) {
 	}
 	if _, ok := CapacityForVehicle("TRUCK"); ok {
 		t.Fatal("unknown vehicle must be rejected")
+	}
+	// An order may only be accepted while the rider still has headroom under the exact cap:
+	// 2 of 2 on a bicycle is full, 2 of 3 on a two-wheeler is not.
+	caps := map[string]struct{ full, room int }{
+		VehicleBicycle:     {full: 2, room: 1},
+		VehicleTwoWheeler:  {full: 3, room: 2},
+		VehicleFourWheeler: {full: 4, room: 3},
+	}
+	for vehicle, load := range caps {
+		limit, _ := CapacityForVehicle(vehicle)
+		if load.full != limit {
+			t.Fatalf("%s full load = %d, want %d", vehicle, load.full, limit)
+		}
+		if HasCapacity(Rider{MaxCapacity: limit, CurrentLoad: load.full}) {
+			t.Fatalf("%s rider at %d of %d must be full", vehicle, load.full, limit)
+		}
+		if !HasCapacity(Rider{MaxCapacity: limit, CurrentLoad: load.room}) {
+			t.Fatalf("%s rider at %d of %d must still accept", vehicle, load.room, limit)
+		}
 	}
 }
 
@@ -100,7 +121,7 @@ func TestValidateApplicationRequiresVehicleDocuments(t *testing.T) {
 	}
 	bike := base
 	bike.VehicleType = VehicleBicycle
-	bike.MaxCapacity = 1
+	bike.MaxCapacity = 2 // the bicycle cap: 2 orders at once
 	bike.Documents = []DocumentInput{
 		{DocType: "aadhaar", FileKey: " kyc/a "},
 		{DocType: "PAN", FileKey: "kyc/p"},
@@ -121,15 +142,35 @@ func TestValidateApplicationRequiresVehicleDocuments(t *testing.T) {
 
 	car := base
 	car.VehicleType = VehicleFourWheeler
-	car.MaxCapacity = 6 // over the four-wheeler cap
+	car.MaxCapacity = 5 // over the four-wheeler cap of 4
 	car.Documents = bike.Documents
 	if _, ok := validateApplication(&car); ok {
 		t.Fatal("capacity above the vehicle cap must be rejected")
 	}
 
-	car.MaxCapacity = 5
+	car.MaxCapacity = 4
 	if _, ok := validateApplication(&car); ok {
 		t.Fatal("motorized vehicle without DL/RC/insurance must be rejected")
+	}
+
+	// A two-wheeler defaults to its own cap of 3 and rejects a 4th order.
+	twoWheeler := base
+	twoWheeler.VehicleType = VehicleTwoWheeler
+	twoWheeler.MaxCapacity = 0
+	twoWheeler.Documents = bike.Documents
+	msg, ok := validateApplication(&twoWheeler)
+	if twoWheeler.MaxCapacity != 3 {
+		t.Fatalf("two-wheeler capacity default = %d, want 3", twoWheeler.MaxCapacity)
+	}
+	if ok || !strings.Contains(msg, "DL_FRONT") {
+		t.Fatalf("defaulted two-wheeler must fail on its missing documents, got (%q,%v)", msg, ok)
+	}
+	tooMany := base
+	tooMany.VehicleType = VehicleTwoWheeler
+	tooMany.MaxCapacity = 4
+	tooMany.Documents = bike.Documents
+	if _, ok := validateApplication(&tooMany); ok {
+		t.Fatal("a two-wheeler must not claim 4 orders")
 	}
 }
 
@@ -517,7 +558,7 @@ func TestEncodePolyline(t *testing.T) {
 }
 
 func TestValidateProfile(t *testing.T) {
-	valid := updateMeRequest{Email: " Ravi@Example.COM ", VehicleType: " two_wheeler ", MaxCapacity: 2, HubZone: " Madhapur "}
+	valid := updateMeRequest{Email: " Ravi@Example.COM ", VehicleType: " two_wheeler ", MaxCapacity: 3, HubZone: " Madhapur "}
 	if msg, ok := validateProfile(&valid, 0); !ok {
 		t.Fatalf("valid profile rejected: %s", msg)
 	}
@@ -528,9 +569,23 @@ func TestValidateProfile(t *testing.T) {
 	if _, ok := validateProfile(&badEmail, 0); ok {
 		t.Fatal("invalid email must be rejected")
 	}
-	overCap := updateMeRequest{Email: "ravi@example.com", VehicleType: VehicleBicycle, MaxCapacity: 2, HubZone: "Madhapur"}
-	if _, ok := validateProfile(&overCap, 0); ok {
-		t.Fatal("capacity above the vehicle cap must be rejected")
+	// The two-wheeler cap is 3, so 2 of 3 is a valid profile edit and 4 is rejected.
+	overTwoWheeler := updateMeRequest{Email: "ravi@example.com", VehicleType: VehicleTwoWheeler, MaxCapacity: 4, HubZone: "Madhapur"}
+	if _, ok := validateProfile(&overTwoWheeler, 0); ok {
+		t.Fatal("a two-wheeler must not claim 4 orders")
+	}
+	// A bicycle is capped at 2: 3 is rejected, 2 is accepted.
+	overBicycle := updateMeRequest{Email: "ravi@example.com", VehicleType: VehicleBicycle, MaxCapacity: 3, HubZone: "Madhapur"}
+	if _, ok := validateProfile(&overBicycle, 0); ok {
+		t.Fatal("a bicycle must not claim 3 orders")
+	}
+	atBicycleCap := updateMeRequest{Email: "ravi@example.com", VehicleType: VehicleBicycle, MaxCapacity: 2, HubZone: "Madhapur"}
+	if msg, ok := validateProfile(&atBicycleCap, 0); !ok {
+		t.Fatalf("a bicycle at its 2-order cap must be accepted: %s", msg)
+	}
+	overCar := updateMeRequest{Email: "ravi@example.com", VehicleType: VehicleFourWheeler, MaxCapacity: 5, HubZone: "Madhapur"}
+	if _, ok := validateProfile(&overCar, 0); ok {
+		t.Fatal("a four-wheeler must not claim 5 orders")
 	}
 	belowLoad := updateMeRequest{Email: "ravi@example.com", VehicleType: VehicleTwoWheeler, MaxCapacity: 1, HubZone: "Madhapur"}
 	if _, ok := validateProfile(&belowLoad, 2); ok {

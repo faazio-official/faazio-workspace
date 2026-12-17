@@ -72,12 +72,16 @@ without the rider losing their place. Auth/onboarding screens, the `AcceptReject
 ### My profile editor (`EditProfile`)
 
 1. Opened from the profile hub. Shows name and phone read-only, and lets the rider edit **email**,
-   **vehicle**, **capacity** and **hub zone** at any time.
-2. Save is enabled only while the form is dirty and valid (email format, non-empty hub zone). It
-   calls `gateway.updateDeliveryPartnerProfile()` (`PUT /delivery/me`), which lowercases/validates the
-   email, normalises the vehicle, caps capacity by vehicle (`BICYCLE` 1, `TWO_WHEELER` 2,
-   `FOUR_WHEELER` 5), rejects a capacity below `current_load`, and trims the hub zone; the response
-   replaces the rider projection so the hub reflects the change immediately.
+   **vehicle**, **capacity** and the **hub zone** at any time. The hub zone is the Live Zone Card
+   (same component as registration): it resolves the rider's live GPS fix through
+   `GET /delivery/geo/resolve-zone` and shows the read-only badge for the real DB zone — there is no
+   free-text zone field.
+2. Save is enabled only while the form is dirty and valid (email format, a resolved or picked zone).
+   It calls `gateway.updateDeliveryPartnerProfile()` (`PUT /delivery/me`), which lowercases/validates
+   the email, normalises the vehicle, caps capacity by vehicle (`BICYCLE` 2, `TWO_WHEELER` 3,
+   `FOUR_WHEELER` 4), rejects a capacity below `current_load`, and checks a changed zone against
+   the active `delivery.zones` row for the rider's state (`400 invalid_profile` otherwise); the
+   response replaces the rider projection so the hub reflects the change immediately.
 3. The capacity stepper clamps to `[max(1, current_load), vehicle cap]`; vehicles whose cap is below
    the rider's current load are disabled.
 4. **Data path:** `PUT /delivery/me` → `delivery.delivery_boys` (`email`, `vehicle_type`,

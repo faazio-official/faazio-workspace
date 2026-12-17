@@ -19,6 +19,7 @@ import type {
   DeliverySlotRef,
   DeliverySlotView,
   DeliveryStopStatus,
+  DeliveryZoneResolution,
 } from '@/services/api/GatewayClient';
 import { readSimulationEmbedding } from '@/delivery/face/simulation';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
@@ -226,6 +227,18 @@ export function installPreviewGateway(): void {
       assertPreviewOnline();
       return getPreviewState().profile;
     },
+    async resolveDeliveryZone(): Promise<DeliveryZoneResolution> {
+      assertPreviewOnline();
+      return {
+        matched: true,
+        stateCode: 'TN',
+        stateName: 'Tamil Nadu',
+        districtCode: 'TTC',
+        zoneCode: 'TTC',
+        zoneName: 'Tiruchirappalli',
+        city: 'Tiruchirappalli',
+      };
+    },
 
     // ---------------------------------------------------------------- shift
     async getDeliveryShiftSummary() {
@@ -375,6 +388,24 @@ export function installPreviewGateway(): void {
     },
 
     // ---------------------------------------------------------------- face gate / shift slots
+    // 0241: the challenge nonce is required by the real gateway on register and verify, so the
+    // preview answers one too (a single-use nonce, no server round trip).
+    async getDeliveryFaceChallenge(): Promise<{
+      nonce: string;
+      challengeType: 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT';
+      prompt: string;
+      expiresAt: string;
+    }> {
+      assertPreviewOnline();
+      const nonce = `preview-${Date.now()}`;
+      return {
+        nonce,
+        challengeType: 'BLINK',
+        prompt: 'Blink once',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+    },
+
     async getDeliveryFaceStatus(): Promise<DeliveryFaceStatus> {
       assertPreviewOnline();
       return { registered: previewFace.vector !== null, lastVerifiedAt: previewFace.lastVerifiedAt };

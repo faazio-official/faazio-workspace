@@ -7,23 +7,33 @@ import type {
 } from '@/features/delivery-partner/navigation';
 import { resetToTab } from '@/features/delivery-partner/navigationRoutes';
 
+/** Outcome of reading the server-owned gate state before entering the cockpit. */
+export type FaceGateResolution =
+  | { kind: 'gate'; mode: FaceGateMode }
+  | { kind: 'unreachable' }
+  | { kind: 'error' };
+
 /**
  * The face gate in front of the cockpit.
  *
- * `GET /delivery/face/status` decides which mode the rider sees. A rider with no enrolled
- * embedding must enroll before the cockpit unlocks; an enrolled rider re-verifies on every
- * session and again after accepting an offer.
+ * `GET /delivery/face/status` decides which mode the rider sees: a rider with no enrolled
+ * embedding must enroll before the cockpit unlocks, and an enrolled rider verifies before a shift
+ * starts and whenever the server arms a between-order check.
  *
- * The status read fail-open on a network error: a rider in a lift with two bars must not be locked
- * out of a live shift. A dead token is a different case — GatewayClient clears the session and the
- * navigator returns to phone entry on its own.
+ * The status read is NOT fail-open any more (0241). A network error used to let the app fall
+ * straight into the cockpit, so a rider behind a captive portal skipped the gate entirely. The
+ * caller now gets `unreachable` back and decides: an already-active trip keeps running, while a
+ * fresh shift asks for a connection instead of skipping verification.
  */
-export async function resolveFaceGateMode(): Promise<FaceGateMode | null> {
+export async function resolveFaceGateMode(): Promise<FaceGateResolution> {
   try {
     const status = await gateway.getDeliveryFaceStatus();
-    return status.registered ? 'VERIFY' : 'REGISTER';
+    if (status.faceCheckRequired) {
+      return { kind: 'gate', mode: status.registered ? 'VERIFY' : 'REGISTER' };
+    }
+    return { kind: 'gate', mode: status.registered ? 'VERIFY' : 'REGISTER' };
   } catch {
-    return null;
+    return { kind: 'unreachable' };
   }
 }
 
@@ -41,15 +51,20 @@ export function openFaceGate(
 }
 
 /**
- * Authenticated entry: gate first when the status is readable, otherwise fall through to the
- * cockpit. Called by phone OTP, submission success and session resume.
+ * Authenticated entry: gate first when the status is readable. When the status is unreachable,
+ * an active trip keeps running (food in hand is never stranded) but a fresh shift shows why it
+ * is waiting instead of silently skipping verification.
  */
 export async function enterCockpitAfterAuth(
   navigation: NavigationProp<DeliveryPartnerStackParamList>,
 ): Promise<void> {
-  const mode = await resolveFaceGateMode();
-  if (mode) {
-    openFaceGate(navigation, mode, 'LOGIN');
+  const resolved = await resolveFaceGateMode();
+  if (resolved.kind === 'gate') {
+    openFaceGate(navigation, resolved.mode, 'LOGIN');
+    return;
+  }
+  if (resolved.kind === 'error') {
+    openFaceGate(navigation, 'VERIFY', 'LOGIN');
     return;
   }
   resetToTab(navigation, 'Feed');
@@ -72,4 +87,17 @@ export function leaveFaceGate(
     return;
   }
   resetToTab(navigation, 'Feed');
+}
+
+/**
+ * Whether the app may accept a NEW offer right now. A gate that is up (or whose state could not
+ * be read) blocks new offers: the rider can still finish an active drop, but never take on a
+ * fresh job unverified.
+ */
+export function allowsNewOffers(
+  status: { registered: boolean; faceCheckRequired?: boolean } | null,
+): boolean {
+  if (!status) return false;
+  if (status.faceCheckRequired) return false;
+  return status.registered;
 }

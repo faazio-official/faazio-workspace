@@ -19,11 +19,25 @@ import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, ms, vs } from '@/utils/responsive';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { DeliveryHeader } from '../components/DeliveryHeader';
+import { LiveZoneCard, type ResolvedZone } from '../components/LiveZoneCard';
 import { DELIVERY_VEHICLES, capacityCapFor } from '../vehicles';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'EditProfile'>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** The zone already on the rider's record, shown until a live GPS fix resolves a new one. */
+function storedZone(rider: { hubZone: string; stateCode: string } | null): ResolvedZone | null {
+  if (!rider || !rider.hubZone) return null;
+  return {
+    stateCode: rider.stateCode,
+    stateName: rider.stateCode,
+    districtCode: '',
+    zoneCode: rider.hubZone,
+    zoneName: rider.hubZone,
+    city: '',
+  };
+}
 
 /**
  * Dedicated editor for the rider's own profile: contact email plus the work preferences the server
@@ -38,8 +52,8 @@ export function EditProfileScreen({ navigation }: Props) {
   const [vehicleType, setVehicleType] = useState<DeliveryVehicleType>(
     rider?.vehicleType ?? 'TWO_WHEELER',
   );
-  const [capacity, setCapacity] = useState(rider?.maxCapacity ?? 2);
-  const [hubZone, setHubZone] = useState(rider?.hubZone ?? '');
+  const [capacity, setCapacity] = useState(rider?.maxCapacity ?? 3);
+  const [zone, setZone] = useState<ResolvedZone | null>(storedZone(rider));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -49,19 +63,19 @@ export function EditProfileScreen({ navigation }: Props) {
     setEmail(rider.email ?? '');
     setVehicleType(rider.vehicleType);
     setCapacity(rider.maxCapacity);
-    setHubZone(rider.hubZone);
+    setZone(storedZone(rider));
   }, [rider]);
 
   const capacityCap = capacityCapFor(vehicleType);
   const minCapacity = Math.max(1, rider?.currentLoad ?? 0);
   const trimmedEmail = email.trim().toLowerCase();
-  const trimmedHubZone = hubZone.trim();
+  const zoneCode = zone?.zoneCode ?? '';
   const dirty = Boolean(
     rider &&
       (trimmedEmail !== (rider.email ?? '') ||
         vehicleType !== rider.vehicleType ||
         capacity !== rider.maxCapacity ||
-        trimmedHubZone !== rider.hubZone),
+        zoneCode !== rider.hubZone),
   );
 
   const options = useMemo(
@@ -83,6 +97,13 @@ export function EditProfileScreen({ navigation }: Props) {
     [minCapacity],
   );
 
+  // Stable identity: the Live Zone Card resolves on mount from this callback.
+  const onZoneResolved = useCallback((next: ResolvedZone) => {
+    setSaved(false);
+    setSaveError(null);
+    setZone(next);
+  }, []);
+
   const save = useCallback(async () => {
     if (!dirty || saving) return;
     setSaving(true);
@@ -93,7 +114,7 @@ export function EditProfileScreen({ navigation }: Props) {
         email: trimmedEmail,
         vehicleType,
         maxCapacity: capacity,
-        hubZone: trimmedHubZone,
+        hubZone: zoneCode,
       });
       setRider(updated);
       setSaved(true);
@@ -102,13 +123,13 @@ export function EditProfileScreen({ navigation }: Props) {
     } finally {
       setSaving(false);
     }
-  }, [capacity, dirty, saving, setRider, trimmedEmail, trimmedHubZone, vehicleType]);
+  }, [capacity, dirty, saving, setRider, trimmedEmail, vehicleType, zoneCode]);
 
   const emailError =
     trimmedEmail.length > 0 && !EMAIL_RE.test(trimmedEmail)
       ? 'Enter a valid email address.'
       : null;
-  const canSave = dirty && EMAIL_RE.test(trimmedEmail) && trimmedHubZone !== '';
+  const canSave = dirty && EMAIL_RE.test(trimmedEmail) && zoneCode !== '';
 
   return (
     <DPPage header={<DeliveryHeader />}>
@@ -183,16 +204,7 @@ export function EditProfileScreen({ navigation }: Props) {
           />
         </View>
 
-        <DPField
-          label="Hub zone"
-          value={hubZone}
-          onChangeText={(value) => {
-            setSaved(false);
-            setHubZone(value);
-          }}
-          placeholder="e.g. Madhapur"
-          autoCapitalize="words"
-        />
+        <LiveZoneCard value={zone} onResolved={onZoneResolved} />
 
         {saveError ? <AppText style={styles.saveError}>{saveError}</AppText> : null}
         {saved && !dirty ? <AppText style={styles.saved}>Saved</AppText> : null}

@@ -2,10 +2,15 @@ package delivery
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/httpx"
@@ -21,24 +26,143 @@ const FaceEmbeddingDim = 192
 // loosen its own gate.
 const FaceMatchThreshold = 0.72
 
+// 0241 hardening thresholds. Every one of these is a server constant: the device proposes a
+// vector, the gateway decides.
+const (
+	// FaceHardFailThreshold is the severe-mismatch floor: below it the attempt is an immediate
+	// hard fail with a blackmark, never a retry.
+	FaceHardFailThreshold = 0.55
+	// FaceAnchorRefreshThreshold is the similarity to the immutable anchor above which a passing
+	// frame may refresh its own pose template. A borderline pass (0.72-0.84) never updates a
+	// template, so slow drift cannot poison the reference.
+	FaceAnchorRefreshThreshold = 0.85
+	// FaceDuplicateThreshold is the cross-rider cosine floor for a duplicate-face flag.
+	FaceDuplicateThreshold = 0.82
+	// FaceLivenessThreshold is the Silent-Face-Anti-Spoofing (MiniFASNetV2) floor. A frame below
+	// it is a printed photo or a replayed screen, not a mismatch.
+	FaceLivenessThreshold = 0.80
+	// FaceRetrySoftMax is the number of consecutive borderline failures tolerated before the
+	// penalty lands: two free retries, the third consecutive miss is a hard fail.
+	FaceRetrySoftMax = 2
+	// FaceRetryWindow is how long a borderline failure streak is remembered.
+	FaceRetryWindow = 3 * time.Minute
+	// FaceChallengeTTL is the single-use nonce lifetime.
+	FaceChallengeTTL = 60 * time.Second
+	// FaceShiftCheckValidity is how fresh the last successful verification must be to go online.
+	FaceShiftCheckValidity = 6 * time.Hour
+	// FaceRateLimitWindow and FaceRateLimitAttempts cap register/verify calls per rider.
+	FaceRateLimitWindow   = 10 * time.Minute
+	FaceRateLimitAttempts = 5
+	// FaceMinNonZeroComponents, FaceMinStdDev and FaceMaxComponent reject a degenerate vector
+	// ([1,0,...,0], a flat constant, or a sentinel) before it can ever be enrolled or matched.
+	FaceMinNonZeroComponents = 160
+	FaceMinStdDev            = 0.02
+	FaceMaxComponent         = 0.65
+	// FaceRandomCheckMinOrders and FaceRandomCheckMaxOrders bound the randomized between-order
+	// check interval (3..5 delivered orders).
+	FaceRandomCheckMinOrders = 3
+	FaceRandomCheckMaxOrders = 5
+)
+
+// Face codes: the failure code the gateway answers with. A failed attempt returns only the code
+// (never the raw score): a score oracle would let an attacker hill-climb a synthetic embedding.
+const (
+	FaceCodeHardFail      = "HARD_FAIL_PENALTY"
+	FaceCodeRetrySoftFail = "RETRY_SOFT_FAIL"
+	FaceCodeSpoofDetected = "SPOOF_DETECTED"
+	FaceCodeDegenerateVec = "DEGENERATE_VECTOR"
+	FaceCodeNonceInvalid  = "NONCE_INVALID"
+	FaceCodeNotRegistered = "FACE_NOT_REGISTERED"
+	FaceCodeAlreadyEnrol  = "FACE_ALREADY_REGISTERED"
+	FaceCodeCheckRequired = "FACE_CHECK_REQUIRED"
+	FaceCodeRateLimited   = "RATE_LIMITED"
+	// Gate reasons stored in delivery_boys.face_check_reason (0241 check constraint).
+	FaceCheckReasonShift   = "SHIFT_START"
+	FaceCheckReasonRandom  = "RANDOM_MID_SHIFT"
+	FaceCheckReasonAdmin   = "ADMIN_RESET"
+	FaceCheckReasonPenalty = "PENALTY"
+)
+
 var (
 	// ErrFaceAlreadyRegistered means the rider already has a reference embedding. Only a Super Admin
 	// reset clears it; the rider can never overwrite their own face (a friend cannot take over).
 	ErrFaceAlreadyRegistered = errors.New("face already registered")
 	// ErrFaceNotRegistered means verify was called before any reference embedding exists.
 	ErrFaceNotRegistered = errors.New("face not registered")
+	// ErrNonceInvalid means the supplied challenge nonce is unknown, expired or already used.
+	ErrNonceInvalid = errors.New("face challenge nonce is invalid")
+	// ErrDegenerateVector means the embedding is a fake: wrong shape, non-finite, zero-norm, too
+	// sparse, flat, or dominated by one component.
+	ErrDegenerateVector = errors.New("face embedding is degenerate")
 )
 
-// FaceStatusResponse is GET /delivery/face/status.
+// faceAttemptKeyPrefix mirrors the cache key taxonomy (faazio:v1:<context>:...).
+const faceAttemptKeyPrefix = "faazio:v1:delivery:face:attempts:"
+
+// FaceStatusResponse is GET /delivery/face/status. The app-open gate reads it to pick REGISTER or
+// VERIFY and to know whether a between-order check is owed.
 type FaceStatusResponse struct {
-	Registered     bool   `json:"registered"`
-	LastVerifiedAt string `json:"lastVerifiedAt,omitempty"`
+	Registered        bool   `json:"registered"`
+	LastVerifiedAt    string `json:"lastVerifiedAt,omitempty"`
+	FaceCheckRequired bool   `json:"faceCheckRequired"`
+	FaceCheckReason   string `json:"faceCheckReason,omitempty"`
+	DuplicateFaceFlag bool   `json:"duplicateFaceFlag"`
 }
 
-// faceEmbeddingRequest is the body of register/verify: the 192-float vector computed on-device.
-// No image ever crosses the wire.
+// FaceChallengeResponse is POST /delivery/face/challenge: a single-use nonce plus the prompt the
+// rider must perform. The prompt is server-chosen so a recorded clip of one blink is not reusable.
+type FaceChallengeResponse struct {
+	Nonce         string `json:"nonce"`
+	ChallengeType string `json:"challengeType"`
+	Prompt        string `json:"prompt"`
+	ExpiresAt     string `json:"expiresAt"`
+}
+
+// FacePoseSet is the 3-pose enrollment: the rider turns front, then left, then right, so the
+// enrolled identity is not one angle of one photograph.
+type FacePoseSet struct {
+	Front []float32
+	Left  []float32
+	Right []float32
+}
+
+// FaceRegisterResult is the POST /delivery/face/register answer. It never names the rider a
+// duplicate face matched: the applicant must not learn who they look like.
+type FaceRegisterResult struct {
+	Registered        bool   `json:"registered"`
+	RegisteredAt      string `json:"registeredAt"`
+	DuplicateFaceFlag bool   `json:"duplicateFaceFlag"`
+	FaceCheckRequired bool   `json:"faceCheckRequired"`
+	FaceCheckReason   string `json:"faceCheckReason,omitempty"`
+}
+
+// FaceVerifyResult is the POST /delivery/face/verify decision. Verified is the only success
+// signal; Code is set on every failure and Similarity is meaningful only on a pass.
+type FaceVerifyResult struct {
+	Verified         bool
+	Code             string
+	RetriesRemaining int
+	BlockedUntil     *time.Time
+	Similarity       float64
+}
+
+// faceEmbeddingRequest is the body of POST /delivery/face/verify: the 192-float vector computed
+// on-device, the liveness score from the local anti-spoofing model and the challenge nonce. No
+// image ever crosses the wire.
 type faceEmbeddingRequest struct {
-	Embedding []float64 `json:"embedding"`
+	Embedding     []float64 `json:"embedding"`
+	LivenessScore float64   `json:"livenessScore"`
+	Nonce         string    `json:"nonce"`
+	Pose          string    `json:"pose,omitempty"`
+}
+
+// faceRegisterRequest is the body of POST /delivery/face/register: the 3-pose enrollment.
+type faceRegisterRequest struct {
+	Front         []float64 `json:"front"`
+	Left          []float64 `json:"left"`
+	Right         []float64 `json:"right"`
+	LivenessScore float64   `json:"livenessScore"`
+	Nonce         string    `json:"nonce"`
 }
 
 // normalizeEmbedding validates and L2-normalizes a client embedding. A wrong length, a NaN/Inf
@@ -66,6 +190,50 @@ func normalizeEmbedding(v []float64) ([]float32, error) {
 	return out, nil
 }
 
+// validateEmbeddingPlausibility blocks the fake vectors a replayed or synthesized payload can
+// carry: a one-hot sentinel ([1,0,...,0]), a flat constant vector, or a single-component spike.
+// A real MobileFaceNet embedding spreads energy across nearly every component, so a sparse, flat
+// or one-component-dominated vector is never a face.
+func validateEmbeddingPlausibility(v []float32) error {
+	if len(v) != FaceEmbeddingDim {
+		return fmt.Errorf("%w: expected %d components, got %d", ErrDegenerateVector, FaceEmbeddingDim, len(v))
+	}
+	nonZero := 0
+	var sum, sumSquares float64
+	maxAbs := 0.0
+	for _, x := range v {
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return fmt.Errorf("%w: non-finite component", ErrDegenerateVector)
+		}
+		abs := math.Abs(f)
+		if abs > 1e-6 {
+			nonZero++
+		}
+		if abs > maxAbs {
+			maxAbs = abs
+		}
+		sum += f
+		sumSquares += f * f
+	}
+	n := float64(len(v))
+	if nonZero < FaceMinNonZeroComponents {
+		return fmt.Errorf("%w: only %d of %d components are non-zero", ErrDegenerateVector, nonZero, FaceEmbeddingDim)
+	}
+	mean := sum / n
+	variance := sumSquares/n - mean*mean
+	if variance < 0 {
+		variance = 0
+	}
+	if math.Sqrt(variance) < FaceMinStdDev {
+		return fmt.Errorf("%w: vector is flat (std-dev %.4f)", ErrDegenerateVector, math.Sqrt(variance))
+	}
+	if maxAbs > FaceMaxComponent {
+		return fmt.Errorf("%w: one component dominates (%.4f)", ErrDegenerateVector, maxAbs)
+	}
+	return nil
+}
+
 // cosineSimilarity is the dot product of two unit vectors. Callers pass L2-normalized embeddings, so
 // this is the cosine without a second normalization pass.
 func cosineSimilarity(a, b []float32) float64 {
@@ -85,79 +253,628 @@ func cosineSimilarity(a, b []float32) float64 {
 	return dot / (math.Sqrt(na) * math.Sqrt(nb))
 }
 
-// FaceStatus reports whether the rider has a reference embedding and when it was last verified.
-func (r *Repo) FaceStatus(ctx context.Context, riderID string) (bool, *time.Time, error) {
-	if err := r.ready(); err != nil {
-		return false, nil, err
+// vectorLiteral renders an embedding as a pgvector text literal. The gateway never registers a
+// pgvector Go type, so the cast `$n::text::vector(192)` is what keeps the driver dependency-free.
+func vectorLiteral(v []float32) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, x := range v {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatFloat(float64(x), 'f', 7, 32))
 	}
-	var registered bool
-	var verified *time.Time
-	err := r.pool.QueryRow(ctx, `
-		select face_embedding is not null, face_verified_at
-		  from delivery.delivery_boys where rider_id=$1`, riderID).Scan(&registered, &verified)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil, ErrNotFound
-	}
-	return registered, verified, err
+	b.WriteByte(']')
+	return b.String()
 }
 
-// RegisterFace locks the rider's reference embedding. It writes only when face_embedding is NULL;
-// a second registration is refused so a friend holding the phone cannot replace the owner's face.
-func (r *Repo) RegisterFace(ctx context.Context, riderID string, embedding []float32) (time.Time, error) {
-	if err := r.ready(); err != nil {
-		return time.Time{}, err
+// normalizeCredential uppercases and strips every space from a DL / RC / account number, so the
+// same document always hashes to the same value (uniqueness is a SQL partial unique index).
+func normalizeCredential(raw string) string {
+	return strings.Join(strings.Fields(strings.ToUpper(strings.TrimSpace(raw))), "")
+}
+
+// credentialHash returns the SHA-256 hex of the normalized document plus its masked tail. The raw
+// number is transient: only the hash and the last four characters are stored.
+func credentialHash(raw string) (hash, masked string) {
+	norm := normalizeCredential(raw)
+	if norm == "" {
+		return "", ""
 	}
-	var registeredAt time.Time
+	sum := sha256.Sum256([]byte(norm))
+	tail := norm
+	if len(tail) > 4 {
+		tail = tail[len(tail)-4:]
+	}
+	return hex.EncodeToString(sum[:]), "••••" + tail
+}
+
+// isUniqueViolation reports a Postgres unique-constraint conflict (23505). The message check
+// matches the convention used elsewhere in this package (overhaul.go).
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "23505") || strings.Contains(strings.ToLower(msg), "duplicate key")
+}
+
+// ---------------------------------------------------------------- repo
+
+// FaceGateState is the server-owned face gate state for one rider.
+type FaceGateState struct {
+	Registered        bool
+	VerifiedAt        *time.Time
+	CheckRequired     bool
+	CheckReason       string
+	DuplicateFaceFlag bool
+}
+
+// FaceStatus reports whether the rider has a reference embedding, when it was last verified and
+// whether the server requires a check before the next action.
+func (r *Repo) FaceStatus(ctx context.Context, riderID string) (FaceGateState, error) {
+	if err := r.ready(); err != nil {
+		return FaceGateState{}, err
+	}
+	var st FaceGateState
 	err := r.pool.QueryRow(ctx, `
+		select face_embedding_anchor is not null,
+		       face_verified_at,
+		       face_check_required,
+		       face_check_reason,
+		       duplicate_face_flag
+		  from delivery.delivery_boys where rider_id=$1`, riderID).
+		Scan(&st.Registered, &st.VerifiedAt, &st.CheckRequired, &st.CheckReason, &st.DuplicateFaceFlag)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FaceGateState{}, ErrNotFound
+	}
+	return st, err
+}
+
+// CreateFaceChallenge mints a single-use nonce (60 s TTL) with a random challenge the rider must
+// perform. The challenge is server-chosen so a recorded blink video is not reusable.
+func (r *Repo) CreateFaceChallenge(ctx context.Context, riderID string) (FaceChallengeResponse, error) {
+	if err := r.ready(); err != nil {
+		return FaceChallengeResponse{}, err
+	}
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return FaceChallengeResponse{}, err
+	}
+	nonce := hex.EncodeToString(raw)
+	kindByte := make([]byte, 1)
+	if _, err := rand.Read(kindByte); err != nil {
+		return FaceChallengeResponse{}, err
+	}
+	kind := []string{"BLINK", "TURN_LEFT", "TURN_RIGHT"}[int(kindByte[0])%3]
+	expires := time.Now().Add(FaceChallengeTTL)
+	if _, err := r.pool.Exec(ctx, `
+		insert into delivery.face_challenges (nonce, rider_id, challenge_type, expires_at)
+		values ($1,$2,$3,$4)`, nonce, riderID, kind, expires); err != nil {
+		return FaceChallengeResponse{}, err
+	}
+	return FaceChallengeResponse{
+		Nonce:         nonce,
+		ChallengeType: kind,
+		Prompt:        challengePrompt(kind),
+		ExpiresAt:     expires.UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// challengePrompt is the exact instruction the rider is shown for a challenge type.
+func challengePrompt(kind string) string {
+	switch kind {
+	case "TURN_LEFT":
+		return "Turn your head slightly left"
+	case "TURN_RIGHT":
+		return "Turn your head slightly right"
+	default:
+		return "Blink once"
+	}
+}
+
+// consumeChallenge marks a nonce used atomically inside the caller's transaction. A nonce that is
+// unknown, belongs to another rider, has expired or was already used is one error.
+func consumeChallenge(ctx context.Context, tx pgx.Tx, riderID, nonce string) (string, error) {
+	var kind string
+	err := tx.QueryRow(ctx, `
+		update delivery.face_challenges
+		   set used_at = now()
+		 where nonce = $1 and rider_id = $2 and used_at is null and expires_at > now()
+		 returning challenge_type`, nonce, riderID).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNonceInvalid
+	}
+	if err != nil {
+		return "", err
+	}
+	return kind, nil
+}
+
+// faceScoreArg turns an optional score into a nullable SQL argument (NaN or a negative
+// similarity means "not measured").
+func faceScoreArg(v float64) any {
+	if math.IsNaN(v) || v < -1 {
+		return nil
+	}
+	return v
+}
+
+// logFaceAttempt writes one immutable audit row outside a transaction (the nonce-invalid and
+// degenerate-vector paths, where there is nothing to commit).
+func logFaceAttempt(ctx context.Context, r *Repo, riderID, mode, challengeType string, liveness, similarity float64, outcome string) error {
+	_, err := r.pool.Exec(ctx, `
+		insert into delivery.face_verification_logs
+		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome)
+		values ($1,$2,$3,$4,$5,$6,$7)`,
+		"fv-"+shortID(), riderID, mode, challengeType,
+		faceScoreArg(liveness), faceScoreArg(similarity), outcome)
+	return err
+}
+
+// logFaceAttemptTx is the in-transaction variant so a decision and its audit row commit together.
+func logFaceAttemptTx(ctx context.Context, tx pgx.Tx, riderID, mode, challengeType string, liveness, similarity float64, outcome string) error {
+	_, err := tx.Exec(ctx, `
+		insert into delivery.face_verification_logs
+		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome)
+		values ($1,$2,$3,$4,$5,$6,$7)`,
+		"fv-"+shortID(), riderID, mode, challengeType,
+		faceScoreArg(liveness), faceScoreArg(similarity), outcome)
+	return err
+}
+
+// RegisterFace enrolls the rider's 3-pose baseline: the front embedding becomes the permanent
+// anchor (and the legacy 0203 face_embedding copy) and all three poses become secondary
+// templates. It refuses a second registration so a friend holding the phone cannot replace the
+// owner's face, and it flags a duplicate face against another rider's anchor (pgvector). It
+// never stamps face_verified_at: only a real passing /verify may, so enrolment alone never
+// satisfies the shift gate.
+func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseSet, liveness float64, nonce string) (FaceRegisterResult, error) {
+	if err := r.ready(); err != nil {
+		return FaceRegisterResult{}, err
+	}
+	// The 3-pose enrollment is the identity: no pose, no registration.
+	for _, v := range [][]float32{poses.Front, poses.Left, poses.Right} {
+		if err := validateEmbeddingPlausibility(v); err != nil {
+			return FaceRegisterResult{}, err
+		}
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return FaceRegisterResult{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var alreadyRegistered bool
+	err = tx.QueryRow(ctx, `
+		select face_embedding_anchor is not null from delivery.delivery_boys
+		 where rider_id=$1 for update`, riderID).Scan(&alreadyRegistered)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FaceRegisterResult{}, ErrNotFound
+	}
+	if err != nil {
+		return FaceRegisterResult{}, err
+	}
+	if alreadyRegistered {
+		return FaceRegisterResult{}, ErrFaceAlreadyRegistered
+	}
+
+	challengeType, err := consumeChallenge(ctx, tx, riderID, nonce)
+	if err != nil {
+		return FaceRegisterResult{}, err
+	}
+
+	front := vectorLiteral(poses.Front)
+	left := vectorLiteral(poses.Left)
+	right := vectorLiteral(poses.Right)
+
+	// Cross-rider duplicate search over the permanent anchor. The applicant is not told who
+	// matched; only the flag travels back to the app.
+	var matchedRiderID string
+	err = tx.QueryRow(ctx, `
+		select rider_id from delivery.delivery_boys
+		 where rider_id <> $1
+		   and face_embedding_anchor is not null
+		   and 1 - (face_embedding_anchor <=> $2::text::vector(192)) >= $3
+		 order by face_embedding_anchor <=> $2::text::vector(192)
+		 limit 1`, riderID, front, FaceDuplicateThreshold).Scan(&matchedRiderID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return FaceRegisterResult{}, err
+	}
+	duplicate := matchedRiderID != ""
+
+	var registeredAt time.Time
+	err = tx.QueryRow(ctx, `
 		update delivery.delivery_boys
-		   set face_embedding = $2::real[], face_registered_at = now(), face_verified_at = now(),
+		   set face_embedding = string_to_array(trim(both '[]' from $2::text), ',')::real[],
+		       face_embedding_anchor = $2::text::vector(192),
+		       face_registered_at = now(),
+		       duplicate_face_flag = $3,
+		       duplicate_face_match_rider_id = nullif($4,''),
+		       face_check_required = true,
+		       face_check_reason = $5,
+		       face_consecutive_fails = 0,
+		       face_retry_window_until = null,
 		       updated_at = now()
-		 where rider_id = $1 and face_embedding is null
-		 returning face_registered_at`, riderID, embedding).Scan(&registeredAt)
+		 where rider_id = $1 and face_embedding_anchor is null and face_embedding is null
+		 returning face_registered_at`,
+		riderID, front, duplicate, matchedRiderID, FaceCheckReasonShift).Scan(&registeredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Distinguish "already registered" from "no such rider" without leaking which phones exist.
 		var exists bool
-		if qerr := r.pool.QueryRow(ctx,
+		if qerr := tx.QueryRow(ctx,
 			`select exists(select 1 from delivery.delivery_boys where rider_id=$1)`, riderID).Scan(&exists); qerr != nil {
-			return time.Time{}, qerr
+			return FaceRegisterResult{}, qerr
 		}
 		if exists {
-			return time.Time{}, ErrFaceAlreadyRegistered
+			return FaceRegisterResult{}, ErrFaceAlreadyRegistered
 		}
-		return time.Time{}, ErrNotFound
-	}
-	return registeredAt, err
-}
-
-// VerifyFace compares an on-device embedding against the stored reference and stamps the successful
-// verification. It returns the cosine similarity and whether it met FaceMatchThreshold.
-func (r *Repo) VerifyFace(ctx context.Context, riderID string, embedding []float32) (float64, bool, error) {
-	if err := r.ready(); err != nil {
-		return 0, false, err
-	}
-	var stored []float32
-	err := r.pool.QueryRow(ctx,
-		`select face_embedding from delivery.delivery_boys where rider_id=$1`, riderID).Scan(&stored)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, ErrNotFound
+		return FaceRegisterResult{}, ErrNotFound
 	}
 	if err != nil {
-		return 0, false, err
+		return FaceRegisterResult{}, err
 	}
-	if len(stored) == 0 {
-		return 0, false, ErrFaceNotRegistered
+
+	// The legacy real[] column keeps the front pose, and the secondary table holds all three
+	// poses. Only secondary poses are ever refreshed later: the anchor is immutable.
+	for _, pose := range []struct {
+		name string
+		vec  string
+	}{{"FRONT", front}, {"LEFT", left}, {"RIGHT", right}} {
+		if _, err := tx.Exec(ctx, `
+			insert into delivery.rider_face_embeddings
+			  (embedding_id, rider_id, pose, embedding, source, similarity_to_anchor)
+			values ($1,$2,$3,$4::text::vector(192),'ENROLL',1.0)
+			on conflict (rider_id, pose) do update
+			   set embedding = excluded.embedding,
+			       source = excluded.source,
+			       similarity_to_anchor = excluded.similarity_to_anchor,
+			       created_at = now()`,
+			"fe-"+shortID(), riderID, pose.name, pose.vec); err != nil {
+			return FaceRegisterResult{}, err
+		}
 	}
-	similarity := cosineSimilarity(embedding, stored)
-	if similarity < FaceMatchThreshold {
-		return similarity, false, nil
+
+	if err := logFaceAttemptTx(ctx, tx, riderID, "REGISTER", challengeType, liveness, math.NaN(), "PASS"); err != nil {
+		return FaceRegisterResult{}, err
 	}
-	if _, err := r.pool.Exec(ctx, `
-		update delivery.delivery_boys set face_verified_at = now(), updated_at = now()
-		 where rider_id = $1`, riderID); err != nil {
-		return similarity, false, err
+	if err := tx.Commit(ctx); err != nil {
+		return FaceRegisterResult{}, err
 	}
-	return similarity, true, nil
+	return FaceRegisterResult{
+		Registered:        true,
+		RegisteredAt:      registeredAt.UTC().Format(time.RFC3339),
+		DuplicateFaceFlag: duplicate,
+		FaceCheckRequired: true,
+		FaceCheckReason:   FaceCheckReasonShift,
+	}, nil
 }
+
+// VerifyFace compares an on-device embedding against the permanent anchor and the secondary pose
+// templates, applies the liveness and anti-spoofing gates, and walks the fair penalty ladder. On
+// a passing frame with liveness and a similarity to the immutable anchor of at least
+// FaceAnchorRefreshThreshold it refreshes that pose's secondary template — never the anchor, so a
+// slow drift can never poison the identity reference. A borderline pass (0.72-0.84) updates
+// nothing.
+func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float32, pose string, liveness float64, nonce string) (FaceVerifyResult, error) {
+	if err := r.ready(); err != nil {
+		return FaceVerifyResult{}, err
+	}
+	if err := validateEmbeddingPlausibility(candidate); err != nil {
+		return FaceVerifyResult{}, err
+	}
+	if pose != "FRONT" && pose != "LEFT" && pose != "RIGHT" {
+		pose = "FRONT"
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return FaceVerifyResult{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	cand := vectorLiteral(candidate)
+	var (
+		hasAnchor   bool
+		consecutive int
+		retryWindow *time.Time
+		anchorSim   float64
+	)
+	err = tx.QueryRow(ctx, `
+		select face_embedding_anchor is not null,
+		       face_consecutive_fails,
+		       face_retry_window_until,
+		       coalesce(1 - (face_embedding_anchor <=> $2::text::vector(192)), -1)
+		  from delivery.delivery_boys where rider_id=$1 for update`, riderID, cand).
+		Scan(&hasAnchor, &consecutive, &retryWindow, &anchorSim)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FaceVerifyResult{}, ErrNotFound
+	}
+	if err != nil {
+		return FaceVerifyResult{}, err
+	}
+	if !hasAnchor {
+		return FaceVerifyResult{}, ErrFaceNotRegistered
+	}
+
+	// The decision is the best match over the anchor and every stored pose template, so an
+	// off-axis capture (a left turn under a helmet) is not a false rejection.
+	var secondarySim float64
+	if err := tx.QueryRow(ctx, `
+		select coalesce(max(1 - (embedding <=> $2::text::vector(192))), -1)
+		  from delivery.rider_face_embeddings where rider_id=$1`, riderID, cand).Scan(&secondarySim); err != nil {
+		return FaceVerifyResult{}, err
+	}
+
+	challengeType, err := consumeChallenge(ctx, tx, riderID, nonce)
+	if err != nil {
+		return FaceVerifyResult{}, err
+	}
+
+	similarity := anchorSim
+	if secondarySim > similarity {
+		similarity = secondarySim
+	}
+	now := time.Now().UTC()
+
+	// A liveness failure or a severe mismatch is an immediate hard fail: no free retry.
+	spoofed := liveness < FaceLivenessThreshold
+	severe := !spoofed && similarity < FaceHardFailThreshold
+	if spoofed || severe {
+		note := "automatic face verification mismatch"
+		outcome := "HARD_FAIL_PENALTY"
+		if spoofed {
+			note = "automatic face liveness failure"
+			outcome = "SPOOF_DETECTED"
+		}
+		blockedUntil, err := applyFacePenaltyTx(ctx, tx, riderID, note, "system:face-verify")
+		if err != nil {
+			return FaceVerifyResult{}, err
+		}
+		if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", challengeType, liveness, similarity, outcome); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `
+			update delivery.delivery_boys
+			   set face_consecutive_fails = 0, face_retry_window_until = null,
+			       face_check_required = true, face_check_reason = $2,
+			       face_check_due_at = now(), updated_at = now()
+			 where rider_id=$1`, riderID, FaceCheckReasonPenalty); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		code := FaceCodeHardFail
+		if spoofed {
+			code = FaceCodeSpoofDetected
+		}
+		return FaceVerifyResult{Code: code, BlockedUntil: blockedUntil}, nil
+	}
+
+	// Borderline mismatch: two free retries inside a 3-minute window. Only the third consecutive
+	// miss (or a miss after the window lapsed) lands the penalty.
+	if similarity < FaceMatchThreshold {
+		fails := 1
+		if retryWindow != nil && retryWindow.After(now) {
+			fails = consecutive + 1
+		}
+		if fails > FaceRetrySoftMax {
+			blockedUntil, err := applyFacePenaltyTx(ctx, tx, riderID, "repeated face verification mismatch",
+				"system:face-verify")
+			if err != nil {
+				return FaceVerifyResult{}, err
+			}
+			if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", challengeType, liveness, similarity, "HARD_FAIL_PENALTY"); err != nil {
+				return FaceVerifyResult{}, err
+			}
+			if _, err := tx.Exec(ctx, `
+				update delivery.delivery_boys
+				   set face_consecutive_fails = 0, face_retry_window_until = null,
+				       face_check_required = true, face_check_reason = $2,
+				       face_check_due_at = now(), updated_at = now()
+				 where rider_id=$1`, riderID, FaceCheckReasonPenalty); err != nil {
+				return FaceVerifyResult{}, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return FaceVerifyResult{}, err
+			}
+			return FaceVerifyResult{Code: FaceCodeHardFail, BlockedUntil: blockedUntil}, nil
+		}
+		window := now.Add(FaceRetryWindow)
+		if _, err := tx.Exec(ctx, `
+			update delivery.delivery_boys
+			   set face_consecutive_fails = $2, face_retry_window_until = $3, updated_at = now()
+			 where rider_id=$1`, riderID, fails, window); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", challengeType, liveness, similarity, "RETRY_SOFT_FAIL"); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		return FaceVerifyResult{
+			Code:             FaceCodeRetrySoftFail,
+			RetriesRemaining: FaceRetrySoftMax - (fails - 1),
+		}, nil
+	}
+
+	// Pass. The anchor never moves; only a high-confidence frame may refresh its own pose
+	// template, and only when the similarity was measured against the anchor itself.
+	if _, err := tx.Exec(ctx, `
+		update delivery.delivery_boys
+		   set face_verified_at = $2,
+		       face_consecutive_fails = 0,
+		       face_retry_window_until = null,
+		       face_check_required = false,
+		       face_check_reason = '',
+		       face_check_due_at = null,
+		       updated_at = now()
+		 where rider_id=$1`, riderID, now); err != nil {
+		return FaceVerifyResult{}, err
+	}
+	if anchorSim >= FaceAnchorRefreshThreshold {
+		if _, err := tx.Exec(ctx, `
+			insert into delivery.rider_face_embeddings
+			  (embedding_id, rider_id, pose, embedding, source, similarity_to_anchor)
+			values ($1,$2,$3,$4::text::vector(192),'HIGH_CONFIDENCE_REFRESH',$5)
+			on conflict (rider_id, pose) do update
+			   set embedding = excluded.embedding,
+			       source = excluded.source,
+			       similarity_to_anchor = excluded.similarity_to_anchor`,
+			"fe-"+shortID(), riderID, pose, cand, anchorSim); err != nil {
+			return FaceVerifyResult{}, err
+		}
+	}
+	if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", challengeType, liveness, similarity, "PASS"); err != nil {
+		return FaceVerifyResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return FaceVerifyResult{}, err
+	}
+	return FaceVerifyResult{
+		Verified:         true,
+		RetriesRemaining: FaceRetrySoftMax,
+		Similarity:       similarity,
+	}, nil
+}
+
+// applyFacePenaltyTx records the FACE_MISMATCH blackmark (-40 health, +24h order block, +24h
+// incentive restriction) inside the caller's transaction. The incentive restriction is the 24h
+// face penalty itself, never the 7-day severe-admin window: an honest rider is not locked out of
+// incentives for a week over one bad frame.
+func applyFacePenaltyTx(ctx context.Context, tx pgx.Tx, riderID, note, actor string) (*time.Time, error) {
+	var health int
+	err := tx.QueryRow(ctx, `select health_score from delivery.delivery_boys where rider_id=$1 for update`, riderID).Scan(&health)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	newHealth, delta, blockUntil, _, _ := assessBlackmark(health, BlackmarkFaceMismatch, now)
+	restrictUntil := now.Add(FaceMismatchBlockHours * time.Hour)
+	bmID := "bm-" + shortID()
+	if _, err := tx.Exec(ctx, `
+		insert into delivery.rider_blackmarks
+		  (blackmark_id, rider_id, order_id, reason, note, health_delta, created_by)
+		values ($1,$2,null,$3,$4,$5,$6)`,
+		bmID, riderID, BlackmarkFaceMismatch, note, delta, actor); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		update delivery.delivery_boys
+		   set health_score = $2,
+		       order_blocked_until = case
+		         when order_blocked_until is null or order_blocked_until < $3 then $3
+		         else order_blocked_until end,
+		       incentive_restricted_until = case
+		         when incentive_restricted_until is null or incentive_restricted_until < $4 then $4
+		         else incentive_restricted_until end,
+		       updated_at = now()
+		 where rider_id=$1`, riderID, newHealth, blockUntil, restrictUntil); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		insert into delivery.rider_health_events (event_id, rider_id, delta, reason, ref_id, created_by)
+		values ($1,$2,$3,$4,$5,$6)`,
+		"he-"+shortID(), riderID, -delta, BlackmarkFaceMismatch, bmID, actor); err != nil {
+		return nil, err
+	}
+	return blockUntil, nil
+}
+
+// ResetFace is the Super Admin recovery path: it clears the enrolled anchor, the legacy
+// embedding and every secondary pose template, and arms a face check with reason ADMIN_RESET.
+// The rider must re-enroll (3 poses) and then pass a real verification.
+func (r *Repo) ResetFace(ctx context.Context, riderID string) (Rider, error) {
+	if err := r.ready(); err != nil {
+		return Rider{}, err
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Rider{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
+		update delivery.delivery_boys
+		   set face_embedding = null,
+		       face_embedding_anchor = null,
+		       face_registered_at = null,
+		       face_verified_at = null,
+		       face_check_required = true,
+		       face_check_reason = $2,
+		       face_check_due_at = now(),
+		       face_consecutive_fails = 0,
+		       face_retry_window_until = null,
+		       duplicate_face_flag = false,
+		       duplicate_face_match_rider_id = null,
+		       updated_at = now()
+		 where rider_id=$1`, riderID, FaceCheckReasonAdmin)
+	if err != nil {
+		return Rider{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Rider{}, ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `delete from delivery.rider_face_embeddings where rider_id=$1`, riderID); err != nil {
+		return Rider{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Rider{}, err
+	}
+	return r.riderByID(ctx, r.pool, riderID)
+}
+
+// scheduleMidShiftFaceCheckTx counts a completed delivery and, when the rider's randomized
+// interval is reached, arms a between-order check. The interval is re-rolled from 3..5 orders so
+// a rider cannot time an evasion around a fixed cadence.
+func scheduleMidShiftFaceCheckTx(ctx context.Context, tx pgx.Tx, riderID string) error {
+	var since, next int
+	err := tx.QueryRow(ctx, `
+		select orders_since_face_check, next_face_check_after_orders
+		  from delivery.delivery_boys where rider_id=$1 for update`, riderID).Scan(&since, &next)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if next < FaceRandomCheckMinOrders || next > FaceRandomCheckMaxOrders {
+		next = FaceRandomCheckMinOrders
+	}
+	since++
+	if since < next {
+		if _, err := tx.Exec(ctx, `
+			update delivery.delivery_boys
+			   set orders_since_face_check = $2, updated_at = now()
+			 where rider_id=$1`, riderID, since); err != nil {
+			return err
+		}
+		return nil
+	}
+	raw := make([]byte, 1)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	span := FaceRandomCheckMaxOrders - FaceRandomCheckMinOrders + 1
+	nextOrders := FaceRandomCheckMinOrders + int(raw[0])%span
+	if _, err := tx.Exec(ctx, `
+		update delivery.delivery_boys
+		   set orders_since_face_check = 0,
+		       next_face_check_after_orders = $2,
+		       face_check_required = true,
+		       face_check_reason = $3,
+		       face_check_due_at = now(),
+		       updated_at = now()
+		 where rider_id=$1`, riderID, nextOrders, FaceCheckReasonRandom); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- handlers
 
 // faceStatus handles GET /delivery/face/status.
 func (h *Handler) faceStatus(w http.ResponseWriter, r *http.Request) {
@@ -166,114 +883,229 @@ func (h *Handler) faceStatus(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	registered, verified, err := h.repo.FaceStatus(r.Context(), rider.RiderID)
+	st, err := h.repo.FaceStatus(r.Context(), rider.RiderID)
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	resp := FaceStatusResponse{Registered: registered}
-	if verified != nil {
-		resp.LastVerifiedAt = verified.UTC().Format(time.RFC3339)
+	resp := FaceStatusResponse{
+		Registered:        st.Registered,
+		FaceCheckRequired: st.CheckRequired,
+		FaceCheckReason:   st.CheckReason,
+		DuplicateFaceFlag: st.DuplicateFaceFlag,
+	}
+	if st.VerifiedAt != nil {
+		resp.LastVerifiedAt = st.VerifiedAt.UTC().Format(time.RFC3339)
 	}
 	httpx.JSON(w, http.StatusOK, resp)
 }
 
-// registerFace handles POST /delivery/face/register.
+// faceChallenge handles POST /delivery/face/challenge: a single-use nonce plus a server-chosen
+// challenge the rider must perform in the captured frame.
+func (h *Handler) faceChallenge(w http.ResponseWriter, r *http.Request) {
+	rider, err := h.currentRider(r.Context())
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	challenge, err := h.repo.CreateFaceChallenge(r.Context(), rider.RiderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, challenge)
+}
+
+// allowFaceAttempt applies the per-rider attempt budget (5 attempts / 10 minutes). A disabled
+// Valkey returns 0 from Incr, which the cache package documents as "unlimited": the limiter never
+// locks an honest rider out of a live shift while the counter store is down.
+func (h *Handler) allowFaceAttempt(ctx context.Context, riderID string) bool {
+	n, err := h.cache.Incr(ctx, faceAttemptKeyPrefix+riderID, FaceRateLimitWindow)
+	if err != nil {
+		return true
+	}
+	if n <= 0 {
+		return true
+	}
+	return n <= FaceRateLimitAttempts
+}
+
+// faceRateLimited answers the 429 shape shared by register and verify.
+func faceRateLimited(w http.ResponseWriter) {
+	httpx.JSON(w, http.StatusTooManyRequests, map[string]any{
+		"ok":         false,
+		"code":       FaceCodeRateLimited,
+		"retryAfter": int(FaceRateLimitWindow / time.Second),
+	})
+}
+
+// registerFace handles POST /delivery/face/register: 3-pose enrollment with a single-use nonce.
 func (h *Handler) registerFace(w http.ResponseWriter, r *http.Request) {
 	rider, err := h.currentRider(r.Context())
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	var req faceEmbeddingRequest
+	if !h.allowFaceAttempt(r.Context(), rider.RiderID) {
+		faceRateLimited(w)
+		return
+	}
+	var req faceRegisterRequest
 	if err := httpx.Decode(r, &req); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
-	embedding, err := normalizeEmbedding(req.Embedding)
-	if err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "bad_embedding", err.Error())
+	nonce := strings.TrimSpace(req.Nonce)
+	if nonce == "" {
+		httpx.Fail(w, http.StatusForbidden, FaceCodeNonceInvalid, "a challenge nonce is required")
 		return
 	}
-	registeredAt, err := h.repo.RegisterFace(r.Context(), rider.RiderID, embedding)
-	if errors.Is(err, ErrFaceAlreadyRegistered) {
-		httpx.Fail(w, http.StatusConflict, "FACE_ALREADY_REGISTERED",
+	front, err := normalizeEmbedding(req.Front)
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
+		return
+	}
+	left, err := normalizeEmbedding(req.Left)
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
+		return
+	}
+	right, err := normalizeEmbedding(req.Right)
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
+		return
+	}
+	for _, v := range [][]float32{front, left, right} {
+		if perr := validateEmbeddingPlausibility(v); perr != nil {
+			if lerr := logFaceAttempt(r.Context(), h.repo, rider.RiderID, "REGISTER", "",
+				req.LivenessScore, math.NaN(), "DEGENERATE_VECTOR"); lerr != nil {
+				h.writeErr(w, lerr)
+				return
+			}
+			httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, perr.Error())
+			return
+		}
+	}
+	result, err := h.repo.RegisterFace(r.Context(), rider.RiderID,
+		FacePoseSet{Front: front, Left: left, Right: right}, req.LivenessScore, nonce)
+	switch {
+	case errors.Is(err, ErrFaceAlreadyRegistered):
+		httpx.Fail(w, http.StatusConflict, FaceCodeAlreadyEnrol,
 			"this rider already has a registered face; ask a Super Admin to reset it")
 		return
-	}
-	if err != nil {
+	case errors.Is(err, ErrNonceInvalid):
+		if lerr := logFaceAttempt(r.Context(), h.repo, rider.RiderID, "REGISTER", "",
+			req.LivenessScore, math.NaN(), "NONCE_INVALID"); lerr != nil {
+			h.writeErr(w, lerr)
+			return
+		}
+		httpx.Fail(w, http.StatusForbidden, FaceCodeNonceInvalid,
+			"this challenge has expired or was already used; request a new one")
+		return
+	case errors.Is(err, ErrDegenerateVector):
+		if lerr := logFaceAttempt(r.Context(), h.repo, rider.RiderID, "REGISTER", "",
+			req.LivenessScore, math.NaN(), "DEGENERATE_VECTOR"); lerr != nil {
+			h.writeErr(w, lerr)
+			return
+		}
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
+		return
+	case err != nil:
 		h.writeErr(w, err)
 		return
 	}
 	h.auditEvent(r.Context(), "DELIVERY_FACE_REGISTER", rider.RiderID, nil, map[string]any{
-		"dimensions": len(embedding),
+		"dimensions":      len(front),
+		"duplicateFace":   result.DuplicateFaceFlag,
+		"faceCheckNeeded": result.FaceCheckRequired,
 	})
-	httpx.JSON(w, http.StatusOK, map[string]any{
-		"registered":   true,
-		"registeredAt": registeredAt.UTC().Format(time.RFC3339),
-	})
+	httpx.JSON(w, http.StatusOK, result)
 }
 
-// verifyFace handles POST /delivery/face/verify.
+// verifyFace handles POST /delivery/face/verify. A failed attempt answers only the generic
+// { ok: false, code, retriesRemaining, blockedUntil } shape: the raw similarity is never
+// returned on a failure, so a rider cannot hill-climb a synthetic vector against the gate.
 func (h *Handler) verifyFace(w http.ResponseWriter, r *http.Request) {
 	rider, err := h.currentRider(r.Context())
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
+	if !h.allowFaceAttempt(r.Context(), rider.RiderID) {
+		faceRateLimited(w)
+		return
+	}
 	var req faceEmbeddingRequest
 	if err := httpx.Decode(r, &req); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
-	embedding, err := normalizeEmbedding(req.Embedding)
-	if err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "bad_embedding", err.Error())
+	nonce := strings.TrimSpace(req.Nonce)
+	if nonce == "" {
+		httpx.Fail(w, http.StatusForbidden, FaceCodeNonceInvalid, "a challenge nonce is required")
 		return
 	}
-	similarity, matched, err := h.repo.VerifyFace(r.Context(), rider.RiderID, embedding)
+	embedding, err := normalizeEmbedding(req.Embedding)
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
+		return
+	}
+	if perr := validateEmbeddingPlausibility(embedding); perr != nil {
+		if lerr := logFaceAttempt(r.Context(), h.repo, rider.RiderID, "VERIFY", "",
+			req.LivenessScore, math.NaN(), "DEGENERATE_VECTOR"); lerr != nil {
+			h.writeErr(w, lerr)
+			return
+		}
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, perr.Error())
+		return
+	}
+	result, err := h.repo.VerifyFace(r.Context(), rider.RiderID, embedding,
+		strings.ToUpper(strings.TrimSpace(req.Pose)), req.LivenessScore, nonce)
 	switch {
 	case errors.Is(err, ErrFaceNotRegistered):
-		httpx.Fail(w, http.StatusConflict, "FACE_NOT_REGISTERED",
-			"register a face before verifying")
+		httpx.Fail(w, http.StatusConflict, FaceCodeNotRegistered, "register a face before verifying")
+		return
+	case errors.Is(err, ErrNonceInvalid):
+		if lerr := logFaceAttempt(r.Context(), h.repo, rider.RiderID, "VERIFY", "",
+			req.LivenessScore, math.NaN(), "NONCE_INVALID"); lerr != nil {
+			h.writeErr(w, lerr)
+			return
+		}
+		httpx.Fail(w, http.StatusForbidden, FaceCodeNonceInvalid,
+			"this challenge has expired or was already used; request a new one")
+		return
+	case errors.Is(err, ErrDegenerateVector):
+		if lerr := logFaceAttempt(r.Context(), h.repo, rider.RiderID, "VERIFY", "",
+			req.LivenessScore, math.NaN(), "DEGENERATE_VECTOR"); lerr != nil {
+			h.writeErr(w, lerr)
+			return
+		}
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
 		return
 	case err != nil:
 		h.writeErr(w, err)
 		return
 	}
-	rounded := math.Round(similarity*1000) / 1000
-	if !matched {
-		_, updated, bmErr := h.repo.ApplyBlackmark(r.Context(), BlackmarkInput{
-			RiderID: rider.RiderID,
-			Reason:  BlackmarkFaceMismatch,
-			Note:    "automatic face verification mismatch",
-			ActorID: "system:face-verify",
-		})
-		if bmErr != nil {
-			h.writeErr(w, bmErr)
-			return
+	if !result.Verified {
+		body := map[string]any{
+			"ok":               false,
+			"code":             result.Code,
+			"retriesRemaining": result.RetriesRemaining,
 		}
-		h.auditEvent(r.Context(), "DELIVERY_FACE_MISMATCH", rider.RiderID, nil, map[string]any{
-			"similarity": rounded,
-			"threshold":  FaceMatchThreshold,
+		if result.BlockedUntil != nil {
+			body["blockedUntil"] = result.BlockedUntil.UTC().Format(time.RFC3339)
+		}
+		h.auditEvent(r.Context(), "DELIVERY_FACE_"+result.Code, rider.RiderID, nil, map[string]any{
+			"code": result.Code,
 		})
-		httpx.JSON(w, http.StatusForbidden, map[string]any{
-			"error": map[string]any{
-				"code":    "FACE_MISMATCH",
-				"message": "face did not match the registered rider",
-				"details": map[string]any{"orderBlockedUntil": updated.OrderBlockedUntil},
-			},
-			"similarity":       rounded,
-			"threshold":        FaceMatchThreshold,
-			"orderBlockedUntil": updated.OrderBlockedUntil,
-			"healthScore":       updated.HealthScore,
-		})
+		httpx.JSON(w, http.StatusForbidden, body)
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"verified":    true,
-		"similarity":  rounded,
-		"threshold":   FaceMatchThreshold,
-		"verifiedAt":  time.Now().UTC().Format(time.RFC3339),
+		"ok":               true,
+		"verified":         true,
+		"verifiedAt":       time.Now().UTC().Format(time.RFC3339),
+		"retriesRemaining": result.RetriesRemaining,
+		"similarity":       math.Round(result.Similarity*1000) / 1000,
 	})
 }

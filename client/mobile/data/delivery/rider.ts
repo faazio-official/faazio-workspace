@@ -43,7 +43,7 @@ export const PREVIEW_RIDER: DeliveryPartnerRider = {
   pincode: '621601',
   emergencyContact: '+919000000002',
   vehicleType: 'TWO_WHEELER',
-  maxCapacity: 12,
+  maxCapacity: 3,
   status: 'ACTIVE',
   isAvailable: true,
   currentLoad: 1,

@@ -131,14 +131,45 @@ export function IncomingOfferHost() {
     if (!offer) return;
     setBusy(true);
     try {
-      await gateway.acceptDeliveryOrder(offer.orderId);
+      // 0241: the server owns the between-order face gate. When it answers 403
+      // FACE_CHECK_REQUIRED the rider verifies FIRST and the accept is retried after the gate
+      // clears — the offer is never left accepted-but-unverified behind a face screen.
+      const openGateThenRetry = async () => {
+        if (!deliveryNavigationRef.isReady()) return;
+        const resolved = await resolveFaceGateMode();
+        const mode = resolved.kind === 'gate' ? resolved.mode : 'VERIFY';
+        deliveryNavigationRef.reset({
+          index: 0,
+          routes: [
+            {
+              name: 'FaceGate',
+              params: { mode, origin: 'ORDER_ACCEPT', orderId: offer.orderId },
+            },
+          ],
+        });
+      };
+      try {
+        await gateway.acceptDeliveryOrder(offer.orderId);
+      } catch (acceptErr) {
+        const gated =
+          acceptErr instanceof GatewayHttpError &&
+          acceptErr.status === 403 &&
+          (acceptErr.code === 'FACE_CHECK_REQUIRED' || /FACE_CHECK_REQUIRED/.test(acceptErr.message));
+        if (gated) {
+          setHiddenId(offer.orderId);
+          await openGateThenRetry();
+          return;
+        }
+        throw acceptErr;
+      }
       const rows = await gateway.getActiveDeliveryOrders().catch(() => [] as DeliveryOrder[]);
       if (rows.length > 0) setOrders(rows);
       setHiddenId(offer.orderId);
       if (deliveryNavigationRef.isReady()) {
         // The trip stays locked behind the face gate: verify, then the trip opens. A rider with no
         // enrolled embedding goes straight to registration instead of an unverifiable check.
-        const mode = (await resolveFaceGateMode()) ?? 'VERIFY';
+        const resolved = await resolveFaceGateMode();
+        const mode = resolved.kind === 'gate' ? resolved.mode : 'VERIFY';
         deliveryNavigationRef.reset({
           index: 0,
           routes: [
