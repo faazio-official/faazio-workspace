@@ -338,7 +338,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { ...CT_TYPE.micro, fontSize: ms(9), lineHeight: ms(11), color: COCKPIT.onBrand },
+  badgeText: { ...CT_TYPE.micro, color: COCKPIT.onBrand },
   avatar: {
     width: ms(34),
     height: ms(34),

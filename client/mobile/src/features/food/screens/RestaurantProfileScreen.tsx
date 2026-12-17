@@ -687,7 +687,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 8,
   },
-  ratingText: { color: '#fff', fontSize: ms(11), fontWeight: 'bold', marginRight: 2 },
+  ratingText: { color: '#fff', fontSize: ms(11), fontWeight: '600', marginRight: 2 },
   storeDetails: { flex: 1 },
   storeNameRow: { flexDirection: 'row', alignItems: 'center' },
   storeName: { fontSize: ms(20), fontWeight: 'bold', color: foodTheme.textPrimary },
@@ -817,7 +817,7 @@ const styles = StyleSheet.create({
   },
   menuSectionTitle: {
     fontSize: ms(15),
-    fontWeight: '800',
+    fontWeight: '600',
     color: foodTheme.textPrimary,
     letterSpacing: 0.2,
   },
@@ -860,7 +860,7 @@ const styles = StyleSheet.create({
   },
   disclaimerTitle: {
     fontSize: ms(15),
-    fontWeight: '700',
+    fontWeight: '600',
     color: foodTheme.textPrimary,
     marginBottom: 6,
   },
@@ -871,7 +871,7 @@ const styles = StyleSheet.create({
   sellerName: {
     marginTop: vs(16),
     fontSize: ms(14),
-    fontWeight: '700',
+    fontWeight: '600',
     color: foodTheme.textPrimary,
   },
   sellerAddress: {

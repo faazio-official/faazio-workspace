@@ -80,7 +80,7 @@ const styles = StyleSheet.create({
     lineHeight: ms(15),
   },
   subtitle: {
-    fontSize: ms(9.5),
+    fontSize: ms(11),
     fontWeight: '500',
     color: PHARMA_GREY,
     marginTop: vs(3),
@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
     marginTop: vs(8),
   },
   readText: {
-    fontSize: ms(10),
+    fontSize: ms(11),
     fontWeight: '700',
     color: PHARMA_TEAL,
   },

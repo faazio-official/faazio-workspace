@@ -463,7 +463,7 @@ const styles = StyleSheet.create({
   gigTitle: { ...CT_TYPE.strong, color: COCKPIT.ink },
   livePill: { flexDirection: 'row', alignItems: 'center', gap: hs(5) },
   liveDot: { width: ms(6), height: ms(6), borderRadius: ms(3) },
-  liveText: { ...CT_TYPE.micro, fontSize: ms(9), color: COCKPIT.inkMuted },
+  liveText: { ...CT_TYPE.micro, color: COCKPIT.inkMuted },
   gigCountRow: { flexDirection: 'row', alignItems: 'baseline', gap: hs(6), marginTop: vs(12) },
   gigCount: { ...CT_TYPE.hero, fontSize: ms(28), color: COCKPIT.ink },
   gigCountTarget: { ...CT_TYPE.strong, color: COCKPIT.inkMuted },
@@ -505,7 +505,7 @@ const styles = StyleSheet.create({
   },
   kpiValue: { ...CT_TYPE.hero, fontSize: ms(22), color: COCKPIT.ink },
   kpiLabel: { ...CT_TYPE.micro, color: COCKPIT.inkMuted, marginTop: vs(4) },
-  kpiHint: { ...CT_TYPE.micro, fontSize: ms(9), color: COCKPIT.inkSubtle, marginTop: vs(1) },
+  kpiHint: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle, marginTop: vs(1) },
 
   segment: { flexDirection: 'row', backgroundColor: COCKPIT.canvas, borderRadius: CT_RADIUS.pill, padding: ms(3) },
   segmentBtn: { paddingHorizontal: hs(14), paddingVertical: vs(5), borderRadius: CT_RADIUS.pill },
@@ -529,7 +529,7 @@ const styles = StyleSheet.create({
   zoneCard: { flexDirection: 'row', alignItems: 'center', gap: hs(12), backgroundColor: COCKPIT.card, borderRadius: CT_RADIUS.lg, borderWidth: 1, borderColor: COCKPIT.border, padding: hs(14), ...CT_SHADOW.card },
   zoneIcon: { width: ms(38), height: ms(38), borderRadius: ms(19), backgroundColor: COCKPIT.brandSoft, alignItems: 'center', justifyContent: 'center' },
   zoneBody: { flex: 1 },
-  zoneKicker: { ...CT_TYPE.micro, fontSize: ms(9), color: COCKPIT.inkSubtle },
+  zoneKicker: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle },
   zoneName: { ...CT_TYPE.strong, color: COCKPIT.ink, marginTop: vs(2) },
 
   listTabs: { flexDirection: 'row', gap: hs(18) },
@@ -559,7 +559,7 @@ const styles = StyleSheet.create({
   historyTitle: { ...CT_TYPE.label, color: COCKPIT.ink },
   historyMeta: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle, marginTop: vs(2) },
   // Customer tips are shown wherever money is shown: offer, active trip, history, Pocket.
-  orderTip: { ...CT_TYPE.micro, color: COCKPIT.successStrong, fontWeight: '700', marginTop: vs(2) },
+  orderTip: { ...CT_TYPE.micro, color: COCKPIT.successStrong, marginTop: vs(2) },
   historyTip: { ...CT_TYPE.micro, color: COCKPIT.successStrong, fontWeight: '600', marginTop: vs(1) },
   historyAmount: { ...CT_TYPE.strong, color: COCKPIT.ink },
 

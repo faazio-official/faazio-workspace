@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
   },
   tipTitle: {
     fontSize: ms(13),
-    fontWeight: '700',
+    fontWeight: '600',
     color: BRAND.ink,
   },
   tipRow: {

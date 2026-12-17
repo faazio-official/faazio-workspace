@@ -228,8 +228,8 @@ const styles = StyleSheet.create({
     paddingVertical: vs(2),
   },
   soldOutText: {
-    fontSize: ms(9),
-    fontWeight: '700',
+    fontSize: ms(11),
+    fontWeight: '600',
     color: foodTheme.white,
   },
   addSlot: {
@@ -249,14 +249,14 @@ const styles = StyleSheet.create({
     marginBottom: vs(2),
   },
   mrp: {
-    fontSize: ms(10.5),
+    fontSize: ms(11),
     fontWeight: '500',
     color: foodTheme.textMuted,
     textDecorationLine: 'line-through',
   },
   price: {
     fontSize: ms(13),
-    fontWeight: '700',
+    fontWeight: '600',
     color: PRICE_COLOR,
   },
   discountPill: {
@@ -266,13 +266,13 @@ const styles = StyleSheet.create({
     paddingVertical: vs(1),
   },
   discountText: {
-    fontSize: ms(9),
-    fontWeight: '800',
+    fontSize: ms(11),
+    fontWeight: '600',
     color: foodTheme.primaryDeep,
   },
   name: {
     fontSize: ms(12),
-    fontWeight: '700',
+    fontWeight: '600',
     color: foodTheme.textPrimary,
     lineHeight: ms(16),
     minHeight: ms(32),

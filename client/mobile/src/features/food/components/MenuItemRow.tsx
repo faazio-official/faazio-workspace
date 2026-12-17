@@ -162,7 +162,7 @@ const styles = StyleSheet.create({
     paddingVertical: vs(1),
     borderRadius: 5,
     backgroundColor: 'rgba(17,24,39,0.06)',
-    fontSize: ms(10),
+    fontSize: ms(11),
     fontWeight: '600',
     color: '#374151',
   },
@@ -176,8 +176,8 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     borderRadius: 5,
     backgroundColor: 'rgba(17,24,39,0.08)',
-    fontSize: ms(10),
-    fontWeight: '700',
+    fontSize: ms(11),
+    fontWeight: '600',
     color: '#374151',
   },
   listMrp: {
@@ -200,6 +200,6 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     backgroundColor: 'rgba(17,24,39,0.82)',
   },
-  soldOutText: { fontSize: ms(9), fontWeight: '700', color: '#FFFFFF' },
+  soldOutText: { fontSize: ms(11), fontWeight: '600', color: '#FFFFFF' },
   addControl: { marginTop: -14 },
 });

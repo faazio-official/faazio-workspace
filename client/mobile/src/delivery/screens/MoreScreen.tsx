@@ -591,7 +591,7 @@ const styles = StyleSheet.create({
   dayChip: { flex: 1, alignItems: 'center', paddingVertical: vs(8), borderRadius: CT_RADIUS.md, backgroundColor: COCKPIT.canvas },
   dayChipOn: { backgroundColor: COCKPIT.brand },
   dayChipLabel: { ...CT_TYPE.micro, color: COCKPIT.ink },
-  dayChipDate: { ...CT_TYPE.micro, fontSize: ms(8), color: COCKPIT.inkSubtle, marginTop: vs(2) },
+  dayChipDate: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle, marginTop: vs(2) },
   dayChipLabelOn: { color: COCKPIT.onBrand },
   slotList: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COCKPIT.border },
   slotRow: { flexDirection: 'row', alignItems: 'center', gap: hs(10), paddingHorizontal: hs(14), paddingVertical: vs(11), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COCKPIT.border },
@@ -612,7 +612,7 @@ const styles = StyleSheet.create({
   tier: { flex: 1, alignItems: 'center', gap: vs(4) },
   tierReward: { backgroundColor: COCKPIT.brandSoft, borderRadius: CT_RADIUS.sm, paddingVertical: vs(5), width: '100%', alignItems: 'center' },
   tierRewardText: { ...CT_TYPE.micro, color: COCKPIT.brand },
-  tierTrips: { ...CT_TYPE.micro, fontSize: ms(9), color: COCKPIT.inkMuted },
+  tierTrips: { ...CT_TYPE.micro, color: COCKPIT.inkMuted },
 
   row: { flexDirection: 'row', alignItems: 'center', gap: hs(10), paddingHorizontal: hs(14), paddingVertical: vs(14), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COCKPIT.border },
   rowIcon: { width: ms(30), height: ms(30), borderRadius: ms(15), backgroundColor: COCKPIT.canvas, alignItems: 'center', justifyContent: 'center' },

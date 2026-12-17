@@ -121,7 +121,7 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     paddingBottom: vs(12),
   },
-  title: { fontSize: ms(18), fontWeight: '800', color: foodTheme.textPrimary },
+  title: { fontSize: ms(18), fontWeight: '600', color: foodTheme.textPrimary },
   closeButton: {
     width: vs(36),
     height: vs(36),

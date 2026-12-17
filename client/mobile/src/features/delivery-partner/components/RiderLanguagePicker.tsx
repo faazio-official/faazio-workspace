@@ -1,8 +1,9 @@
 import React from 'react';
-import { StyleSheet } from 'react-native';
-import AppText from '@/components/AppText';
+import { Check } from 'lucide-react-native';
 import { DPListRow, DPSectionCard } from '@/components/shared/dp';
 import { LANGUAGES } from '@/lib/languages';
+import { DELIVERY } from '@/theme/deliveryTokens';
+import { ms } from '@/utils/responsive';
 import { useRiderLanguageStore } from '@/state/riderLanguageStore';
 
 /**
@@ -28,7 +29,7 @@ export function RiderLanguagePicker() {
             title={option.id === 'en' ? option.native : `${option.native} (${option.english})`}
             subtitle={selected ? 'Selected' : undefined}
             right={
-              selected ? <AppText style={styles.check}>✓</AppText> : undefined
+              selected ? <Check size={ms(16)} color={DELIVERY.brand} strokeWidth={2.6} /> : undefined
             }
             onPress={() => setLanguage(option.id)}
             accessibilityLabel={`Rider app language: ${option.english}`}
@@ -38,9 +39,5 @@ export function RiderLanguagePicker() {
     </DPSectionCard>
   );
 }
-
-const styles = StyleSheet.create({
-  check: { fontWeight: '600' },
-});
 
 export default RiderLanguagePicker;

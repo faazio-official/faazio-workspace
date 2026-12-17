@@ -196,7 +196,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: ms(16),
-    fontWeight: '800',
+    fontWeight: '600',
     color: neutral.ink,
     marginBottom: SPACE.ITEM,
   },

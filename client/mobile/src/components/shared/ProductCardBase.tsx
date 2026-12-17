@@ -380,7 +380,7 @@ const styles = StyleSheet.create({
     paddingVertical: vs(2),
   },
   imageUnitPillLifted: { bottom: vs(26) },
-  imageUnitText: { fontSize: ms(10), fontWeight: '600', color: neutral.inkMuted },
+  imageUnitText: { fontSize: ms(11), fontWeight: '600', color: neutral.inkMuted },
   /**
    * Add/stepper straddling the image's bottom-right edge. Positioning only: the control paints the
    * blue fill edge to edge, so any backing plate here would show as a pale rim around the pill.
@@ -410,11 +410,11 @@ const styles = StyleSheet.create({
   bodyOverlay: { paddingTop: ms(12) },
   gridPriceRow: { flexDirection: 'column', alignItems: 'flex-start', marginBottom: vs(2) },
   etaRow: { flexDirection: 'row', alignItems: 'center', gap: hs(3), marginTop: vs(3) },
-  etaText: { fontSize: ms(10), fontWeight: '500', color: neutral.inkMuted },
+  etaText: { fontSize: ms(11), fontWeight: '500', color: neutral.inkMuted },
   gridRatingRow: { flexDirection: 'row', alignItems: 'center', marginTop: vs(2) },
   ratingRow: { flexDirection: 'row', alignItems: 'center', marginBottom: vs(2) },
   ratingText: { fontSize: ms(11), fontWeight: '500', color: '#64748b', marginLeft: hs(3) },
-  name: { fontSize: ms(12), fontWeight: '700', color: neutral.ink, lineHeight: ms(16), minHeight: ms(32) },
+  name: { fontSize: ms(12), fontWeight: '600', color: neutral.ink, lineHeight: ms(16), minHeight: ms(32) },
   nameSingleLine: { minHeight: 0 },
   desc: { fontSize: ms(11), fontWeight: '400', color: '#94a3b8', marginTop: vs(2) },
   subtitle: { fontSize: ms(11), fontWeight: '400', color: neutral.inkMuted, marginTop: vs(1) },
@@ -422,5 +422,5 @@ const styles = StyleSheet.create({
   price: { fontSize: ms(13), fontWeight: '600', flexShrink: 1 },
   priceCompact: { fontSize: ms(12), fontWeight: '600', color: PRICE_COLOR },
   priceStack: { flexShrink: 1, alignItems: 'flex-start' },
-  originalPrice: { fontSize: ms(10.5), fontWeight: '400', color: '#94a3b8', textDecorationLine: 'line-through', marginBottom: vs(1) },
+  originalPrice: { fontSize: ms(11), fontWeight: '400', color: '#94a3b8', textDecorationLine: 'line-through', marginBottom: vs(1) },
 });

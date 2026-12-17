@@ -308,7 +308,7 @@ const styles = StyleSheet.create({
 
   chart: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', paddingHorizontal: hs(10), paddingBottom: vs(12) },
   barColumn: { flex: 1, alignItems: 'center', gap: vs(4) },
-  barValue: { ...CT_TYPE.micro, fontSize: ms(8), color: COCKPIT.inkSubtle, ...NUMERAL },
+  barValue: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle, ...NUMERAL },
   barValueOn: { color: COCKPIT.brand },
   barTrack: { height: ms(96), justifyContent: 'flex-end', width: '60%' },
   bar: { width: '100%', borderRadius: ms(5), backgroundColor: COCKPIT.brandSoft },
