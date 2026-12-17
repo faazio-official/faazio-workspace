@@ -157,12 +157,12 @@ function humanizeKey(key: string): string {
  * wins over humanising; a completely unknown key is spaced and sentence-cased instead.
  */
 export function humanLabel(
-  map: Record<string, string>,
+  map: object,
   key: string | null | undefined,
   fallback?: string,
 ): string {
   if (!key) return fallback ?? "";
-  const label = map[key];
+  const label = (map as Record<string, string | undefined>)[key];
   if (label) return label;
   if (fallback) return fallback;
   return humanizeKey(key);

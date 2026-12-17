@@ -378,9 +378,9 @@ function User360Panel({ userId }: { userId: string }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-2 rounded-lg border border-border p-3">
           <p className="text-[12px] font-medium">Payment split</p>
-          <Bar label={PAYMENT_MODE_LABEL.UPI} value={data.payments.upiPaisa} total={totalPay} />
-          <Bar label={PAYMENT_MODE_LABEL.COD_CASH} value={data.payments.codCashPaisa} total={totalPay} />
-          <Bar label={PAYMENT_MODE_LABEL.COD_UPI} value={data.payments.codUpiPaisa} total={totalPay} />
+          <Bar label={humanLabel(PAYMENT_MODE_LABEL, "UPI")} value={data.payments.upiPaisa} total={totalPay} />
+          <Bar label={humanLabel(PAYMENT_MODE_LABEL, "COD_CASH")} value={data.payments.codCashPaisa} total={totalPay} />
+          <Bar label={humanLabel(PAYMENT_MODE_LABEL, "COD_UPI")} value={data.payments.codUpiPaisa} total={totalPay} />
         </div>
         <div className="space-y-2 rounded-lg border border-border p-3">
           <p className="text-[12px] font-medium">Where they order</p>

@@ -138,13 +138,7 @@ create index if not exists delivery_boys_zone_idx
 create index if not exists rider_slot_bookings_zone_idx
   on delivery.rider_slot_bookings (zone_id) where zone_id is not null;
 
--- Backfill existing rows from their district's seeded zone when the zone_code matches.
-update delivery.delivery_orders d
-   set zone_id = z.zone_id, zone_boundary_version = z.boundary_version
-  from delivery.zones z
- where d.zone_id is null
-   and z.zone_code = d.zone_code;
-
+-- Backfill riders from the zone whose code matches their hub_zone or district_code.
 update delivery.delivery_boys b
    set zone_id = z.zone_id, zone_boundary_version = z.boundary_version
   from delivery.zones z

@@ -16,7 +16,7 @@ import {
   useVelocity,
 } from "@/lib/api/hooks";
 import { districtName } from "@/lib/api/reference";
-import { PAYMENT_MODE_LABEL } from "@/lib/labels";
+import { humanLabel, PAYMENT_MODE_LABEL } from "@/lib/labels";
 import { SECTOR_LABELS } from "@/lib/sector";
 
 const VERTICAL_TONE: Record<string, string> = {
@@ -215,21 +215,21 @@ function SuperDashboard() {
         <SectionCard title="Payments" description="Paid online, cash and COD via UPI tracked apart" className="lg:col-span-2">
           <div className="space-y-3">
             <SplitBar
-              label={PAYMENT_MODE_LABEL.UPI}
+              label={humanLabel(PAYMENT_MODE_LABEL, "UPI")}
               value={money?.onlinePaisa ?? 0}
               total={collectionTotal}
               count={money?.onlineOrders ?? 0}
               tone="var(--color-primary, #0E7C5B)"
             />
             <SplitBar
-              label={PAYMENT_MODE_LABEL.COD_CASH}
+              label={humanLabel(PAYMENT_MODE_LABEL, "COD_CASH")}
               value={money?.codCashPaisa ?? 0}
               total={collectionTotal}
               count={money?.codCashOrders ?? 0}
               tone="var(--color-warning, #B4690E)"
             />
             <SplitBar
-              label={PAYMENT_MODE_LABEL.COD_UPI}
+              label={humanLabel(PAYMENT_MODE_LABEL, "COD_UPI")}
               value={money?.codUpiPaisa ?? 0}
               total={collectionTotal}
               count={money?.codUpiOrders ?? 0}

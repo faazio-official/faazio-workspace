@@ -25,7 +25,7 @@ func TestNormalizeCellsDeduplicates(t *testing.T) {
 
 func TestConnectedCellsDetectsDisconnectedIsland(t *testing.T) {
 	// Two cells on the same ring plus one far away: the island must be rejected.
-	center, err := h3.LatLngToCell(h3.NewLatLng(h3.NewLatLng(9.9252, 78.1198)), 7)
+	center, err := h3.LatLngToCell(h3.NewLatLng(9.9252, 78.1198), 7)
 	if err != nil {
 		t.Fatal(err)
 	}

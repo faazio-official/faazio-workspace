@@ -323,7 +323,7 @@ function SuperOrders() {
                   <TableCell className="num text-right">{order.itemsCount}</TableCell>
                   <TableCell className="num text-right">{formatINR(order.amountPaisa)}</TableCell>
                   <TableCell className="text-[12px]">
-                    {PAYMENT_MODE_LABEL[order.paymentMode] ?? "—"}
+                    {order.paymentMode ? (PAYMENT_MODE_LABEL[order.paymentMode] ?? "—") : "—"}
                   </TableCell>
                   <TableCell className="num text-right text-[12px]">
                     {order.tipPaisa ? formatINR(order.tipPaisa) : "—"}
