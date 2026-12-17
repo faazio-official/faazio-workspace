@@ -4316,3 +4316,8 @@ The order of the rule is pause → hours override → store window → item slot
 - `delivery.rider_referrals`: one row per referred rider (`referral_id`, `referrer_rider_id`, `referred_rider_id`, `code`, `status`, `qualified_at`, `reward_paisa`).
 - `delivery.rider_health_events`: audit log for every health delta (blackmark, revocation, admin adjustment, completion bonus).
 - `cmd/dbcheck` probes assert all of the above columns, tables and indexes exist.
+
+## Delivery lunch break + override penalty (`0242_delivery_lunch_break_override_penalty.sql`)
+
+- `delivery.payout_settings` adds `lunch_break_hour` (smallint, default 13, 0–23; that IST hour is omitted from the slot grid and rejected on booking) and `override_penalty_paisa` (int, default 10000 = −₹100).
+- `delivery.rider_penalties`: `penalty_id`, `rider_id`, `blackmark_id`, `order_id`, `reason`, `paisa` (> 0), `status` (`OPEN`/`WAIVED`), `created_by`, `created_at`. An admin `OVERRIDE_ABUSE` blackmark records a penalty row for `override_penalty_paisa`.

@@ -35,11 +35,13 @@ func readPayoutSettings(ctx context.Context, q payoutQuerier) (PayoutSettings, e
 	err := q.QueryRow(ctx, `
 		select base_rate_paisa, base_distance_km::float8, per_extra_km_paisa,
 		       night_surge_paisa, weather_surge_paisa, festival_surge_paisa,
-		       slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours
+		       slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours,
+		       lunch_break_hour, override_penalty_paisa
 		  from delivery.payout_settings where id = 1`).
 		Scan(&s.BaseRatePaisa, &s.BaseDistanceKm, &s.PerExtraKmPaisa,
 			&s.NightSurgePaisa, &s.WeatherSurgePaisa, &s.FestivalSurgePaisa,
-			&s.SlotCapacity, &s.SlotHourlyMinPaisa, &s.SlotHourlyMaxPaisa, &s.SlotPeakHours)
+			&s.SlotCapacity, &s.SlotHourlyMinPaisa, &s.SlotHourlyMaxPaisa, &s.SlotPeakHours,
+			&s.LunchBreakHour, &s.OverridePenaltyPaisa)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return DefaultPayoutSettings(), nil
@@ -425,8 +427,9 @@ func (r *Repo) UpdatePayoutSettings(ctx context.Context, s PayoutSettings, actor
 		insert into delivery.payout_settings
 		  (id, base_rate_paisa, base_distance_km, per_extra_km_paisa,
 		   night_surge_paisa, weather_surge_paisa, festival_surge_paisa,
-		   slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours, updated_by)
-		values (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		   slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours,
+		   lunch_break_hour, override_penalty_paisa, updated_by)
+		values (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		on conflict (id) do update
 		  set base_rate_paisa = excluded.base_rate_paisa,
 		      base_distance_km = excluded.base_distance_km,
@@ -438,11 +441,14 @@ func (r *Repo) UpdatePayoutSettings(ctx context.Context, s PayoutSettings, actor
 		      slot_hourly_min_paisa = excluded.slot_hourly_min_paisa,
 		      slot_hourly_max_paisa = excluded.slot_hourly_max_paisa,
 		      slot_peak_hours = excluded.slot_peak_hours,
+		      lunch_break_hour = excluded.lunch_break_hour,
+		      override_penalty_paisa = excluded.override_penalty_paisa,
 		      updated_by = excluded.updated_by,
 		      updated_at = now()`,
 		s.BaseRatePaisa, s.BaseDistanceKm, s.PerExtraKmPaisa,
 		s.NightSurgePaisa, s.WeatherSurgePaisa, s.FestivalSurgePaisa,
-		s.SlotCapacity, s.SlotHourlyMinPaisa, s.SlotHourlyMaxPaisa, s.SlotPeakHours, actorID)
+		s.SlotCapacity, s.SlotHourlyMinPaisa, s.SlotHourlyMaxPaisa, s.SlotPeakHours,
+		s.LunchBreakHour, s.OverridePenaltyPaisa, actorID)
 	return err
 }
 
