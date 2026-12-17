@@ -78,6 +78,8 @@ interface ComponentHelpProps {
   side?: "top" | "right" | "bottom" | "left" | undefined;
   label?: string | undefined;
   className?: string | undefined;
+  /** Compact mode: one-line summary plus an optional official-code pill. */
+  compact?: boolean | undefined;
 }
 
 /**
@@ -93,6 +95,7 @@ export function ComponentHelp({
   side,
   label,
   className,
+  compact = false,
 }: ComponentHelpProps) {
   const pathname = usePathname();
   const session = useSession();
@@ -109,7 +112,19 @@ export function ComponentHelp({
       label={label ?? "What is this?"}
       {...(className ? { className } : {})}
     >
-      <ComponentHelpBody hint={hint} />
+      {compact ? (
+        <div className="space-y-1">
+          <p>{hint.what}</p>
+          {hint.officialCode ? (
+            <span className="inline-flex rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-ink-foreground">
+              {hint.officialCode}
+            </span>
+          ) : null}
+          <AppChips app={hint.app} />
+        </div>
+      ) : (
+        <ComponentHelpBody hint={hint} />
+      )}
     </InfoHint>
   );
 }

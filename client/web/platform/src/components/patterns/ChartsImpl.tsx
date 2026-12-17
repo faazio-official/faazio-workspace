@@ -95,7 +95,7 @@ export function GmvTrend({
           <Tooltip
             {...tooltipStyle()}
             formatter={(value: number, name) =>
-              name === "gmvPaisa" ? [formatINR(value), "GMV"] : [formatNumber(value), "Orders"]
+              name === "gmvPaisa" ? [formatINR(value), "Sales"] : [formatNumber(value), "Orders"]
             }
           />
           <Area
@@ -114,7 +114,7 @@ export function GmvTrend({
   );
 }
 
-/** Secondary trend: a quiet neutral line so the GMV chart clearly leads. */
+/** Secondary trend: a quiet neutral line so the Sales chart clearly leads. */
 export function OrdersTrend({
   data,
   height = 240,

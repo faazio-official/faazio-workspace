@@ -29,6 +29,7 @@ import {
   useProducts,
 } from "@/lib/api/hooks";
 import { cn } from "@/lib/utils";
+import { SECTOR_LABELS } from "@/lib/sector";
 
 /** One editable CPC row. Local draft, saved explicitly so a half-typed number never hits the DB. */
 function RateRow({ rate, onSaved }: { rate: AdRate; onSaved: () => Promise<unknown> }) {
@@ -53,14 +54,17 @@ function RateRow({ rate, onSaved }: { rate: AdRate; onSaved: () => Promise<unkno
   return (
     <TableRow className="h-12">
       <TableCell className="font-medium">{rate.placement}</TableCell>
-      <TableCell className="num text-xs text-muted-foreground">{rate.sector || "Default"}</TableCell>
+      <TableCell className="num text-xs text-muted-foreground">
+        {rate.sector ? (SECTOR_LABELS[rate.sector as keyof typeof SECTOR_LABELS] ?? rate.sector) : "Default"}
+      </TableCell>
       <TableCell className="text-right">
         <input
           type="number"
           value={cpc}
           onChange={(e) => setCpc(e.target.value)}
           className="w-20 rounded-lg border border-border bg-card px-2 py-1 text-right text-sm"
-          aria-label={`CPC for ${rate.placement} ${rate.sector || "default"}`}
+          aria-label={`Cost per click for ${rate.placement} ${rate.sector || "default"}`}
+          title="CPC"
         />
       </TableCell>
       <TableCell className="text-right">
@@ -101,8 +105,8 @@ function SuperAds() {
       />
 
       <SectionCard
-        title="CPC rate card"
-        description="Per-click rate by vertical."
+        title="Cost per click"
+        description="Per-click rate by app."
         actions={
           <Button variant="outline" size="sm" onClick={() => setRateOpen((v) => !v)}>
             <ChevronDown className={cn("h-4 w-4 transition-transform", rateOpen && "rotate-180")} />
@@ -113,14 +117,14 @@ function SuperAds() {
           <DataShell
             loading={rates.loading && (rates.data ?? []).length === 0}
             isEmpty={(rates.data ?? []).length === 0}
-            empty={<EmptyState title="No rates" description="The seed migration creates three rows." />}
+            empty={<EmptyState title="No rates" description="Add a cost-per-click rate to start billing." />}
           >
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Placement</TableHead>
-                  <TableHead>Vertical</TableHead>
-                  <TableHead className="text-right">CPC (₹)</TableHead>
+                  <TableHead>App</TableHead>
+                  <TableHead className="text-right" title="CPC">Cost per click (₹)</TableHead>
                   <TableHead className="text-right">Action</TableHead>
                 </TableRow>
               </TableHeader>
@@ -139,7 +143,7 @@ function SuperAds() {
               );
               return (
                 <span key={sector} className="rounded-lg border border-border px-2 py-1 text-[11px] font-semibold">
-                  {sector} · {formatINR(row?.cpcPaisa ?? 0)}
+                  {SECTOR_LABELS[sector as keyof typeof SECTOR_LABELS] ?? sector} · {formatINR(row?.cpcPaisa ?? 0)}
                 </span>
               );
             })}
@@ -153,7 +157,7 @@ function SuperAds() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search seller by shop, owner, phone, or email…"
+            placeholder="Search shop, owner, phone, or email…"
             className="w-full bg-transparent text-sm outline-none"
           />
         </div>

@@ -25,6 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
+import { humanLabel } from "@/lib/labels";
 import {
   approveSellerDetailChangeRequest,
   fetchAdminSellerDetailChangeRequests,
@@ -79,7 +80,7 @@ function DiffPills({ request }: { request: SellerDetailChangeRequest }) {
       .filter(([key]) => !HIDDEN_FIELDS.has(key))
       .map(([key, value]) => ({
         key,
-        label: FIELD_LABEL[key] ?? key,
+        label: humanLabel(FIELD_LABEL, key),
         from: valueText(current[key]),
         to: valueText(value),
       }));
@@ -219,7 +220,7 @@ export function SellerChangeRequestsBoard() {
                     ) : null}
                   </TableCell>
                   <TableCell className="text-[12px]">
-                    {CHANGE_LABEL[row.requestType] ?? row.requestType}
+                    {humanLabel(CHANGE_LABEL, row.requestType)}
                   </TableCell>
                   <TableCell className="max-w-[26rem]">
                     <DiffPills request={row} />
@@ -279,7 +280,7 @@ export function SellerChangeRequestsBoard() {
             <DialogTitle>Reject this change request?</DialogTitle>
             <DialogDescription>
               {rejecting
-                ? `${CHANGE_LABEL[rejecting.requestType] ?? rejecting.requestType} for ${rejecting.shopName || rejecting.sellerId}. The live value stays exactly as it is.`
+                ? `${humanLabel(CHANGE_LABEL, rejecting.requestType)} for ${rejecting.shopName || rejecting.sellerId}. The live value stays exactly as it is.`
                 : ""}
             </DialogDescription>
           </DialogHeader>

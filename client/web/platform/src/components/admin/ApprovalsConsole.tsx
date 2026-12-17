@@ -2,9 +2,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Check, Loader2, RefreshCw, ShieldQuestion, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StatusPill } from "@/components/patterns/Pills";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError } from "@/lib/api/http";
 import {
@@ -12,12 +12,6 @@ import {
   listApprovals,
   type ApprovalRequest,
 } from "@/lib/api/hierarchy";
-
-const STATUS_TONE: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
-  pending: "default",
-  approved: "secondary",
-  rejected: "destructive",
-};
 
 function errorText(err: unknown): string {
   if (err instanceof ApiError) return err.message || err.code;
@@ -136,9 +130,7 @@ export function ApprovalsConsole() {
         {rows.map((row) => (
           <li key={row.approvalId} className="rounded-lg border border-border bg-card px-3.5 py-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={STATUS_TONE[row.status] ?? "outline"} className="font-normal capitalize">
-                {row.status}
-              </Badge>
+              <StatusPill status={row.status} />
               <span className="text-[12px] text-muted-foreground">{row.capability}</span>
               <time className="ml-auto text-[11px] text-muted-foreground">
                 {new Date(row.createdAt).toLocaleString()}

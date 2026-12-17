@@ -47,11 +47,18 @@ func build() map[string]string {
 	add("appConfig.manage", "PUT /admin/app-config/{key}", "DELETE /admin/app-config/{key}",
 		"PUT /admin/legal/{slug}")
 
-	add("districts.read", "GET /admin/districts", "GET /admin/districts/trash")
+	add("districts.read", "GET /admin/districts", "GET /admin/districts/trash",
+		// 0246 H3 zones console: read-only zone list, inspector and unserved demand.
+		"GET /admin/zones", "GET /admin/zones/{zoneId}", "GET /admin/zones/unserved-hotspots")
 	add("districts.manage",
 		"POST /admin/districts", "PUT /admin/districts/{code}", "DELETE /admin/districts/{code}",
 		"DELETE /admin/districts/{code}/permanent", "POST /admin/districts/{code}/restore",
-		"PATCH /admin/districts/{code}/toggle", "GET /admin/district-verticals/views")
+		"PATCH /admin/districts/{code}/toggle", "GET /admin/district-verticals/views",
+		// 0246 H3 zones console: every zone mutation is district-scoped in the handler.
+		"POST /admin/zones", "PUT /admin/zones/{zoneId}/boundary",
+		"POST /admin/zones/{zoneId}/split", "POST /admin/zones/merge",
+		"POST /admin/zones/{zoneId}/rollback/{version}",
+		"PATCH /admin/zones/{zoneId}/status", "PATCH /admin/zones/{zoneId}/controls")
 
 	add("districtAdmins.read", "GET /district-admins")
 	add("districtAdmins.manage",

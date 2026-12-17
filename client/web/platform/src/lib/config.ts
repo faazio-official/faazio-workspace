@@ -8,6 +8,11 @@ const env = {
   /** Public legal pages shown on the sign-in screen. */
   termsUrl: process.env["NEXT_PUBLIC_TERMS_URL"]?.trim() ?? "",
   privacyUrl: process.env["NEXT_PUBLIC_PRIVACY_URL"]?.trim() ?? "",
+  /** Cloudflare R2 byte-range vector tiles for the India base map (`.pmtiles`). */
+  indiaPmtilesUrl: process.env["NEXT_PUBLIC_INDIA_PMTILES_URL"]?.trim() ?? "",
+  /** Optional official India national/state boundary GeoJSON overlay. */
+  indiaBoundaryGeojsonUrl:
+    process.env["NEXT_PUBLIC_INDIA_BOUNDARY_GEOJSON_URL"]?.trim() ?? "",
 };
 
 /** Firebase Web project for phone OTP + Cloud Messaging web push (see .env.example). */

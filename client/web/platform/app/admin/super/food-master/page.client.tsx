@@ -132,15 +132,6 @@ export default function FoodMasterPage() {
             }}
           />
         ))}
-        {/* FOOD vertical forensic report (read-only reference, §1–§4 of the audit) */}
-        <a
-          href="/docs/food-vertical-forensics.md"
-          target="_blank"
-          rel="noreferrer"
-          className="ml-auto rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold text-info hover:bg-muted"
-        >
-          Architecture report
-        </a>
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}

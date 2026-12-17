@@ -34,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDate, formatINR } from "@/lib/format";
+import { ITEM_REVIEW_TABS } from "@/lib/labels";
 import { setMenuStatus } from "@/lib/api";
 import { useAdminMenuQueue } from "@/lib/api/hooks";
 import { resolveImage } from "@/lib/media/productImages";
@@ -42,14 +43,10 @@ import type { MenuItemRecord } from "@/data/types";
 
 type Tab = "PENDING_REVIEW" | "CHANGES_REQUESTED" | "ACTIVE" | "REJECTED" | "DELISTED" | "ALL";
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "PENDING_REVIEW", label: "Pending review" },
-  { id: "CHANGES_REQUESTED", label: "Changes requested" },
-  { id: "ACTIVE", label: "Live" },
-  { id: "REJECTED", label: "Rejected" },
-  { id: "DELISTED", label: "Delisted" },
-  { id: "ALL", label: "All" },
-];
+const TABS = ITEM_REVIEW_TABS.filter((tab) => tab.id !== "TRASH") as {
+  id: Tab;
+  label: string;
+}[];
 
 type NoteStatus = "CHANGES_REQUESTED" | "REJECTED" | "DELISTED";
 

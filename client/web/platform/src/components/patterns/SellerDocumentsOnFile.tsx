@@ -48,7 +48,7 @@ export function SellerDocumentsOnFile({
         <ComponentHelp id="doc-row" label="About KYC documents" />
       </div>
       <p className="text-[12px] text-muted-foreground">
-        Passbook is mandatory; FSSAI, shop-registration and drug licences are verified during review.
+        Passbook required; FSSAI and licences verified in review.
       </p>
       {docs.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">No documents uploaded yet.</p>

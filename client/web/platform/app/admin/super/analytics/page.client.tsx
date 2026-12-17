@@ -79,7 +79,7 @@ function SuperAnalytics() {
 
       <PageHeader
         title="Global analytics"
-        description="GMV, orders and category mix, all districts."
+        description="Sales, orders and category mix, all districts."
         actions={
           <div className="flex items-center gap-1.5">
             {PERIODS.map((option) => (
@@ -99,7 +99,7 @@ function SuperAnalytics() {
         <KpiStrip
           items={[
             {
-              label: `GMV (${days}d)`,
+              label: `Sales (${days}d)`,
               value: formatINR(gmv, { compact: true }),
               deltaPercent: periodDelta(series, (p) => p.gmvPaisa),
               compare: "vs previous period",
@@ -170,9 +170,9 @@ function SuperAnalytics() {
                       : "15-minute quote lock",
                 },
                 {
-                  label: "H3 fallbacks",
+                  label: "Routed without Google",
                   value: formatNumber(routing?.h3Fallbacks ?? 0),
-                  hint: "Road estimate, no Google call",
+                  hint: "H3 fallbacks · road estimate, no Google call",
                 },
                 {
                   label: "Avg quoted vs actual",
@@ -188,7 +188,7 @@ function SuperAnalytics() {
       </SectionCard>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <SectionCard title="GMV trend" className="lg:col-span-2">
+        <SectionCard title="Sales trend" className="lg:col-span-2">
           <GmvTrend data={series} />
         </SectionCard>
         <SectionCard title="Sector mix">
@@ -207,7 +207,7 @@ function SuperAnalytics() {
         <SectionCard title="Orders per day">
           <OrdersTrend data={series} />
         </SectionCard>
-        <SectionCard title="GMV by state">
+        <SectionCard title="Sales by state">
           <CategoryBars data={byState} />
         </SectionCard>
       </div>
@@ -222,7 +222,7 @@ function SuperAnalytics() {
 
       <SectionCard
         title="Seller concentration"
-        description={`Ranked by GMV over ${days} days`}
+        description={`Ranked by sales over ${days} days`}
         bodyClassName="p-0"
         actions={<ComponentHelp id="seller-concentration" label="About seller concentration" />}
       >
@@ -232,7 +232,7 @@ function SuperAnalytics() {
               <TableHead>#</TableHead>
               <TableHead>Seller</TableHead>
               <TableHead>State</TableHead>
-              <TableHead className="text-right">GMV</TableHead>
+              <TableHead className="text-right">Sales</TableHead>
               <TableHead className="text-right">Share</TableHead>
             </TableRow>
           </TableHeader>

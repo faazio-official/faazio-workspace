@@ -6,6 +6,7 @@ import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Combobox } from "@/components/patterns/Combobox";
+import { StatusPill } from "@/components/patterns/Pills";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,6 +40,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatINR, formatDate, formatNumber } from "@/lib/format";
+import { humanLabel, PAYMENT_MODE_LABEL } from "@/lib/labels";
 import { useCustomers, useDistricts, useStates, useUser360 } from "@/lib/api/hooks";
 import { districtName, districtsForState } from "@/lib/api/reference";
 
@@ -286,7 +288,7 @@ function PlatformUsers() {
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>User 360</SheetTitle>
-            <SheetDescription>Loyalty, payments, vertical mix and the order ledger.</SheetDescription>
+            <SheetDescription>Loyalty, payments, where they order and orders.</SheetDescription>
           </SheetHeader>
           <div className="px-4 pb-6">
             {selected ? <User360Panel userId={selected} /> : null}
@@ -350,7 +352,7 @@ function User360Panel({ userId }: { userId: string }) {
     return <p className="py-8 text-center text-[13px] text-destructive">{error}</p>;
   }
   if (!data) {
-    return <p className="py-8 text-center text-[13px] text-muted-foreground">No 360 data.</p>;
+    return <p className="py-8 text-center text-[13px] text-muted-foreground">No customer data.</p>;
   }
   const s = data.summary;
   const l = data.loyalty;
@@ -376,12 +378,12 @@ function User360Panel({ userId }: { userId: string }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-2 rounded-lg border border-border p-3">
           <p className="text-[12px] font-medium">Payment split</p>
-          <Bar label="UPI / GPay" value={data.payments.upiPaisa} total={totalPay} />
-          <Bar label="COD Cash" value={data.payments.codCashPaisa} total={totalPay} />
-          <Bar label="COD GPay/UPI" value={data.payments.codUpiPaisa} total={totalPay} />
+          <Bar label={PAYMENT_MODE_LABEL.UPI} value={data.payments.upiPaisa} total={totalPay} />
+          <Bar label={PAYMENT_MODE_LABEL.COD_CASH} value={data.payments.codCashPaisa} total={totalPay} />
+          <Bar label={PAYMENT_MODE_LABEL.COD_UPI} value={data.payments.codUpiPaisa} total={totalPay} />
         </div>
         <div className="space-y-2 rounded-lg border border-border p-3">
-          <p className="text-[12px] font-medium">Vertical mix</p>
+          <p className="text-[12px] font-medium">Where they order</p>
           <div className="grid grid-cols-3 gap-2 text-center">
             <div>
               <p className="num text-[18px] font-medium">{formatNumber(data.verticals.mart)}</p>
@@ -461,10 +463,14 @@ function User360Panel({ userId }: { userId: string }) {
                 <TableRow key={o.orderId}>
                   <TableCell className="num text-[12px]">{o.orderId}</TableCell>
                   <TableCell className="num text-[12px]">{formatDate(o.placedAt)}</TableCell>
-                  <TableCell className="text-[12px]">{o.paymentMode}</TableCell>
+                  <TableCell className="text-[12px]">
+                    {humanLabel(PAYMENT_MODE_LABEL, o.paymentMode)}
+                  </TableCell>
                   <TableCell className="num text-right text-[12px]">{formatINR(o.totalChargedPaisa)}</TableCell>
                   <TableCell className="num text-right text-[12px]">{formatINR(o.tipPaisa)}</TableCell>
-                  <TableCell className="text-[12px]">{o.status}</TableCell>
+                  <TableCell className="text-[12px]">
+                    <StatusPill status={o.status} />
+                  </TableCell>
                 </TableRow>
               ))
             )}

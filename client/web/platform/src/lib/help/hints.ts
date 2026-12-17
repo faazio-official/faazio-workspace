@@ -66,6 +66,8 @@ export interface ComponentHint {
   app: FaazioApp[];
   /** Optional: only show this hint to this role (role-specific variants use the key suffix). */
   role?: Role;
+  /** Optional official code shown in compact mode (e.g. a tax or compliance term). */
+  officialCode?: string;
 }
 
 function normalise(pathname: string): string {
