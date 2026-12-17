@@ -119,6 +119,12 @@ func seedFaceRider(t *testing.T, pool *pgxpool.Pool, srv *httptest.Server, tag s
 	t.Helper()
 	rider := seedRider(t, pool, tag)
 	anchor := testEmbedding(float64(len(tag)) + 11)
+	return seedFaceRiderWithAnchor(t, pool, srv, rider, anchor)
+}
+
+// seedFaceRiderWithAnchor enrolls a caller-supplied front anchor for a rider that already exists.
+func seedFaceRiderWithAnchor(t *testing.T, pool *pgxpool.Pool, srv *httptest.Server, rider e2eRider, anchor []float64) (e2eRider, []float64) {
+	t.Helper()
 	ch := faceChallenge(t, srv, rider.phone)
 	code, body := e2eDo(t, srv, "POST", "/delivery/face/register", rider.phone, "", map[string]any{
 		"front": anchor, "left": testEmbedding(101), "right": testEmbedding(202),
@@ -371,7 +377,10 @@ func TestE2EDuplicateCredentialAndFace(t *testing.T) {
 
 	// Two riders enrolling the SAME face: the second is flagged for Super Admin review, and the
 	// applicant is never told who they matched.
-	riderA, anchor := seedFaceRider(t, pool, srv, "dupface-a")
+	// A run-unique anchor so a rider left over from an earlier run on a reused database cannot
+	// tie (similarity 1.0) the duplicate-face search and become the recorded match.
+	riderA, anchor := seedFaceRiderWithAnchor(t, pool, srv, seedRider(t, pool, "dupface-a"),
+		testEmbedding(float64(len("dupface-a"))+11+math.Mod(float64(time.Now().UnixNano()), 1e6)))
 	fresh := seedRider(t, pool, "dupface-b")
 	ch := faceChallenge(t, srv, fresh.phone)
 	code, body = e2eDo(t, srv, "POST", "/delivery/face/register", fresh.phone, "", map[string]any{

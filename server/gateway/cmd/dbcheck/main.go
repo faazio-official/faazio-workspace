@@ -112,6 +112,16 @@ func main() {
 		{"0239 delivery.rider_incentives table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='rider_incentives'`, "1"},
 		{"0239 delivery.rider_referrals table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='rider_referrals'`, "1"},
 		{"0239 delivery.rider_health_events table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='rider_health_events'`, "1"},
+		// 0241: face KYC hardening. Hashed credentials (never raw), a permanent pgvector anchor,
+		// single-use challenges, immutable logs and one secondary template per pose.
+		{"0241 pgvector extension", `select (count(*)=1)::text from pg_extension where extname='vector'`, "true"},
+		{"0241 delivery_boys KYC/face columns", `select (count(*)=18)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_boys' and column_name in ('dl_number_hash','rc_number_hash','bank_account_hash','dl_number_masked','rc_number_masked','district_code','face_embedding_anchor','face_check_required','face_check_reason','face_check_due_at','orders_since_face_check','next_face_check_after_orders','face_consecutive_fails','face_retry_window_until','duplicate_face_flag','duplicate_face_match_rider_id','pending_vehicle_type','pending_vehicle_review')`, "true"},
+		{"0241 face_embedding_anchor vector(192)", `select format_type(a.atttypid, a.atttypmod) from pg_attribute a join pg_class c on c.oid=a.attrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname='delivery' and c.relname='delivery_boys' and a.attname='face_embedding_anchor' and not a.attisdropped`, "vector(192)"},
+		{"0241 delivery_boys check constraints", `select count(*)::text from pg_constraint c join pg_class t on t.oid=c.conrelid join pg_namespace n on n.oid=t.relnamespace where n.nspname='delivery' and t.relname='delivery_boys' and c.contype='c' and c.conname in ('delivery_boys_face_check_reason_ck','delivery_boys_next_face_check_ck','delivery_boys_face_fails_nonneg','delivery_boys_orders_since_face_check_nonneg')`, "4"},
+		{"0241 hashed-ID unique indexes", `select count(*)::text from pg_indexes where schemaname='delivery' and indexname in ('delivery_boys_dl_hash_uq','delivery_boys_rc_hash_uq','delivery_boys_bank_hash_uq') and indexdef like '%UNIQUE%' and indexdef like '%WHERE%'`, "3"},
+		{"0241 face anchor hnsw index", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and indexname='delivery_boys_face_anchor_hnsw' and indexdef like '%USING hnsw%' and indexdef like '%face_embedding_anchor%'`, "true"},
+		{"0241 face KYC tables", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name in ('rider_face_embeddings','face_challenges','face_verification_logs')`, "3"},
+		{"0241 one template per rider pose", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and tablename='rider_face_embeddings' and indexdef like '%UNIQUE%(rider_id, pose)%'`, "true"},
 	}
 	for _, p := range probes {
 		var got string
