@@ -45,12 +45,13 @@ function solidFrame(level: number, width = 64, height = 64): ArrayBuffer {
   return bytes.buffer;
 }
 
-/** A high-contrast checkerboard frame (sharp edges, high Laplacian variance). */
+/** A high-contrast, sharp frame: alternating bars on a 3-pixel period (never aliased at the
+ * 1:4 focus sample), so the Laplacian variance is well above the blur floor. */
 function sharpFrame(width = 64, height = 64): ArrayBuffer {
   const bytes = new Uint8Array(width * height * 3);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
-      const value = (x + y) % 2 === 0 ? 240 : 15;
+      const value = (x + y) % 3 === 0 ? 240 : 15;
       const i = (y * width + x) * 3;
       bytes[i] = value;
       bytes[i + 1] = value;

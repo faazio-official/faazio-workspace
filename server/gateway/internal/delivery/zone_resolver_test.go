@@ -124,14 +124,24 @@ func TestZoneOutsidePolygonAnswersWithNearestZones(t *testing.T) {
 		t.Fatalf("closest zone is %v km away, want a Karaikal zone", nearest[0].DistanceKm)
 	}
 
-	// The fallback response carries matched=false and never a zoneCode the client could
-	// mistake for a resolved zone.
+	// The fallback response carries matched=false and no top-level zoneCode, so the client can
+	// never mistake a nearest-zone option for a resolved zone.
 	raw, err := json.Marshal(ZoneResolution{NearestZones: nearest})
 	if err != nil {
 		t.Fatalf("marshal fallback: %v", err)
 	}
-	if strings.Contains(string(raw), `"matched":true`) || strings.Contains(string(raw), `"zoneCode":"PY1"`) {
-		t.Fatalf("fallback must not claim a resolved zone: %s", raw)
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatalf("decode fallback: %v", err)
+	}
+	if wire["matched"] != false {
+		t.Fatalf("fallback must report matched=false: %s", raw)
+	}
+	if _, resolved := wire["zoneCode"]; resolved {
+		t.Fatalf("fallback must not carry a resolved zoneCode: %s", raw)
+	}
+	if _, resolved := wire["stateCode"]; resolved {
+		t.Fatalf("fallback must not carry a resolved stateCode: %s", raw)
 	}
 	if !strings.Contains(string(raw), `"nearestZones"`) {
 		t.Fatalf("fallback must carry nearestZones: %s", raw)
