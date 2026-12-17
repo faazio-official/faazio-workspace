@@ -28,6 +28,7 @@
 | Platform-fee request history (read-only; sellers can no longer file one) | [fee-change-requests.md](./fee-change-requests.md) |
 | Team invite acceptance | [accept-invite.md](./accept-invite.md) |
 | District admins (roster, vertical scope, invite hand-over) | [district-admin-roster.md](./district-admin-roster.md) |
+| Rider controls — health, blocks, blackmarks, incentive rules (`/admin/*/delivery/controls`) | [rider-controls.md](./rider-controls.md) |
 | District admin invite acceptance (set own password) | [district-admin-invite-accept.md](./district-admin-invite-accept.md) |
 | Super admin delegated hierarchy (sub-admins, capability matrix, scope, expiry, limits, history) | [super-admin-hierarchy.md](./super-admin-hierarchy.md) |
 | District admin team (district sub-admins) | [district-admin-team.md](./district-admin-team.md) |

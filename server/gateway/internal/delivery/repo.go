@@ -163,7 +163,10 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Rider, error) {
 		select rider_id, coalesce(user_id,''), phone, full_name, state_code, hub_zone, address, city,
 		       pincode, emergency_contact, vehicle_type::text, max_capacity, status::text, is_available,
 		       current_load, rating, completed_orders, last_heartbeat_at, rejection_reason, created_at,
-		       shift_earnings_paisa, shift_reset_at
+		       shift_earnings_paisa, shift_reset_at,
+		       upi_qr_url, upi_qr_asset_id, health_score, order_blocked_until, incentive_restricted_until,
+		       daily_reject_count, coalesce(referral_code,''), coalesce(referred_by_rider_id,''),
+		       coalesce(zone_head_id,'')
 		  from delivery.delivery_boys
 		 where `+strings.Join(where, " and ")+`
 		 order by created_at desc
@@ -173,20 +176,25 @@ func (r *Repo) List(ctx context.Context, f ListFilter) ([]Rider, error) {
 	}
 	defer rows.Close()
 	out := make([]Rider, 0, limit)
+	now := time.Now().UTC()
 	for rows.Next() {
 		var x Rider
 		var last *time.Time
 		var created time.Time
 		var shiftReset *time.Time
+		var blockedUntil, restrictedUntil *time.Time
 		if err := rows.Scan(&x.RiderID, &x.UserID, &x.Phone, &x.FullName, &x.StateCode, &x.HubZone,
 			&x.Address, &x.City, &x.Pincode, &x.EmergencyContact, &x.VehicleType, &x.MaxCapacity, &x.Status,
 			&x.IsAvailable, &x.CurrentLoad, &x.Rating, &x.CompletedOrders, &last, &x.RejectionReason,
-			&created, &x.ShiftEarningsPaisa, &shiftReset); err != nil {
+			&created, &x.ShiftEarningsPaisa, &shiftReset,
+			&x.UPIQRURL, &x.UPIQRAssetID, &x.HealthScore, &blockedUntil, &restrictedUntil,
+			&x.DailyRejectCount, &x.ReferralCode, &x.ReferredByRiderID, &x.ZoneHeadID); err != nil {
 			return nil, err
 		}
 		x.ShiftResetAt = shiftReset
 		x.LastHeartbeatAt = iso(last)
 		x.CreatedAt = created.UTC().Format(time.RFC3339)
+		applyRiderControls(&x, now, blockedUntil, restrictedUntil)
 		out = append(out, x)
 	}
 	return out, rows.Err()
@@ -229,22 +237,29 @@ func (r *Repo) riderByID(ctx context.Context, q interface {
 	var last *time.Time
 	var created time.Time
 	var shiftReset *time.Time
+	var blockedUntil, restrictedUntil *time.Time
 	err := q.QueryRow(ctx, `
 		select rider_id, coalesce(user_id,''), phone, coalesce(email,''), full_name, state_code, hub_zone,
 		       address, city, pincode, emergency_contact, vehicle_type::text, max_capacity, status::text,
 		       is_available, current_load, rating, completed_orders, last_heartbeat_at, rejection_reason,
-		       created_at, shift_earnings_paisa, shift_reset_at, face_embedding is not null
+		       created_at, shift_earnings_paisa, shift_reset_at, face_embedding is not null,
+		       upi_qr_url, upi_qr_asset_id, health_score, order_blocked_until, incentive_restricted_until,
+		       daily_reject_count, coalesce(referral_code,''), coalesce(referred_by_rider_id,''),
+		       coalesce(zone_head_id,'')
 		  from delivery.delivery_boys where rider_id = $1`, riderID).
 		Scan(&x.RiderID, &x.UserID, &x.Phone, &x.Email, &x.FullName, &x.StateCode, &x.HubZone,
 			&x.Address, &x.City, &x.Pincode, &x.EmergencyContact, &x.VehicleType, &x.MaxCapacity,
 			&x.Status, &x.IsAvailable, &x.CurrentLoad, &x.Rating, &x.CompletedOrders, &last,
-			&x.RejectionReason, &created, &x.ShiftEarningsPaisa, &shiftReset, &x.FaceRegistered)
+			&x.RejectionReason, &created, &x.ShiftEarningsPaisa, &shiftReset, &x.FaceRegistered,
+			&x.UPIQRURL, &x.UPIQRAssetID, &x.HealthScore, &blockedUntil, &restrictedUntil,
+			&x.DailyRejectCount, &x.ReferralCode, &x.ReferredByRiderID, &x.ZoneHeadID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Rider{}, ErrNotFound
 	}
 	x.ShiftResetAt = shiftReset
 	x.LastHeartbeatAt = iso(last)
 	x.CreatedAt = created.UTC().Format(time.RFC3339)
+	applyRiderControls(&x, time.Now().UTC(), blockedUntil, restrictedUntil)
 	return x, err
 }
 
@@ -978,6 +993,14 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 			// never missing from the earnings ledger. Only a route with no failed drop is payable.
 			if failed == 0 {
 				if err := completePayoutTx(ctx, tx, orderID); err != nil {
+					return Order{}, err
+				}
+				// 0239: accrue DB-configured incentive slabs and qualify any pending referral; both
+				// are idempotent and respect the rider's incentive restriction.
+				if err := accrueIncentivesTx(ctx, r, tx, riderID); err != nil {
+					return Order{}, err
+				}
+				if err := qualifyReferralTx(ctx, r, tx, riderID); err != nil {
 					return Order{}, err
 				}
 				// The customer order becomes Delivered here — the only place it can, keeping

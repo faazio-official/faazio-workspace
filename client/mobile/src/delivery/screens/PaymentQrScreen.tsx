@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Share2, ShieldCheck } from 'lucide-react-native';
+import { ArrowLeft, Share2, ShieldCheck, Upload } from 'lucide-react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
 import AppText from '@/components/AppText';
 import { gateway } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
@@ -29,9 +30,15 @@ type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'PaymentQr'>;
 export function PaymentQrScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const rider = useDeliveryPartnerStore((s) => s.rider);
+  const setRider = useDeliveryPartnerStore((s) => s.setRider);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+
+  // Rider's own QR wins once set; the hub QR is the fallback shown before the first upload.
+  const ownQr = rider?.upiQrUrl ?? null;
+  const shownQr = ownQr ?? qrUrl;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -49,6 +56,28 @@ export function PaymentQrScreen({ navigation }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const onUploadQr = useCallback(() => {
+    if (uploading || !rider) return;
+    void launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 }).then(async (res) => {
+      const asset = res.assets?.[0];
+      if (res.didCancel || !asset?.uri) return;
+      setUploading(true);
+      setError(null);
+      try {
+        const uploaded = await gateway.uploadShopPhoto(asset.uri);
+        await gateway.confirmMedia(uploaded.assetId, 'QR', rider.riderId);
+        const url = await gateway.resolvePublicMediaUrl(uploaded.assetId);
+        if (!url) throw new Error('Could not resolve the uploaded QR image.');
+        const updated = await gateway.updateDeliveryUPIQR(url, uploaded.assetId);
+        setRider(updated);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not upload your QR image.');
+      } finally {
+        setUploading(false);
+      }
+    });
+  }, [rider, setRider, uploading]);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + vs(8) }]}>
@@ -74,10 +103,10 @@ export function PaymentQrScreen({ navigation }: Props) {
           {rider?.phone ? <AppText style={styles.phone}>{rider.phone}</AppText> : null}
 
           <View style={styles.qrFrame}>
-            {loading ? (
+            {loading && !ownQr ? (
               <ActivityIndicator color={COCKPIT.brand} />
-            ) : qrUrl ? (
-              <Image source={{ uri: qrUrl }} style={styles.qr} resizeMode="contain" />
+            ) : shownQr ? (
+              <Image source={{ uri: shownQr }} style={styles.qr} resizeMode="contain" />
             ) : (
               <View style={styles.qrFallback}>
                 <AppText style={styles.fallbackText}>QR unavailable</AppText>
@@ -91,20 +120,40 @@ export function PaymentQrScreen({ navigation }: Props) {
           <View style={styles.note}>
             <ShieldCheck size={ms(16)} color={COCKPIT.success} />
             <AppText style={styles.noteText}>
-              Scan with any UPI app. The amount is entered by the customer.
+              {ownQr
+                ? 'Scan with any UPI app. The amount is entered by the customer.'
+                : 'Hub collection QR. Upload your own UPI QR to collect directly.'}
             </AppText>
           </View>
 
-          {qrUrl ? (
+          {shownQr ? (
             <Pressable
               accessibilityRole="button"
               style={styles.share}
-              onPress={() => void Linking.openURL(qrUrl).catch(() => undefined)}
+              onPress={() => void Linking.openURL(shownQr).catch(() => undefined)}
             >
               <Share2 size={ms(17)} color={COCKPIT.onBrand} />
               <AppText style={styles.shareText}>Open QR image</AppText>
             </Pressable>
           ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            style={styles.upload}
+            disabled={uploading}
+            onPress={onUploadQr}
+          >
+            {uploading ? (
+              <ActivityIndicator color={COCKPIT.brand} />
+            ) : (
+              <>
+                <Upload size={ms(16)} color={COCKPIT.brand} />
+                <AppText style={styles.uploadText}>
+                  {ownQr ? 'Replace my QR' : 'Upload my QR'}
+                </AppText>
+              </>
+            )}
+          </Pressable>
 
           {error ? <AppText style={styles.error}>{error}</AppText> : null}
         </View>
@@ -191,5 +240,18 @@ const styles = StyleSheet.create({
     marginTop: vs(4),
   },
   shareText: { ...CT_TYPE.strong, color: COCKPIT.onBrand },
+  upload: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: ms(8),
+    height: vs(44),
+    alignSelf: 'stretch',
+    borderRadius: CT_RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COCKPIT.border,
+    backgroundColor: COCKPIT.brandSoft,
+  },
+  uploadText: { ...CT_TYPE.label, color: COCKPIT.brand },
   error: { ...CT_TYPE.caption, color: COCKPIT.danger, textAlign: 'center' },
 });

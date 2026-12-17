@@ -70,6 +70,12 @@ func (h *Handler) Register(r chi.Router) {
 		// 1-ring hysteresis buffer) — replaces a client-drawn synthetic hexagon.
 		g.Get("/delivery/me/zone-boundary", h.zoneBoundary)
 		g.Put("/delivery/me", h.updateMe)
+		// 0239 enterprise controls: rider QR, incentives, referrals, blackmark history.
+		g.Put("/delivery/me/upi-qr", h.updateUPIQR)
+		g.Get("/delivery/me/incentives", h.riderIncentives)
+		g.Get("/delivery/me/referral", h.riderReferral)
+		g.Post("/delivery/me/referral/apply", h.applyReferral)
+		g.Get("/delivery/me/blackmarks", h.riderBlackmarks)
 		g.Get("/delivery/shift-summary", h.shiftSummary)
 		g.Get("/delivery/active", h.activeOrders)
 		g.Post("/delivery/heartbeat", h.heartbeat)
@@ -147,6 +153,14 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/delivery/online-riders", h.onlineRiders)
 		g.Get("/admin/delivery-boys", h.adminRiders)
 		g.Get("/admin/delivery-boys/{id}/location", h.adminLocation)
+		g.Put("/admin/delivery-boys/{id}/controls", h.adminRiderControls)
+		g.Get("/admin/delivery/blackmarks", h.adminListBlackmarks)
+		g.Post("/admin/delivery/blackmarks", h.adminCreateBlackmark)
+		g.Post("/admin/delivery/blackmarks/{blackmarkId}/revoke", h.adminRevokeBlackmark)
+		g.Get("/admin/delivery/incentive-rules", h.adminIncentiveRules)
+		g.Post("/admin/delivery/incentive-rules", h.adminCreateIncentiveRule)
+		g.Put("/admin/delivery/incentive-rules/{ruleId}", h.adminUpdateIncentiveRule)
+		g.Get("/admin/delivery/referrals", h.adminReferrals)
 		g.Post("/dispatch/assign", h.assign)
 		g.Get("/delivery/payout-settings", h.payoutSettings)
 		// District-wise manual allocation + dual-mode payout settlement.
@@ -1334,6 +1348,16 @@ func (h *Handler) acceptOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "not_available", "go online before accepting an order")
 		return
 	}
+	if rider.OrderBlocked {
+		httpx.JSON(w, http.StatusForbidden, map[string]any{
+			"error": map[string]any{
+				"code":    "ORDER_BLOCKED",
+				"message": "you are temporarily blocked from accepting orders",
+				"details": map[string]any{"orderBlockedUntil": rider.OrderBlockedUntil},
+			},
+		})
+		return
+	}
 	order, err := h.repo.AcceptOrder(r.Context(), rider.RiderID, chi.URLParam(r, "orderId"))
 	if err != nil {
 		h.writeErr(w, err)
@@ -1374,8 +1398,14 @@ func (h *Handler) rejectOrder(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	rejectCount, blockedUntil, err := h.repo.IncrementDailyReject(r.Context(), rider.RiderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	h.auditEvent(r.Context(), "DELIVERY_BOY_REJECT_ORDER", id, nil, map[string]any{
 		"riderId": rider.RiderID, "attempt": order.DispatchAttempts,
+		"dailyRejectCount": rejectCount,
 	})
 
 	reassigned, err := h.retryReleasedOrder(r.Context(), order, rider.StateCode)
@@ -1383,10 +1413,15 @@ func (h *Handler) rejectOrder(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{
-		"reassigned": reassigned,
-		"exhausted":  !reassigned && order.DispatchAttempts >= h.maxDispatchAttempts,
-	})
+	resp := map[string]any{
+		"reassigned":       reassigned,
+		"exhausted":        !reassigned && order.DispatchAttempts >= h.maxDispatchAttempts,
+		"dailyRejectCount": rejectCount,
+	}
+	if blockedUntil != nil {
+		resp["orderBlockedUntil"] = blockedUntil.UTC().Format(time.RFC3339)
+	}
+	httpx.JSON(w, http.StatusOK, resp)
 }
 
 // retryReleasedOrder re-scores the remaining candidates for a released job and re-offers it. It

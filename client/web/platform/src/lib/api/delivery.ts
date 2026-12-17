@@ -56,6 +56,10 @@ export interface DeliveryRider {
   completedOrders: number;
   lastHeartbeatAt?: string;
   rejectionReason?: string;
+  healthScore?: number;
+  orderBlockedUntil?: string;
+  incentiveRestrictedUntil?: string;
+  upiQrUrl?: string;
   createdAt: string;
 }
 
@@ -315,4 +319,115 @@ export function markDeliveryPayoutPaid(
   input: { amountPaisa: number },
 ) {
   return remote.post(`/admin/delivery/payouts/${encodeURIComponent(orderId)}/mark-paid`, input);
+}
+
+/* ------------------------ rider health, blackmarks, incentives ------------------------ */
+
+export type DeliveryBlackmarkReason = "DELAY" | "FACE_MISMATCH" | "OVERRIDE_ABUSE" | "ADMIN";
+
+export interface DeliveryBlackmark {
+  blackmarkId: string;
+  riderId: string;
+  orderId?: string;
+  reason: DeliveryBlackmarkReason;
+  note?: string;
+  healthDelta: number;
+  createdBy?: string;
+  createdAt: string;
+  revokedAt?: string;
+  revokedBy?: string;
+  revokeNote?: string;
+}
+
+export type DeliveryIncentiveMetric = "DAILY_ORDERS" | "WEEKLY_ORDERS" | "REFERRALS";
+
+export interface DeliveryIncentiveRule {
+  ruleId: string;
+  title: string;
+  metric: DeliveryIncentiveMetric;
+  threshold: number;
+  bonusPaisa: number;
+  active: boolean;
+  validFrom: string;
+  validTo?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeliveryIncentiveRuleInput {
+  title: string;
+  metric: DeliveryIncentiveMetric;
+  threshold: number;
+  bonusPaisa: number;
+  active: boolean;
+  validFrom: string;
+  validTo?: string | null;
+}
+
+export interface DeliveryReferral {
+  referralId: string;
+  referrerRiderId: string;
+  referredRiderId: string;
+  code: string;
+  status: string;
+  qualifiedAt?: string;
+  rewardPaisa: number;
+}
+
+export interface DeliveryRiderControls {
+  orderBlockedUntil?: string | null;
+  incentiveRestrictedUntil?: string | null;
+  zoneHeadId?: string | null;
+}
+
+export function listDeliveryBlackmarks(filter: { riderId?: string | undefined } = {}) {
+  return remote.get<{ blackmarks: DeliveryBlackmark[] }>("/admin/delivery/blackmarks", {
+    query: filter,
+  });
+}
+
+export function createDeliveryBlackmark(input: {
+  riderId: string;
+  orderId?: string;
+  reason: DeliveryBlackmarkReason;
+  note?: string;
+}) {
+  return remote.post<{ blackmark: DeliveryBlackmark; rider: DeliveryRider }>(
+    "/admin/delivery/blackmarks",
+    input,
+  );
+}
+
+export function revokeDeliveryBlackmark(blackmarkId: string, note = "") {
+  return remote.post<{ blackmark: DeliveryBlackmark; rider: DeliveryRider }>(
+    `/admin/delivery/blackmarks/${encodeURIComponent(blackmarkId)}/revoke`,
+    { note },
+  );
+}
+
+export function updateDeliveryRiderControls(riderId: string, input: DeliveryRiderControls) {
+  return remote.put<DeliveryRider>(
+    `/admin/delivery-boys/${encodeURIComponent(riderId)}/controls`,
+    input,
+  );
+}
+
+export function listDeliveryIncentiveRules() {
+  return remote.get<{ rules: DeliveryIncentiveRule[] }>("/admin/delivery/incentive-rules");
+}
+
+export function createDeliveryIncentiveRule(input: DeliveryIncentiveRuleInput) {
+  return remote.post<DeliveryIncentiveRule>("/admin/delivery/incentive-rules", input);
+}
+
+export function updateDeliveryIncentiveRule(ruleId: string, input: DeliveryIncentiveRuleInput) {
+  return remote.put<DeliveryIncentiveRule>(
+    `/admin/delivery/incentive-rules/${encodeURIComponent(ruleId)}`,
+    input,
+  );
+}
+
+export function listDeliveryReferrals() {
+  return remote.get<{ referrals: DeliveryReferral[] }>("/admin/delivery/referrals");
 }

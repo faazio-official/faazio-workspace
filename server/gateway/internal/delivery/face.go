@@ -243,6 +243,16 @@ func (h *Handler) verifyFace(w http.ResponseWriter, r *http.Request) {
 	}
 	rounded := math.Round(similarity*1000) / 1000
 	if !matched {
+		_, updated, bmErr := h.repo.ApplyBlackmark(r.Context(), BlackmarkInput{
+			RiderID: rider.RiderID,
+			Reason:  BlackmarkFaceMismatch,
+			Note:    "automatic face verification mismatch",
+			ActorID: "system:face-verify",
+		})
+		if bmErr != nil {
+			h.writeErr(w, bmErr)
+			return
+		}
 		h.auditEvent(r.Context(), "DELIVERY_FACE_MISMATCH", rider.RiderID, nil, map[string]any{
 			"similarity": rounded,
 			"threshold":  FaceMatchThreshold,
@@ -251,9 +261,12 @@ func (h *Handler) verifyFace(w http.ResponseWriter, r *http.Request) {
 			"error": map[string]any{
 				"code":    "FACE_MISMATCH",
 				"message": "face did not match the registered rider",
+				"details": map[string]any{"orderBlockedUntil": updated.OrderBlockedUntil},
 			},
-			"similarity": rounded,
-			"threshold":  FaceMatchThreshold,
+			"similarity":       rounded,
+			"threshold":        FaceMatchThreshold,
+			"orderBlockedUntil": updated.OrderBlockedUntil,
+			"healthScore":       updated.HealthScore,
 		})
 		return
 	}

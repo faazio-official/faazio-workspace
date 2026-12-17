@@ -125,6 +125,7 @@ export const DISTRICT_ADMIN_NAV: NavItem[] = [
   { label: "Sellers", to: "/admin/district/sellers", icon: Users, group: "Supply", capability: "sellers.read" },
   { label: "Customers", to: "/admin/district/customers", icon: Users, group: "Supply", capability: "orders.read" },
   { label: "Delivery partners", to: "/admin/district/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },
+  { label: "Rider controls", to: "/admin/district/delivery/controls", icon: ShieldCheck, group: "Supply", capability: "riders.read" },
   { label: "Products", to: "/admin/district/products", icon: Package, group: "Supply", capability: "catalog.read" },
   { label: "Listing queue", to: "/admin/district/products/queue", icon: ClipboardList, group: "Supply", capability: "catalog.read" },
   { label: "Add-on queue", to: "/admin/district/addons/queue", icon: ClipboardList, group: "Supply", capability: "catalog.read" },
@@ -157,6 +158,7 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
   { label: "Fee change requests", to: "/admin/super/fee-change-requests", icon: Receipt, group: "Supply", capability: "sellers.read" },
   { label: "Seller change requests", to: "/admin/super/seller-change-requests", icon: Banknote, group: "Supply", capability: "sellers.review" },
   { label: "Delivery partners", to: "/admin/super/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },
+  { label: "Rider controls", to: "/admin/super/delivery/controls", icon: ShieldCheck, group: "Supply", capability: "riders.read" },
   { label: "Products", to: "/admin/super/products", icon: Package, group: "Supply", capability: "catalog.read" },
   // Food dishes are `directory.menus` rows, not catalog products, so they have their own queue (0240).
   { label: "Food Dish Queue", to: "/admin/super/menus", icon: UtensilsCrossed, group: "Supply", capability: "catalog.read" },

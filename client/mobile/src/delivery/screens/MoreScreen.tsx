@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -6,6 +6,7 @@ import {
   RefreshControl,
   Share,
   StyleSheet,
+  TextInput,
   View,
 } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
@@ -31,7 +32,12 @@ import {
 import AppText from '@/components/AppText';
 import { useAuthStore } from '@/state/authStore';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
-import { gateway } from '@/services/api/GatewayClient';
+import {
+  gateway,
+  type DeliveryIncentiveStatus,
+  type DeliveryPartnerRider,
+  type DeliveryReferralInfo,
+} from '@/services/api/GatewayClient';
 import { deliveryNavigationRef } from '@/features/delivery-partner/navigationRef';
 import { shutdownCalling } from '@/features/delivery-partner/calling/callController';
 import { saveIOSBackgroundConsent, stopIOSBackgroundLocation } from '@/services/deliveryBackgroundLocation';
@@ -103,6 +109,7 @@ function Row({
 export function MoreScreen(_props: Props) {
   const { loading, refresh } = useCockpitData();
   const rider = useDeliveryPartnerStore((s) => s.rider);
+  const setRider = useDeliveryPartnerStore((s) => s.setRider);
   const online = useDeliveryPartnerStore((s) => s.online);
   const reset = useDeliveryPartnerStore((s) => s.reset);
   const logout = useAuthStore((s) => s.logout);
@@ -111,18 +118,69 @@ export function MoreScreen(_props: Props) {
 
   const bridge = useMemo(() => previewBridge(), []);
   const gigDays = bridge?.gigDays ?? [];
-  const incentive = bridge?.incentive ?? null;
+  const [incentives, setIncentives] = useState<DeliveryIncentiveStatus | null>(null);
+  const [referralInfo, setReferralInfo] = useState<DeliveryReferralInfo | null>(null);
+  const [applyCode, setApplyCode] = useState('');
+  const [cash, setCash] = useState(false);
+  const [legal, setLegal] = useState(false);
+  const [refer, setRefer] = useState(false);
+  const [applying, setApplying] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void gateway
+      .getDeliveryIncentives()
+      .then((res) => {
+        if (!cancelled) setIncentives(res);
+      })
+      .catch(() => {
+        if (!cancelled) setIncentives(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!refer) return;
+    let cancelled = false;
+    void gateway
+      .getDeliveryReferral()
+      .then((res) => {
+        if (!cancelled) setReferralInfo(res);
+      })
+      .catch(() => {
+        if (!cancelled) setReferralInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refer]);
 
   const [gigDay, setGigDay] = useState<number>(gigDays[0]?.dayOffset ?? 0);
   const [booked, setBooked] = useState<Set<string>>(
     () => new Set(gigDays[0]?.slots.filter((s) => s.demand === 'HIGH').slice(0, 1).map((s) => s.id) ?? []),
   );
-  const [cash, setCash] = useState(false);
-  const [legal, setLegal] = useState(false);
-  const [refer, setRefer] = useState(false);
 
   const daySlots = gigDays.find((d) => d.dayOffset === gigDay)?.slots ?? [];
   const deliveriesToday = shift?.deliveriesToday ?? 0;
+
+  const onApplyReferral = useCallback(() => {
+    const code = applyCode.trim().toUpperCase();
+    if (code.length === 0 || applying) return;
+    setApplying(true);
+    void gateway
+      .applyDeliveryReferral(code)
+      .then((rider) => {
+        setRider(rider);
+        setApplyCode('');
+        return gateway.getDeliveryReferral().then((info) => setReferralInfo(info));
+      })
+      .catch((err: unknown) => {
+        Alert.alert('Could not apply', err instanceof Error ? err.message : 'Check the code and try again.');
+      })
+      .finally(() => setApplying(false));
+  }, [applyCode, applying, setRider]);
 
   const onLogout = useCallback(() => {
     Alert.alert('Sign out?', 'You will stop receiving orders on this device.', [
@@ -184,6 +242,12 @@ export function MoreScreen(_props: Props) {
               <View style={styles.profileStat}>
                 <Wallet size={ms(12)} color={COCKPIT.brand} strokeWidth={2.2} />
                 <AppText style={styles.profileStatText}>{headlineRupees(summary.codCollectedPaisa)} cash</AppText>
+              </View>
+              <View style={styles.profileStat}>
+                <ShieldCheck size={ms(12)} color={COCKPIT.success} strokeWidth={2.2} />
+                <AppText style={styles.profileStatText}>
+                  {rider?.healthScore != null ? `Health ${rider.healthScore}` : '—'}
+                </AppText>
               </View>
             </View>
           </View>
@@ -285,31 +349,40 @@ export function MoreScreen(_props: Props) {
           <AppText style={styles.sectionTitle}>Offers & Incentives</AppText>
           <Gift size={ms(16)} color={COCKPIT.inkSubtle} strokeWidth={2} />
         </View>
-        {incentive ? (
+        {incentives && !incentives.restricted && incentives.rules.length > 0 ? (
           <View style={styles.card}>
             <View style={styles.incHead}>
               <View>
-                <AppText style={styles.incTitle}>{incentive.title}</AppText>
+                <AppText style={styles.incTitle}>Milestone bonuses</AppText>
                 <AppText style={styles.incSub}>
-                  {incentive.gigsRequired} gigs · {incentive.loginWindows.join(' · ')}
+                  {incentives.accruedPaisa > 0
+                    ? `${headlineRupees(incentives.accruedPaisa)} earned`
+                    : 'Complete trips to unlock'}
                 </AppText>
               </View>
-              <AppText style={styles.incMax}>{headlineRupees(incentive.maximumPaisa)}</AppText>
             </View>
             <View style={styles.tierRow}>
-              {incentive.tiers.map((tier) => {
-                const locked = deliveriesToday < tier.trips;
+              {incentives.rules.map((rule) => {
+                const locked = !rule.achieved;
                 return (
-                  <View key={tier.trips} style={styles.tier}>
+                  <View key={rule.ruleId} style={styles.tier}>
                     <View style={styles.tierReward}>
-                      <AppText style={styles.tierRewardText}>{headlineRupees(tier.rewardPaisa)}</AppText>
+                      <AppText style={styles.tierRewardText}>{headlineRupees(rule.bonusPaisa)}</AppText>
                     </View>
-                    <AppText style={styles.tierTrips}>{tier.trips} trips</AppText>
+                    <AppText style={styles.tierTrips}>
+                      {rule.current}/{rule.threshold} {rule.metric === 'REFERRALS' ? 'refers' : 'trips'}
+                    </AppText>
                     {locked ? <Lock size={ms(11)} color={COCKPIT.inkSubtle} /> : <ShieldCheck size={ms(11)} color={COCKPIT.success} />}
                   </View>
                 );
               })}
             </View>
+          </View>
+        ) : incentives?.restricted ? (
+          <View style={styles.emptyCard}>
+            <Lock size={ms(18)} color={COCKPIT.inkSubtle} strokeWidth={1.8} />
+            <AppText style={styles.emptyTitle}>Incentives paused</AppText>
+            <AppText style={styles.emptyBody}>Talk to your hub about the active restriction.</AppText>
           </View>
         ) : (
           <View style={styles.emptyCard}>
@@ -398,11 +471,42 @@ export function MoreScreen(_props: Props) {
               Invite a rider you trust to the Faazio Delivery Partner app. Rewards are credited after
               their first completed trips.
             </AppText>
+            {referralInfo?.referralCode ? (
+              <Pressable
+                style={styles.codeChip}
+                onPress={() =>
+                  void Share.share({
+                    message: `My Faazio rider referral code: ${referralInfo.referralCode}`,
+                  }).catch(() => undefined)
+                }
+                accessibilityRole="button"
+              >
+                <AppText style={styles.codeChipLabel}>Your code</AppText>
+                <AppText style={styles.codeChipValue}>{referralInfo.referralCode}</AppText>
+              </Pressable>
+            ) : null}
+            <View style={styles.applyRow}>
+              <TextInput
+                style={styles.applyInput}
+                value={applyCode}
+                onChangeText={(t) => setApplyCode(t.toUpperCase())}
+                placeholder="Enter a referral code"
+                placeholderTextColor={COCKPIT.inkSubtle}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={16}
+              />
+              <Pressable style={styles.applyBtn} onPress={onApplyReferral} disabled={applying} accessibilityRole="button">
+                <AppText style={styles.applyBtnText}>{applying ? '…' : 'Apply'}</AppText>
+              </Pressable>
+            </View>
             <Pressable
               style={styles.modalDone}
               onPress={() => {
                 void Share.share({
-                  message: 'Join me on the Faazio Delivery Partner app and start earning with Faazio.',
+                  message: referralInfo?.referralCode
+                    ? `Join me on the Faazio Delivery Partner app — use my code ${referralInfo.referralCode}: https://faazio.com/delivery`
+                    : 'Join me on the Faazio Delivery Partner app and start earning with Faazio.',
                 }).catch(() => undefined);
                 setRefer(false);
               }}
@@ -431,6 +535,40 @@ const styles = StyleSheet.create({
     backgroundColor: COCKPIT.brand,
   },
   slotCtaText: { ...CT_TYPE.micro, color: COCKPIT.onBrand },
+  codeChip: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    gap: vs(4),
+    paddingVertical: vs(12),
+    borderRadius: CT_RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COCKPIT.border,
+    backgroundColor: COCKPIT.brandSoft,
+    marginBottom: vs(12),
+  },
+  codeChipLabel: { ...CT_TYPE.micro, color: COCKPIT.inkMuted },
+  codeChipValue: { ...CT_TYPE.title, color: COCKPIT.brand, letterSpacing: 2 },
+  applyRow: { flexDirection: 'row', gap: hs(8), alignSelf: 'stretch', marginBottom: vs(12) },
+  applyInput: {
+    flex: 1,
+    height: vs(42),
+    borderRadius: CT_RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COCKPIT.border,
+    backgroundColor: COCKPIT.card,
+    paddingHorizontal: hs(12),
+    color: COCKPIT.ink,
+    ...CT_TYPE.strong,
+  },
+  applyBtn: {
+    height: vs(42),
+    paddingHorizontal: hs(16),
+    borderRadius: CT_RADIUS.sm,
+    backgroundColor: COCKPIT.brand,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  applyBtnText: { ...CT_TYPE.label, color: COCKPIT.onBrand },
 
   profileCard: { flexDirection: 'row', gap: hs(12), backgroundColor: COCKPIT.card, borderRadius: CT_RADIUS.lg, borderWidth: 1, borderColor: COCKPIT.border, padding: hs(16), ...CT_SHADOW.card },
   avatarBig: { width: ms(54), height: ms(54), borderRadius: ms(27), backgroundColor: COCKPIT.brand, alignItems: 'center', justifyContent: 'center' },

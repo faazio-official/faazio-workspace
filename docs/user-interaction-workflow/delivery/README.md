@@ -77,6 +77,7 @@ preserved; the bottom nav moved from a per-screen footer to a real tab navigator
 | Calling | Incoming masked call (customer → rider) — **Partial**: Android ring implemented; iOS customer CallKit and PSTN provisioning pending | `ActiveCall` (FCM full-screen-intent ring) | [calling/incoming.md](./calling/incoming.md) · [calling/edge-cases.md](./calling/edge-cases.md) · [calling/screens.md](./calling/screens.md) |
 | Earnings | Payout ledger | `Payouts` | [earnings/index.md](./earnings/index.md) · [earnings-ledger.md](./earnings/earnings-ledger.md) |
 | Earnings | Single-order breakdown | `EarningsDetail` | [earnings/earnings-detail.md](./earnings/earnings-detail.md) |
+| Earnings | Incentives, referrals, health & own QR | More / Feed / PaymentQr | [earnings/incentives-referrals.md](./earnings/incentives-referrals.md) |
 | Profile | Bottom nav + profile / settings / support / alerts / history | `Main` (`Dashboard`, `Payouts`, `OrderHistory`, `Notifications`, `RiderProfile`), `EditProfile`, `Settings`, `Support` | [more/index.md](./more/index.md) |
 
 ## Cross-cutting rules
