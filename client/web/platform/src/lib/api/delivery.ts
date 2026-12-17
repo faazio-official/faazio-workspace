@@ -41,6 +41,8 @@ export interface DeliveryRider {
   fullName: string;
   stateCode: string;
   hubZone: string;
+  /** admins.district_master code resolved at registration (0241); legacy rows may omit it. */
+  districtCode?: string;
   address?: string;
   city: string;
   pincode: string;
