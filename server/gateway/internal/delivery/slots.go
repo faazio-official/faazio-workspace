@@ -229,7 +229,7 @@ func (r *Repo) BookSlots(ctx context.Context, riderID string, refs []slotRef, no
 		var count int
 		var mine bool
 		if err := tx.QueryRow(ctx, `
-			select count(*), bool_or(rider_id = $3)
+			select count(*), coalesce(bool_or(rider_id = $3), false)
 			  from delivery.rider_slot_bookings
 			 where status = 'BOOKED' and slot_date = $1::date and slot_hour = $2`,
 			ref.Date, ref.Hour, riderID).Scan(&count, &mine); err != nil {
