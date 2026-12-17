@@ -225,6 +225,42 @@ func TestE2ESlotBookingHappyPathAndCapacity(t *testing.T) {
 	}
 }
 
+// TestE2ESlotBookingRejectsMidnightWraparoundHour guards the midnight wraparound: 00:00–00:59 IST
+// (hour 0) is outside the 06:00–23:00 grid, so a booking request for it must be rejected with 400 —
+// never normalised into a "24:00" slot of the previous day.
+func TestE2ESlotBookingRejectsMidnightWraparoundHour(t *testing.T) {
+	srv, pool := newE2EServer(t)
+	rider := seedRider(t, pool, "midnight")
+
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	now := time.Now().In(ist)
+	today := now.Format("2006-01-02")
+	tomorrow := now.AddDate(0, 0, 1).Format("2006-01-02")
+
+	for _, date := range []string{today, tomorrow} {
+		code, body := e2eReq(t, srv, "POST", "/delivery/slots/book", rider.phone, "", map[string]any{
+			"slots": []map[string]any{{"date": date, "hour": 0}},
+		})
+		if code != http.StatusBadRequest {
+			t.Fatalf("midnight (00:00–00:59 IST) booking on %s: got %d want 400: %s", date, code, body)
+		}
+		if strings.Contains(string(body), "24:00") {
+			t.Fatalf("midnight booking on %s: error body mentions a 24:00 slot: %s", date, body)
+		}
+	}
+
+	// No BOOKED row may exist at hour 0 for either day.
+	var count int
+	if err := pool.QueryRow(t.Context(), `
+		select count(*) from delivery.rider_slot_bookings
+		 where slot_hour = 0 and status = 'BOOKED'`).Scan(&count); err != nil {
+		t.Fatalf("count hour-0 bookings: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("hour-0 bookings persisted: got %d want 0", count)
+	}
+}
+
 func TestE2ESlotGridMidnightWraparoundLabel(t *testing.T) {
 	srv, pool := newE2EServer(t)
 	rider := seedRider(t, pool, "grid")
