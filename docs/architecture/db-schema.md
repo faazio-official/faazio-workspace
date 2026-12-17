@@ -2472,7 +2472,7 @@ tables are untouched.
 
 | Table | Purpose |
 |---|---|
-| `delivery.delivery_boys` | Rider profile + KYC review state. `rider_id` PK; `user_id` links the checkout identity that receives the order-ping notification; `phone` is E.164; `email` is the rider contact address (registration + `PUT /delivery/me`, `0103`); `state_code` + `hub_zone` scope dispatch; `vehicle_type`; `max_capacity` is hard-capped by vehicle at intake (`BICYCLE=1`, `TWO_WHEELER=2`, `FOUR_WHEELER=5`); `status` (`APPLIED → PENDING_REVIEW → VERIFIED → ACTIVE`, plus `SUSPENDED`/`BLACKLISTED`/`REJECTED`); `is_available`, `current_load`, `rating`, `completed_orders`, `last_heartbeat_at`. `0102` adds today's shift aggregates: `shift_earnings_paisa` (credited on DROP → DELIVERED) and `shift_reset_at` (last IST day reset) |
+| `delivery.delivery_boys` | Rider profile + KYC review state. `rider_id` PK; `user_id` links the checkout identity that receives the order-ping notification; `phone` is E.164; `email` is the rider contact address (registration + `PUT /delivery/me`, `0103`); `state_code` + `hub_zone` scope dispatch; `vehicle_type`; `max_capacity` is hard-capped by vehicle at intake (`BICYCLE=2`, `TWO_WHEELER=3`, `FOUR_WHEELER=4`); `status` (`APPLIED → PENDING_REVIEW → VERIFIED → ACTIVE`, plus `SUSPENDED`/`BLACKLISTED`/`REJECTED`); `is_available`, `current_load`, `rating`, `completed_orders`, `last_heartbeat_at`. `0102` adds today's shift aggregates: `shift_earnings_paisa` (credited on DROP → DELIVERED) and `shift_reset_at` (last IST day reset) |
 | `delivery.delivery_documents` | One row per captured document (`AADHAAR`, `PAN`, `SELFIE`, `DL_FRONT/BACK`, `RC_FRONT/BACK`, `INSURANCE_FRONT/BACK`). Holds the private R2 `file_key` + optional `media.assets` id only — never a URL or bytes. `status` (`PENDING`/`VERIFIED`/`REJECTED`/`REUPLOAD_REQUESTED`), reviewer + reason |
 | `delivery.delivery_bank_accounts` | Pending-review payout account. Stores the masked tail only (same rule as `sellers.bank_accounts`); the full number is never persisted |
 | `delivery.delivery_orders` | Dispatch job (`ASSIGNED → ACCEPTED → ROUTE_COMPLETE`, or `REJECTED`/`CANCELLED`), store/customer-order ids, `route_sequence` JSONB, distance/ETA, `require_otp`, `expires_at` (45 s accept window). `0043` adds `dispatch_attempts` (max 5 offers) and `excluded_rider_ids` JSONB (riders who declined this job) for the fallback chain. Account deletion resets `route_sequence` to `[]` for a deleted user's rider orders (`0061`) so no retained route points at PII coords. `0194` adds the `RTO` status with `rto_at` / `rto_reason`: a cancellation after pickup cannot be `CANCELLED` because the rider still holds the goods, so the job moves to Return-to-Origin and closes at `POST /delivery/{orderId}/rto/returned` |
@@ -4358,3 +4358,36 @@ gateway resolves a fix with `GET /delivery/geo/resolve-zone?lat=&lng=` (exact H3
 reject a `(stateCode, zoneCode)` that is not an active `delivery.zones` row with `400`.
 `delivery_boys.max_capacity` stays `between 1 and 5` (`0042`), which already admits the exact
 `2 / 3 / 4` vehicle caps (`BICYCLE` 2, `TWO_WHEELER` 3, `FOUR_WHEELER` 4).
+
+## Delivery zones H3 partitioning (`0246_zones_h3_partitioning.sql`)
+
+**Authority:** `server/supabase/migrations/0246_zones_h3_partitioning.sql`,
+`server/gateway/internal/delivery/zones_admin.go`,
+`client/web/platform/app/admin/super/zones/page.client.tsx`.
+
+Legal `admins.district_master` rows stay the district authority; an operational Zone now owns its
+H3 cells explicitly so one cell resolves to exactly one Zone.
+
+- `delivery.zones` adds `zone_id` (unique, backfilled from `zone_code`), `status`
+  (`DRAFT`/`SOFT_LAUNCH`/`LIVE`/`PAUSED`/`ARCHIVED`), `resolution` (7 or 8), `boundary_version`,
+  per-vertical switches (`vertical_food_live`, `vertical_mart_live`, `vertical_pharma_live`),
+  cash-head contact fields, `pricing_override_json`, `manual_surge_amount_paisa`/`manual_surge_expires_at`,
+  `spillover_enabled`/`spillover_wait_seconds`, `neighbor_zone_ids`, `soft_launch_phones`,
+  `centroid_lat`/`centroid_lng`, `area_sq_km`, `updated_at`.
+- `delivery.zone_h3_cells` — PK `h3_cell` (one cell = one Zone; a conflicting paint fails the PK),
+  `zone_id` FK → `delivery.zones` `ON DELETE CASCADE`, `resolution`, `assigned_by`, `assigned_at`.
+  Indexes on `zone_id` and `resolution`. Backfilled from the `0245` `zones.h3_cells` array.
+- `delivery.zone_boundary_history` — `history_id` PK, `(zone_id, boundary_version)` unique,
+  `h3_cells`, `changed_by`, `reason`, `created_at`; baseline row per existing zone.
+- `delivery.unserved_h3_demand` — `h3_cell` PK, `hit_count`, `last_seen_at` (+ index on
+  `last_seen_at desc`) for missed-demand hotspots outside every Zone.
+- `delivery.delivery_orders`, `delivery.delivery_boys` and `delivery.rider_slot_bookings` gain
+  `zone_id` + `zone_boundary_version` (partial indexes on non-null `zone_id`) so in-flight work keeps
+  the Zone it was dispatched under across later boundary edits.
+
+RLS/gateway-only: no client grants. Admin CRUD and paint/split/merge/rollback run through
+`/admin/zones*` (super admin); the rider app resolves its live GPS with
+`GET /delivery/geo/resolve-zone?lat=&lng=` at ₹0. The Super Admin console map loads the India
+vector basemap from `NEXT_PUBLIC_INDIA_PMTILES_URL` (Cloudflare R2 `.pmtiles`, MapLibre GL) and falls
+back to the built-in grid when unset; `NEXT_PUBLIC_INDIA_BOUNDARY_GEOJSON_URL` optionally overlays
+the official India boundary. No Google Maps or Google Geocoding calls are made.
