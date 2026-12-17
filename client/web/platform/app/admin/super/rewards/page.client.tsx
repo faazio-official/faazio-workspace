@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -105,10 +106,9 @@ function SuperRewards() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Rewards"
-        description="Earn/redeem rates apply to the next order. The coin ledger is append-only and server-written."
-      />
+      <SuperHubTabs hub="customers" />
+
+      <PageHeader title="Rewards" description="Earn and redeem rates. The ledger is server-written." />
 
       <SectionCard title="Earn rates by app">
         <p className="mb-4 text-[12px] text-muted-foreground">

@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -270,10 +271,9 @@ function SuperFoodDishQueue() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Food dish queue"
-        description="Every submitted dish waits here: a Food dish cannot go live on the customer app until you approve it."
-      />
+      <SuperHubTabs hub="items" />
+
+      <PageHeader title="Food Dishes" description="Approve a dish before it goes live." />
 
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border p-3">
@@ -285,15 +285,6 @@ function SuperFoodDishQueue() {
               onClick={() => setTab(item.id)}
             />
           ))}
-          {/* Item approval pipeline audit (read-only reference: schema, seller writes, reads, queues) */}
-          <a
-            href="/docs/item-approval-pipeline-forensics.md"
-            target="_blank"
-            rel="noreferrer"
-            className="ml-auto rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold text-info hover:bg-muted"
-          >
-            Architecture report
-          </a>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">

@@ -1,8 +1,10 @@
 "use client";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { KpiStrip } from "@/components/patterns/KpiCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -128,12 +130,30 @@ function SuperOrders() {
   const outForDelivery = data.filter((o) => o.status === "SHIPPED");
   const deliveredToday = data.filter((o) => o.status === "DELIVERED" && isToday(o.statusDate));
 
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const linkedOrder = searchParams.get("order");
+
+  // `?order=<id>` is the order-alert link older bookmarks and the alert doc still use.
+  // Resolve it to that order's detail page (`/admin/super/orders/[id]`); when the row is not on
+  // this page, search the id so the link never lands on an unchanged list.
+  useEffect(() => {
+    if (!linkedOrder) return;
+    const match = data.find(
+      (o) => o.orderId === linkedOrder || (o.orderNumber ?? "") === linkedOrder,
+    );
+    if (match) {
+      router.replace(`/admin/super/orders/${encodeURIComponent(match.orderId)}`);
+      return;
+    }
+    if (!loading) setSearch(linkedOrder);
+  }, [data, linkedOrder, loading, router]);
+
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="All orders"
-        description="Every placed order across all districts. Use this to answer customer delivery inquiries."
-      />
+      <SuperHubTabs hub="orders" />
+
+      <PageHeader title="All Orders" description="Every order, all districts." />
 
       <KpiStrip
         items={[
@@ -258,12 +278,7 @@ function SuperOrders() {
           loading={loading}
           error={error}
           isEmpty={data.length === 0}
-          empty={
-            <EmptyState
-              title="No orders match"
-              description="Clear the filters to see every placed order across districts."
-            />
-          }
+          empty={<EmptyState title="No orders match" description="Clear the filters." />}
         >
           <Table>
             <TableHeader>

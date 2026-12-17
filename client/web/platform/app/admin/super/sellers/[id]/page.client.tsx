@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
 import { formatDate, formatDateTime, formatINR, formatNumber, formatPercent, formatRelative } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import {
   fetchSellerDetail,
   updateStoreCustomerVisibility,
@@ -66,24 +67,58 @@ const PRICE_BANDS = [
 
 type SortKey = "views" | "orders" | "gmv";
 
-/** What the header says about the account, per status — the one line an operator reads first. */
+/** The application ladder a seller walks, in order — the three dots the header stepper shows. */
+const STATUS_STEPS: { status: SellerStatus; label: string }[] = [
+  { status: "INQUIRY", label: "Inquiry" },
+  { status: "PENDING_REVIEW", label: "Review" },
+  { status: "ACTIVE", label: "Active" },
+];
+
+/** One crisp line per status; the full rules live in the seller-status doc, not in the header. */
+const STATUS_LINE: Record<SellerStatus, string> = {
+  ACTIVE: "Approved and trading.",
+  PENDING_REVIEW: "Waiting for approval.",
+  INQUIRY: "Web enquiry — no application yet.",
+  REJECTED: "Rejected — re-applies from the app.",
+  SUSPENDED: "Suspended — no shop taking orders.",
+  PENDING_DELETION: "Queued for deletion — hidden, cannot sell.",
+};
+
 function statusCopy(status: SellerStatus | null): string {
-  switch (status) {
-    case "ACTIVE":
-      return "Approved and trading. The application as submitted sits above the operational figures — payouts stay on the cycle the seller set in their portal settings.";
-    case "PENDING_REVIEW":
-      return "Waiting for approval. Only the application as the merchant filed it is shown — sales, fee and payout figures begin once a shop is live.";
-    case "INQUIRY":
-      return "A web enquiry, not an application yet. The merchant finishes the two steps in the app; nothing trades and nothing settles until then.";
-    case "REJECTED":
-      return "Rejected, and the merchant re-applies from the app with the fields below corrected. No shop on this account is trading.";
-    case "SUSPENDED":
-      return "Suspended, so none of its shops is taking orders. Operational figures return when the account is reactivated.";
-    case "PENDING_DELETION":
-      return "Queued for deletion: the account is hidden and cannot sell. The purge runs once its live orders finish.";
-    default:
-      return "Platform split and settlement for this seller.";
-  }
+  return status ? STATUS_LINE[status] : "Platform split and settlement.";
+}
+
+/** Dot stepper: where this account sits on Inquiry → Review → Active. */
+function StatusStepper({ status }: { status: SellerStatus | null }) {
+  const step = status ? STATUS_STEPS.findIndex((s) => s.status === status) : -1;
+  return (
+    <span className="flex items-center gap-1.5">
+      {STATUS_STEPS.map((item, index) => {
+        const done = step >= 0 && index <= step;
+        return (
+          <span key={item.status} className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                "flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]",
+                done
+                  ? "border-primary/40 bg-primary/10 text-primary"
+                  : "border-border text-muted-foreground",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn("size-1.5 rounded-full", done ? "bg-primary" : "bg-muted-foreground/40")}
+              />
+              {item.label}
+            </span>
+            {index < STATUS_STEPS.length - 1 ? (
+              <span aria-hidden className="h-px w-3 bg-border" />
+            ) : null}
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
 /** The manual verification trail behind the KYC decisions (newest first, as the gateway orders it). */
@@ -390,6 +425,7 @@ export default function SellerLedgerPage() {
         actions={
           <>
             <StatusPill status={detail.status} />
+            <StatusStepper status={detail.status} />
             <SellerSourceBadge source={detail.source} />
             {detail.approvedAt ? (
               <span className="num rounded-full border border-border bg-muted px-2.5 py-0.5 text-[12px] text-muted-foreground">

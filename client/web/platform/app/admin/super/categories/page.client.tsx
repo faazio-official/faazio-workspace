@@ -14,6 +14,7 @@ import {
 import { CategoryRailImageField } from "@/components/categories/CategoryRailImageField";
 import { CategoryRailLayoutCard } from "@/components/categories/CategoryRailLayoutCard";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { StatusPill } from "@/components/patterns/Pills";
@@ -992,9 +993,11 @@ export function CategoriesPage() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="categories" />
+
       <PageHeader
         title="Categories"
-        description="One taxonomy for Mart, Food, Pharma and the home rail. Deactivating a category hides its whole branch; deletes are restorable for 7 days."
+        description="One taxonomy — deactivate hides the branch, deletes are restorable for 7 days."
         actions={
           <div className="flex items-center gap-2">
             <Button

@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, Megaphone, Pencil, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { KpiStrip } from "@/components/patterns/KpiCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -86,7 +87,9 @@ function SuperAds() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Ads" description="Inline sponsored campaigns, billed per click and deducted from sales payouts." />
+      <SuperHubTabs hub="offers" />
+
+      <PageHeader title="Ads" description="Sponsored campaigns, billed per click." />
 
       <KpiStrip
         items={[

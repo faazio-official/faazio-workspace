@@ -4,6 +4,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { AlertTriangle, KeyRound, MailPlus, Plus } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -228,9 +229,11 @@ function DistrictAdminAccounts() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="setup" />
+
       <PageHeader
-        title="District admins"
-        description="Assign admins to any district. A district can have several admins; each admin is scoped to exactly one district and the verticals you grant."
+        title="District Admins"
+        description="One admin, one district, the verticals you grant."
         actions={
           <Button
             size="sm"
@@ -328,8 +331,8 @@ function DistrictAdminAccounts() {
               title={query || stateFilter !== ALL ? "No matching admins" : "No admins yet"}
               description={
                 query || stateFilter !== ALL
-                  ? "Try a different name, email, state or clear the filter."
-                  : "Assign the first district admin to cover KYC and campaigns."
+                  ? "Change the search or filters."
+                  : "Assign the first admin."
               }
             />
           }

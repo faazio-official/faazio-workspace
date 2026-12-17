@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell } from "@/components/patterns/DataState";
 import { StatusPill } from "@/components/patterns/Pills";
@@ -39,9 +40,11 @@ function ReferralsPage() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="customers" />
+
       <PageHeader
         title="Referrals"
-        description="Every code shared, every friend signed up, and the 50 Faazio Coins each first delivered order pays out."
+        description="Codes shared, and 50 coins per first delivered order."
       />
       <div className="grid gap-2.5 sm:grid-cols-3">
         <div className="rounded-[10px] border border-border bg-card px-3.5 py-3">

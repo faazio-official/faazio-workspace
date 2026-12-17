@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { KpiStrip } from "@/components/patterns/KpiCard";
@@ -86,10 +87,9 @@ function SuperFestival() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Festival governance"
-        description="Caps you set here are the hard ceiling for every state campaign and seller opt-in."
-      />
+      <SuperHubTabs hub="offers" />
+
+      <PageHeader title="Festival" description="Hard ceiling for state campaigns and seller opt-in." />
 
       <KpiStrip
         items={[

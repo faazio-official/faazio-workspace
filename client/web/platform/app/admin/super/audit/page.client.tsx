@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -27,19 +28,27 @@ function SuperAudit() {
   const [role, setRole] = useState<Role | "ALL">("ALL");
   const [query, setQuery] = useState("");
   const [entity, setEntity] = useState("");
-  const logs = useAuditLogs({
-    ...(role === "ALL" ? {} : { actorRole: role }),
-    ...(query ? { query } : {}),
-    ...(entity ? { entity } : {}),
-  });
-  const entities = [...new Set(useAuditLogs({}).map((l) => l.entity))].sort();
+  // One read for the table and the entity chips — the unfiltered rows answer both, so opening
+  // this page no longer fires two identical `GET /admin/audit-logs` requests. The predicate
+  // mirrors `listAuditLogs` (role, entity, then action / entity id / actor id).
+  const all = useAuditLogs({});
+  const entities = [...new Set(all.map((l) => l.entity))].sort();
+  const q = query.toLowerCase();
+  const logs = all.filter(
+    (log) =>
+      (role === "ALL" || log.actorRole === role) &&
+      (!entity || log.entity === entity) &&
+      (!q ||
+        log.action.toLowerCase().includes(q) ||
+        log.entityId.toLowerCase().includes(q) ||
+        log.actorId.toLowerCase().includes(q)),
+  );
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Audit log"
-        description="Read-only, retained 7 days. Entries older than 7 days are purged nightly at midnight IST and cannot be recovered."
-      />
+      <SuperHubTabs hub="setup" />
+
+      <PageHeader title="Activity Log" description="Read-only. Purged nightly after 7 days." />
 
       <SectionCard bodyClassName="p-0">
         <div className="space-y-2 border-b border-border p-3">

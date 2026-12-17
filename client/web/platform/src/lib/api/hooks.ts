@@ -892,13 +892,19 @@ export function useDistrictVerticalViews(): {
   return { items, loading, error, reload };
 }
 
-/** Trashed districts (GET /admin/districts/trash) still inside the 7-day restore window. */export function useDeletedDistricts(stateCode?: string) {
+/**
+ * Trashed districts (GET /admin/districts/trash) still inside the 7-day restore window.
+ * `enabled` keeps the read lazy: the coverage page only asks for the trash when its Deleted
+ * chip is on, so opening the page no longer fires two district reads.
+ */
+export function useDeletedDistricts(stateCode?: string, enabled = true) {
   const [items, setItems] = useState<api.AdminDistrictRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
   const dataVersion = usePortalDataVersion();
 
   const reload = useCallback(() => {
+    if (!enabled) return;
     if (!remoteConfigured()) {
       setLoading(false);
       return;
@@ -916,11 +922,17 @@ export function useDistrictVerticalViews(): {
         setError(err instanceof Error ? err.message : "Could not load deleted districts.");
       })
       .finally(() => setLoading(false));
-  }, [stateCode]);
+  }, [enabled, stateCode]);
 
   useEffect(() => {
+    if (!enabled) {
+      setItems([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     reload();
-  }, [reload, dataVersion]);
+  }, [enabled, reload, dataVersion]);
 
   return { items, loading, error, reload };
 }

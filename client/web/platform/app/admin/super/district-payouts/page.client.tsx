@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { DataShell } from "@/components/patterns/DataState";
 import { StatusPill } from "@/components/patterns/Pills";
 import { fetchPayoutAccounts, reviewPayoutAccount, type PayoutAccountRow } from "@/lib/api";
@@ -39,10 +40,9 @@ function DistrictPayoutsPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="District payouts"
-        description="Bank and UPI accounts districts submit for settlement. Verify the details before approving."
-      />
+      <SuperHubTabs hub="payouts" />
+
+      <PageHeader title="District Payouts" description="District settlement accounts." />
       {error ? (
         <p className="rounded-[10px] border border-warning/40 bg-warning/10 px-3 py-2 text-[13px]">
           Payout queue unavailable right now.

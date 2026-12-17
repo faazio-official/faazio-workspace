@@ -56,24 +56,172 @@ export interface NavItem {
    * entry, and a deep link to it renders the no-access state (0179). Omitted = always visible.
    */
   capability?: CapabilityKey;
+  /**
+   * The hub whose tab strip lives under this entry (e.g. Rider Payouts under Payouts). Each tab
+   * keeps its own capability, so folding a route into a hub never widens or narrows a grant —
+   * `navGuard` is what decides access, `activeNavHref` is what highlights the sidebar.
+   */
+  hub?: SuperHubKey;
 }
+
+/** One tab of a Super Admin hub. `to` is the full route, so links never depend on a base path. */
+export interface SuperHubTab {
+  label: string;
+  to: string;
+  icon: LucideIcon;
+  /** Same rule as `NavItem.capability`: the tab is hidden (and deep links are refused) without it. */
+  capability?: CapabilityKey | undefined;
+}
+
+/**
+ * Super Admin hubs: the 39 old sidebar links fold into these tab strips, so the sidebar stays
+ * 14 plain-English entries while every old route (bookmarks, push deep links, `?productId=`,
+ * `?dishId=`, `?email=&role=&district=`…) keeps its own page and its own capability guard.
+ */
+export const SUPER_HUBS = {
+  insights: [
+    { label: "Overview", to: "/admin/super/analytics", icon: BarChart3, capability: "analytics.read" },
+    { label: "Speed", to: "/admin/super/velocity", icon: TrendingUp, capability: "analytics.read" },
+    { label: "Views", to: "/admin/super/product-views", icon: Eye, capability: "productViews.read" },
+    { label: "Data Map", to: "/admin/super/coverage", icon: Grid2x2, capability: "coverage.read" },
+  ],
+  orders: [
+    { label: "All Orders", to: "/admin/super/orders", icon: Activity, capability: "orders.read" },
+    { label: "Assign Rider", to: "/admin/super/delivery/manual-allocation", icon: Truck, capability: "delivery.dispatch" },
+  ],
+  sellers: [
+    { label: "All Sellers", to: "/admin/super/sellers", icon: Store, capability: "sellers.read" },
+    { label: "New Drafts", to: "/admin/super/sell-with-us-drafts", icon: Inbox, capability: "sellerDrafts.manage" },
+    { label: "Fee Requests", to: "/admin/super/fee-change-requests", icon: Receipt, capability: "sellers.read" },
+    { label: "Edit Requests", to: "/admin/super/seller-change-requests", icon: Banknote, capability: "sellers.review" },
+  ],
+  riders: [
+    { label: "Applications & Roster", to: "/admin/super/delivery-boys", icon: Truck, capability: "riders.read" },
+    { label: "Rules & Limits", to: "/admin/super/delivery/controls", icon: ShieldCheck, capability: "riders.read" },
+  ],
+  items: [
+    { label: "Products", to: "/admin/super/products", icon: Package, capability: "catalog.read" },
+    { label: "Food Dishes", to: "/admin/super/menus", icon: UtensilsCrossed, capability: "catalog.read" },
+  ],
+  categories: [
+    { label: "Categories", to: "/admin/super/categories", icon: Tags, capability: "catalog.read" },
+    { label: "Food List", to: "/admin/super/food-master", icon: BookOpen, capability: "catalog.read" },
+  ],
+  customers: [
+    { label: "Directory", to: "/admin/super/users", icon: Users, capability: "portalUsers.read" },
+    { label: "Rewards", to: "/admin/super/rewards", icon: Coins, capability: "rewards.manage" },
+    { label: "Referrals", to: "/admin/super/referrals", icon: Gift, capability: "rewards.manage" },
+  ],
+  offers: [
+    { label: "Coupons", to: "/admin/super/coupons", icon: Ticket, capability: "promo.read" },
+    { label: "Festival", to: "/admin/super/festival", icon: PartyPopper, capability: "festival.read" },
+    { label: "Ads", to: "/admin/super/ads", icon: Megaphone, capability: "ads.read" },
+  ],
+  "app-look": [
+    { label: "Home Layout", to: "/admin/super/sdui", icon: LayoutTemplate, capability: "sdui.read" },
+    { label: "Past Versions", to: "/admin/super/layouts", icon: Layers, capability: "sdui.read" },
+  ],
+  payouts: [
+    { label: "Seller Payouts", to: "/admin/super/payouts", icon: Banknote, capability: "payouts.read" },
+    { label: "Rider Payouts", to: "/admin/super/delivery/payouts", icon: Receipt, capability: "deliveryPayouts.read" },
+    { label: "Rider Tips", to: "/admin/super/delivery/tips", icon: Coins, capability: "deliveryPayouts.read" },
+    { label: "District Payouts", to: "/admin/super/district-payouts", icon: Wallet, capability: "districtAdmins.read" },
+  ],
+  fees: [
+    { label: "Order Fees", to: "/admin/super/pricing", icon: Receipt, capability: "pricing.read" },
+    { label: "GST Rates", to: "/admin/super/gst-rates", icon: Tags, capability: "tax.read" },
+  ],
+  setup: [
+    { label: "Zones", to: "/admin/super/districts", icon: Grid2x2, capability: "districts.read" },
+    { label: "District Admins", to: "/admin/super/district-admins", icon: UserCog, capability: "districtAdmins.read" },
+    { label: "Team & Access", to: "/admin/super/hierarchy", icon: Users, capability: "portalUsers.read" },
+    { label: "Logins & Keys", to: "/admin/super/credentials", icon: KeyRound, capability: "portalUsers.read" },
+    { label: "App Config", to: "/admin/super/app-config", icon: SlidersHorizontal, capability: "appConfig.read" },
+    { label: "Legal", to: "/admin/super/legal", icon: FileText, capability: "appConfig.read" },
+    { label: "Activity Log", to: "/admin/super/audit", icon: ShieldCheck, capability: "audit.read" },
+    { label: "Account & Theme", to: "/admin/super/settings", icon: Settings, capability: undefined },
+  ],
+} as const satisfies Record<string, readonly SuperHubTab[]>;
+
+export type SuperHubKey = keyof typeof SUPER_HUBS;
+
+/** Same table, widened: indexing a union of literal tuples cannot be mapped over directly. */
+const HUB_TABS: Record<SuperHubKey, readonly SuperHubTab[]> = SUPER_HUBS;
 
 export function normalizeNavPath(value: string) {
   return value.replace(/\/+$/, "") || "/";
 }
 
 /**
+ * Every path a nav entry owns: the entry itself plus the hub tabs folded under it. A path matches
+ * exactly, or as a parent of a deeper route when the entry is not `exact`.
+ */
+function navMatches(item: NavItem, current: string): string | null {
+  const tabs = item.hub ? HUB_TABS[item.hub].map((tab) => tab.to) : [];
+  let best: string | null = null;
+  let bestLen = -1;
+  for (const candidate of [item.to, ...tabs]) {
+    const href = normalizeNavPath(candidate);
+    const exactOnly = candidate === item.to && Boolean(item.exact);
+    const matches = current === href || (!exactOnly && current.startsWith(`${href}/`));
+    if (matches && href.length > bestLen) {
+      best = href;
+      bestLen = href.length;
+    }
+  }
+  return best;
+}
+
+/**
  * Longest matching nav prefix wins, so a base route (e.g. `/admin/district`)
- * is not marked active on a child page (`/admin/district/sellers`).
+ * is not marked active on a child page (`/admin/district/sellers`), and a hub tab
+ * (e.g. Rider Payouts) keeps its own entry highlighted.
  */
 export function activeNavHref(pathname: string, nav: NavItem[]) {
   const current = normalizeNavPath(pathname);
   let best = "";
+  let bestLen = -1;
   for (const item of nav) {
-    const href = normalizeNavPath(item.to);
-    const matches = current === href || (!item.exact && current.startsWith(`${href}/`));
-    if (matches && href.length > best.length) {
-      best = href;
+    const matched = navMatches(item, current);
+    if (matched && matched.length > bestLen) {
+      best = normalizeNavPath(item.to);
+      bestLen = matched.length;
+    }
+  }
+  return best;
+}
+
+/**
+ * The route that owns `pathname` and the capability that guards it. A hub tab is guarded by its
+ * own capability (never the hub entry's), so folding route into a hub changes only the sidebar:
+ * `/admin/super/delivery/payouts` still needs `deliveryPayouts.read`, not `payouts.read`.
+ */
+export function navGuard(
+  pathname: string,
+  nav: NavItem[],
+): { label: string; capability: CapabilityKey | undefined } | null {
+  const current = normalizeNavPath(pathname);
+  let best: { label: string; capability: CapabilityKey | undefined } | null = null;
+  let bestLen = -1;
+  for (const item of nav) {
+    const routes: { label: string; to: string; capability: CapabilityKey | undefined }[] = [
+      { label: item.label, to: item.to, capability: item.capability },
+      ...(item.hub
+        ? HUB_TABS[item.hub].map((tab) => ({
+            label: tab.label,
+            to: tab.to,
+            capability: tab.capability,
+          }))
+        : []),
+    ];
+    for (const route of routes) {
+      const href = normalizeNavPath(route.to);
+      const exactOnly = route.to === item.to && Boolean(item.exact);
+      const matches = current === href || (!exactOnly && current.startsWith(`${href}/`));
+      if (matches && href.length > bestLen) {
+        best = { label: route.label, capability: route.capability };
+        bestLen = href.length;
+      }
     }
   }
   return best;
@@ -145,44 +293,18 @@ export const DISTRICT_ADMIN_NAV: NavItem[] = [
 ];
 
 export const SUPER_ADMIN_NAV: NavItem[] = [
-  { label: "Command center", to: "/admin/super", icon: Gauge, group: "Overview", exact: true },
-  { label: "Team & Access", to: "/admin/super/hierarchy", icon: UserCog, group: "Governance", capability: "portalUsers.read" },
-  { label: "Approvals", to: "/admin/super/approvals", icon: CheckSquare, group: "Governance", capability: "approvals.read" },
-  { label: "Credentials", to: "/admin/super/credentials", icon: KeyRound, group: "Governance", capability: "portalUsers.read" },
-  { label: "App config", to: "/admin/super/app-config", icon: SlidersHorizontal, group: "Governance", capability: "appConfig.read" },
-  { label: "Legal & policies", to: "/admin/super/legal", icon: FileText, group: "Governance", capability: "appConfig.read" },
-  { label: "District coverage", to: "/admin/super/districts", icon: Grid2x2, group: "Governance", capability: "districts.read" },
-  { label: "Customers", to: "/admin/super/users", icon: Users, group: "Operations", capability: "portalUsers.read" },
-  { label: "Sellers", to: "/admin/super/sellers", icon: Users, group: "Supply", capability: "sellers.read" },
-  { label: "Sell with us drafts", to: "/admin/super/sell-with-us-drafts", icon: Inbox, group: "Supply", capability: "sellerDrafts.manage" },
-  { label: "Fee change requests", to: "/admin/super/fee-change-requests", icon: Receipt, group: "Supply", capability: "sellers.read" },
-  { label: "Seller change requests", to: "/admin/super/seller-change-requests", icon: Banknote, group: "Supply", capability: "sellers.review" },
-  { label: "Delivery partners", to: "/admin/super/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },
-  { label: "Rider controls", to: "/admin/super/delivery/controls", icon: ShieldCheck, group: "Supply", capability: "riders.read" },
-  { label: "Products", to: "/admin/super/products", icon: Package, group: "Supply", capability: "catalog.read" },
-  // Food dishes are `directory.menus` rows, not catalog products, so they have their own queue (0240).
-  { label: "Food Dish Queue", to: "/admin/super/menus", icon: UtensilsCrossed, group: "Supply", capability: "catalog.read" },
-  { label: "GST rates", to: "/admin/super/gst-rates", icon: Tags, group: "Supply", capability: "tax.read" },
-  { label: "Order pricing", to: "/admin/super/pricing", icon: Receipt, group: "Supply", capability: "pricing.read" },
-  { label: "Categories", to: "/admin/super/categories", icon: Tags, group: "Supply", capability: "catalog.read" },
-  { label: "Food master", to: "/admin/super/food-master", icon: BookOpen, group: "Supply", capability: "catalog.read" },
-  { label: "Festival", to: "/admin/super/festival", icon: PartyPopper, group: "Growth", capability: "festival.read" },
-  { label: "Coupons", to: "/admin/super/coupons", icon: Ticket, group: "Growth", capability: "promo.read" },
-  { label: "Ads", to: "/admin/super/ads", icon: Megaphone, group: "Growth", capability: "ads.read" },
-  { label: "App layout", to: "/admin/super/sdui", icon: LayoutTemplate, group: "Growth", capability: "sdui.read" },
-  { label: "Layout history", to: "/admin/super/layouts", icon: Layers, group: "Growth", capability: "sdui.read" },
-  { label: "Analytics", to: "/admin/super/analytics", icon: BarChart3, group: "Operations", capability: "analytics.read" },
-  { label: "Velocity", to: "/admin/super/velocity", icon: TrendingUp, group: "Operations", capability: "analytics.read" },
-  { label: "Referrals", to: "/admin/super/referrals", icon: Gift, group: "Operations", capability: "rewards.manage" },
-  { label: "District payouts", to: "/admin/super/district-payouts", icon: Banknote, group: "Operations", capability: "districtAdmins.read" },
-  { label: "Product visits", to: "/admin/super/product-views", icon: Eye, group: "Operations", capability: "productViews.read" },
-  { label: "All orders", to: "/admin/super/orders", icon: Activity, group: "Operations", capability: "orders.read" },
-  { label: "Manual allocation", to: "/admin/super/delivery/manual-allocation", icon: Truck, group: "Operations", capability: "delivery.dispatch" },
-  { label: "Manual payouts", to: "/admin/super/payouts", icon: Banknote, group: "Operations", capability: "payouts.read" },
-  { label: "Delivery payouts", to: "/admin/super/delivery/payouts", icon: Receipt, group: "Operations", capability: "deliveryPayouts.read" },
-  { label: "Rider tips", to: "/admin/super/delivery/tips", icon: Coins, group: "Operations", capability: "deliveryPayouts.read" },
-  { label: "Audit log", to: "/admin/super/audit", icon: ShieldCheck, group: "Operations", capability: "audit.read" },
-  { label: "Coverage", to: "/admin/super/coverage", icon: LayoutGrid, group: "Operations", capability: "coverage.read" },
-  { label: "Rewards", to: "/admin/super/rewards", icon: Coins, group: "Operations", capability: "rewards.manage" },
-  { label: "Settings", to: "/admin/super/settings", icon: Settings, group: "Operations" },
+  { label: "Home", to: "/admin/super", icon: Gauge, group: "Home", exact: true },
+  { label: "Insights", to: "/admin/super/analytics", icon: BarChart3, group: "Home", capability: "analytics.read", hub: "insights" },
+  { label: "Orders", to: "/admin/super/orders", icon: Activity, group: "Orders", capability: "orders.read", hub: "orders" },
+  { label: "Sellers", to: "/admin/super/sellers", icon: Store, group: "Partners", capability: "sellers.read", hub: "sellers" },
+  { label: "Riders", to: "/admin/super/delivery-boys", icon: Truck, group: "Partners", capability: "riders.read", hub: "riders" },
+  { label: "Items to Review", to: "/admin/super/products", icon: Package, group: "Catalog", capability: "catalog.read", hub: "items" },
+  { label: "Categories", to: "/admin/super/categories", icon: Tags, group: "Catalog", capability: "catalog.read", hub: "categories" },
+  { label: "Customers", to: "/admin/super/users", icon: Users, group: "Customers & Offers", capability: "portalUsers.read", hub: "customers" },
+  { label: "Offers & Ads", to: "/admin/super/coupons", icon: Ticket, group: "Customers & Offers", capability: "promo.read", hub: "offers" },
+  { label: "App Look", to: "/admin/super/sdui", icon: LayoutTemplate, group: "Customers & Offers", capability: "sdui.read", hub: "app-look" },
+  { label: "Payouts", to: "/admin/super/payouts", icon: Banknote, group: "Money", capability: "payouts.read", hub: "payouts" },
+  { label: "Fees & Tax", to: "/admin/super/pricing", icon: Receipt, group: "Money", capability: "pricing.read", hub: "fees" },
+  { label: "Approvals", to: "/admin/super/approvals", icon: CheckSquare, group: "Setup", capability: "approvals.read" },
+  { label: "Settings", to: "/admin/super/settings", icon: Settings, group: "Setup", hub: "setup" },
 ];

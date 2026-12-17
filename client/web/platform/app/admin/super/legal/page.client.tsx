@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { FileText, Pencil, Save } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Button } from "@/components/ui/button";
@@ -85,9 +86,11 @@ export default function LegalDocumentsPage() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="setup" />
+
       <PageHeader
-        title="Legal & policies"
-        description="The seller and customer agreements every Faazio user signs. Saving a document bumps its version — sellers whose acceptance is older must sign again."
+        title="Legal"
+        description="Saving a document bumps its version; older acceptances must sign again."
       />
 
       <SectionCard title="Documents" bodyClassName="p-0">

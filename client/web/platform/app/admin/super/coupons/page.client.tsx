@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -46,7 +47,9 @@ function SuperCoupons() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Coupons" description="Global coupons apply in every state; state coupons stay local." />
+      <SuperHubTabs hub="offers" />
+
+      <PageHeader title="Coupons" description="Global coupons everywhere; state coupons stay local." />
 
       <SectionCard title="Issue a global coupon">
         <div className="grid gap-4 md:grid-cols-5">

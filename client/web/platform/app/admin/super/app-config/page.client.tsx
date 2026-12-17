@@ -4,6 +4,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -295,9 +296,11 @@ function AppConfigPage() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="setup" />
+
       <PageHeader
-        title="App config"
-        description="The central remote config every Faazio app fetches on boot. Edit a value here and the next app boot picks it up — no app-store review."
+        title="App Config"
+        description="Remote config every app reads on boot."
         actions={
           <div className="flex items-center gap-1.5">
             <ComponentHelp id="new-config" label="About adding a config key" />

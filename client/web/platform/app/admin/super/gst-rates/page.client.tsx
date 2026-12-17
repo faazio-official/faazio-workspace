@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Button } from "@/components/ui/button";
@@ -132,9 +133,11 @@ function SuperGSTRates() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="fees" />
+
       <PageHeader
-        title="GST rates"
-        description="The GST rate pick-list. Each row is a named slab — the superadmin assigns one to every category and sub-category on the Categories page, so checkout tax always follows the category."
+        title="GST Rates"
+        description="Named slabs — checkout tax follows the category."
         actions={
           <Button size="sm" className="gap-2" onClick={openCreate}>
             <Plus className="size-4" /> New GST rate
