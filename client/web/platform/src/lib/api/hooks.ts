@@ -1236,6 +1236,35 @@ export function useAnalyticsRanks(days = 30): api.AnalyticsRanks {
 }
 
 /**
+ * Super Admin routing telemetry (`GET /analytics/routing`): Google Routes quota usage against
+ * the 70,000 India Essentials free cap, H3 fallback count, quote-lock cache hits and the average
+ * quoted vs actual rider distance. Live DB read — no seeded numbers.
+ */
+export function useRoutingMetrics(): { data: api.RoutingMetrics | null; failed: boolean } {
+  const [data, setData] = useState<api.RoutingMetrics | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!remoteConfigured()) return;
+    let cancelled = false;
+    api
+      .fetchRoutingMetrics()
+      .then((rows) => {
+        if (!cancelled) {
+          setData(rows);
+          setFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return { data, failed };
+}
+
+/**
  * Store reviews for the signed-in seller (`GET /seller/reviews`). Returns rows plus a reload so a
  * written reply refetches from Postgres instead of mutating a local copy.
  */

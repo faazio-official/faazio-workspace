@@ -117,6 +117,13 @@ type Order struct {
 	DeliverySurgeReason  string          `json:"deliverySurgeReason,omitempty"`
 	DeliveryBillingBasis json.RawMessage `json:"deliveryBillingBasis,omitempty"`
 
+	// Quote-locked road distance snapshot (0238): the checkout quote km fed into the rate card,
+	// the engine behind it (google | h3_fallback) and the hash binding the pinned store
+	// coordinates + rounded drop fix.
+	QuotedDistanceKm float64 `json:"quotedDistanceKm,omitempty"`
+	RouteProvider    string  `json:"routeProvider,omitempty"`
+	QuoteHash        string  `json:"quoteHash,omitempty"`
+
 	// RefundedPaisa is set on a seller rejection response so the app can show the customer refund
 	// amount. It is never stored on checkout.orders (the payment ledger owns money state).
 	RefundedPaisa int64 `json:"refundedPaisa,omitempty"`
@@ -575,7 +582,8 @@ select order_id, order_number, user_id, coalesce(address_id,''), placed_at, stat
        coalesce(tcs_paisa,0), coalesce(tds_paisa,0), coalesce(total_charged_paisa,0),
        coalesce(delivery_zone_id,''), coalesce(delivery_distance_km,0)::float8,
        coalesce(delivery_surge_paisa,0), coalesce(delivery_surge_reason,''), delivery_billing_basis,
-       coalesce(payment_status,''), coalesce(rejection_reason,'')
+       coalesce(payment_status,''), coalesce(rejection_reason,''),
+       coalesce(quoted_distance_km,0)::float8, coalesce(route_provider,'h3_fallback'), coalesce(quote_hash,'')
   from checkout.orders`
 
 func scanOrderHeaders(rows pgx.Rows) ([]Order, error) {
@@ -595,7 +603,7 @@ func scanOrderHeaders(rows pgx.Rows) ([]Order, error) {
 			&o.PlatformGSTPaisa, &o.DeliveryFeePaisa, &o.TCSPaisa, &o.TDSPaisa,
 			&o.TotalChargedPaisa, &o.DeliveryZoneID, &o.DeliveryDistanceKm,
 			&o.DeliverySurgePaisa, &o.DeliverySurgeReason, &basis, &o.PaymentStatus,
-			&o.RejectionReason); err != nil {
+			&o.RejectionReason, &o.QuotedDistanceKm, &o.RouteProvider, &o.QuoteHash); err != nil {
 			return nil, err
 		}
 		o.Pickup = json.RawMessage(pickup)
@@ -1253,14 +1261,16 @@ func (r *Repo) OrderByID(ctx context.Context, orderID string) (Order, bool, erro
 		       coalesce(tcs_paisa,0), coalesce(tds_paisa,0), coalesce(total_charged_paisa,0),
 		       coalesce(delivery_zone_id,''), coalesce(delivery_distance_km,0)::float8,
 		       coalesce(delivery_surge_paisa,0), coalesce(delivery_surge_reason,''), delivery_billing_basis,
-		       coalesce(payment_status,'')
+		       coalesce(payment_status,''), coalesce(quoted_distance_km,0)::float8,
+		       coalesce(route_provider,'h3_fallback'), coalesce(quote_hash,'')
 		  from checkout.orders where order_id = $1`, orderID).
 		Scan(&o.ID, &o.OrderNumber, &o.UserID, &o.AddressID, &placedAt, &o.Status,
 			&statusDate, &o.Fulfillment, &o.VendorStoreIDs, &pickup, &pickups,
 			&o.InvoiceID, &o.TaxableValuePaisa, &o.ProductTaxPaisa, &o.PlatformFeePaisa,
 			&o.PlatformGSTPaisa, &o.DeliveryFeePaisa, &o.TCSPaisa, &o.TDSPaisa,
 			&o.TotalChargedPaisa, &o.DeliveryZoneID, &o.DeliveryDistanceKm,
-			&o.DeliverySurgePaisa, &o.DeliverySurgeReason, &basis, &o.PaymentStatus)
+			&o.DeliverySurgePaisa, &o.DeliverySurgeReason, &basis, &o.PaymentStatus,
+			&o.QuotedDistanceKm, &o.RouteProvider, &o.QuoteHash)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return Order{}, false, nil
@@ -2140,18 +2150,20 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 		   delivery_latitude, delivery_longitude, invoice_id, taxable_value_paisa, product_tax_paisa,
 		   platform_fee_paisa, platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa, total_charged_paisa,
 		   delivery_zone_id, delivery_distance_km, delivery_surge_paisa, delivery_surge_reason, delivery_billing_basis,
-		   payment_status, estimated_prep_mins, tip_paisa, payment_mode, coupon_code)
+		   payment_status, estimated_prep_mins, tip_paisa, payment_mode, coupon_code,
+		   quoted_distance_km, route_provider, quote_hash)
 		values ($1,$2,$3,$4, now(), $5::order_status, $6::fulfillment_mode, $7, $8, $9::jsonb, $10::jsonb, $11, $12,
 		        nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21,
 		        nullif($22,''), $23, $24, $25, $26::jsonb, coalesce(nullif($27,''),'PAID'), $28, $29,
-		        coalesce(nullif($30,''),'UPI'), coalesce(nullif($31,''),''))`,
+		        coalesce(nullif($30,''),'UPI'), coalesce(nullif($31,''),''),
+		        coalesce(($32::float8)::numeric,0), coalesce(nullif($33,''),'h3_fallback'), coalesce(nullif($34,''),''))`,
 		o.ID, o.OrderNumber, o.UserID, nullIfEmpty(o.AddressID), o.Status, fulfillment, totalPaisa(lines), o.VendorStoreIDs,
 		nullIfEmptyJSON(o.Pickup), nullIfEmptyJSON(o.Pickups), o.DeliveryLatitude, o.DeliveryLongitude,
 		o.InvoiceID, o.TaxableValuePaisa, o.ProductTaxPaisa, o.PlatformFeePaisa, o.PlatformGSTPaisa,
 		o.DeliveryFeePaisa, o.TCSPaisa, o.TDSPaisa, o.TotalChargedPaisa,
 		o.DeliveryZoneID, o.DeliveryDistanceKm, o.DeliverySurgePaisa, o.DeliverySurgeReason,
 		nullIfEmptyJSON(o.DeliveryBillingBasis), o.PaymentStatus, o.EstimatedPrepMins, o.TipPaisa, o.PaymentMode,
-		o.CouponCode); err != nil {
+		o.CouponCode, o.QuotedDistanceKm, o.RouteProvider, o.QuoteHash); err != nil {
 		return err
 	}
 	// Coupon usage cap + per-user limit (0225). The conditional UPDATE is the atomic guard: exactly

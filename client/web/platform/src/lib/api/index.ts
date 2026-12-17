@@ -5201,6 +5201,44 @@ export async function fetchAnalyticsRanks(days = 30): Promise<AnalyticsRanks> {
   return remote.get<AnalyticsRanks>(`/analytics/ranks?days=${days}`);
 }
 
+export type RoutingMetricsDay = {
+  date: string;
+  googleCalls: number;
+  h3Fallbacks: number;
+  cacheHits: number;
+};
+
+/** Google Routes quota usage (70,000 free India Essentials cap), H3 fallbacks and distance accuracy. */
+export type RoutingMetrics = {
+  billingMonth: string;
+  googleCalls: number;
+  h3Fallbacks: number;
+  cacheHits: number;
+  monthlyCap: number;
+  softCap: number;
+  avgQuotedKm: number;
+  avgActualKm: number;
+  daily: RoutingMetricsDay[];
+};
+
+/** Super Admin routing telemetry (GET /analytics/routing). */
+export async function fetchRoutingMetrics(): Promise<RoutingMetrics> {
+  if (!remoteConfigured()) {
+    return {
+      billingMonth: "",
+      googleCalls: 0,
+      h3Fallbacks: 0,
+      cacheHits: 0,
+      monthlyCap: 70000,
+      softCap: 68000,
+      avgQuotedKm: 0,
+      avgActualKm: 0,
+      daily: [],
+    };
+  }
+  return remote.get<RoutingMetrics>("/analytics/routing");
+}
+
 /* ---------------------------------- audit -------------------------------- */
 
 export function listAuditLogs(filter: { actorRole?: Role | undefined; entity?: string | undefined; query?: string | undefined } = {}) {

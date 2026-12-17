@@ -169,6 +169,36 @@ type Service struct {
 	festivals          contracts.FestivalLookup
 	cache              *cache.Cache
 	logger             *slog.Logger
+	// routes resolves the quote-locked checkout road distance (Google Routes Essentials with
+	// the H3 fallback). Nil keeps the local H3 road estimate in unit contexts.
+	routes RouteProvider
+}
+
+// RouteProvider resolves the quote-locked road distance for one store pin → drop fix. It is
+// wired in the composition root to geo.RoutesProvider; checkout never calls Google directly.
+type RouteProvider interface {
+	ResolveShortestDriveDistance(ctx context.Context, originLat, originLng, destLat, destLng float64) (geo.RouteResult, error)
+}
+
+// WithRouteProvider wires the road-distance resolver (15-minute quote lock + 68k hard cap).
+func (s *Service) WithRouteProvider(routes RouteProvider) *Service {
+	s.routes = routes
+	return s
+}
+
+// resolveRoadLeg returns the checkout road distance for one store → drop leg. With no resolver
+// wired it falls back to the free H3 road estimate; a wired resolver already falls back to H3
+// on its own missing key / cap / provider failure.
+func (s *Service) resolveRoadLeg(ctx context.Context, originLat, originLng, destLat, destLng float64) (distanceKm float64, provider, quoteHash string, err error) {
+	if s.routes == nil {
+		preview := geo.PreviewRoute(originLat, originLng, destLat, destLng)
+		return preview.DistanceKm, preview.Provider, preview.QuoteHash, nil
+	}
+	result, err := s.routes.ResolveShortestDriveDistance(ctx, originLat, originLng, destLat, destLng)
+	if err != nil {
+		return 0, "", "", err
+	}
+	return result.DistanceKm, result.Provider, result.QuoteHash, nil
 }
 
 // NewService builds the checkout service. rewards/coupons/discounts/ads/surge/weather/festivals may
@@ -566,14 +596,17 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	}
 
 	// Delivery fee is dynamic: PICKUP waives it; DELIVERY distances the order's pinned stores to
-	// the customer's live drop fix (Haversine), resolves the drop zone and applies the rate card
-	// plus the active night/weather/festival surges. The same breakdown is stored on the order so
-	// the rider payout reuses the customer-paid surges 1:1. With no live fix the base card applies.
+	// the customer's live drop fix (the 15-minute quote-locked road distance, H3 fallback),
+	// resolves the drop zone and applies the rate card plus the active night/weather/festival
+	// surges. The same breakdown is stored on the order so the rider payout reuses the
+	// customer-paid surges 1:1. With no live fix the base card applies.
 	deliverySettings, err := s.repo.DeliveryFeeSettings(ctx)
 	if err != nil {
 		return Order{}, err
 	}
 	deliveryPrice := pricing.PriceBreakdown{}
+	routeProvider := geo.RouteH3Fallback
+	quoteHash := ""
 	if req.Fulfillment != "PICKUP" {
 		distanceKm := 0.0
 		cellID := ""
@@ -588,10 +621,18 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 			if err != nil {
 				return Order{}, err
 			}
-			// Charge for the furthest store in a multi-store order (honest worst case).
-			for _, c := range coords {
-				if d := haversineKm(lat, lng, c.Latitude, c.Longitude); d > distanceKm {
-					distanceKm = d
+			// Charge for the furthest store in a multi-store order (honest worst case). Each leg
+			// resolves through the 15-minute checkout quote lock, so an order placed inside the
+			// checkout window reuses the quoted road distance with no second Google call.
+			for storeID, c := range coords {
+				legKm, legProvider, _, legErr := s.resolveRoadLeg(ctx, c.Latitude, c.Longitude, lat, lng)
+				if legErr != nil {
+					return Order{}, legErr
+				}
+				if legKm > distanceKm {
+					distanceKm = legKm
+					routeProvider = legProvider
+					quoteHash = geo.QuoteHashForStore(storeID, c.Latitude, c.Longitude, lat, lng)
 				}
 			}
 		}
@@ -694,6 +735,9 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	// Persist the customer-paid basis; payout reuses it (never re-derives surges from query params).
 	order.DeliveryZoneID = deliveryPrice.ZoneID
 	order.DeliveryDistanceKm = deliveryPrice.DistanceKm
+	order.QuotedDistanceKm = deliveryPrice.DistanceKm
+	order.RouteProvider = routeProvider
+	order.QuoteHash = quoteHash
 	order.DeliverySurgePaisa = deliveryPrice.NightSurgePaisa + deliveryPrice.WeatherSurgePaisa + deliveryPrice.FestivalSurgePaisa
 	order.DeliverySurgeReason = strings.Join(deliveryPrice.SurgeReasons, ",")
 	if req.Fulfillment != "PICKUP" {
@@ -929,23 +973,68 @@ func (s *Service) CreateOrderFromRx(ctx context.Context, q contracts.Prescriptio
 // surge line. It is the same shape persisted on the order at settlement.
 type DeliveryFeeQuote = pricing.PriceBreakdown
 
-// DeliveryFeeForStore computes the full delivery bill between one store's pinned location and the
-// customer's fix: rate card + zone + active surges. An unpinned store returns the base card plus
-// any time-based surge (distance is unknown, so the honest default is the base fee).
-func (s *Service) DeliveryFeeForStore(ctx context.Context, storeID string, lat, lng float64) (DeliveryFeeQuote, error) {
+// DeliveryFeeQuoteView is the GET /checkout/delivery-fee wire body: the existing fee breakdown
+// plus the routing metadata the app needs (Stage-1 estimate flag, provider and quote hash).
+// The embedded breakdown keeps every existing JSON field at the top level.
+type DeliveryFeeQuoteView struct {
+	pricing.PriceBreakdown
+	// Estimate is true for the free Stage-1 preview (H3 road estimate, no Google call).
+	Estimate bool `json:"estimate"`
+	// RouteProvider is google | h3_fallback.
+	RouteProvider string `json:"routeProvider"`
+	// QuoteHash binds the pinned store coordinates + rounded drop fix of this quote.
+	QuoteHash string `json:"quoteHash"`
+}
+
+// DeliveryFeeForStore computes the full checkout delivery bill between one store's pinned
+// location and the customer's fix: quote-locked road distance + rate card + zone + active surges.
+// An unpinned store returns the base card plus any time-based surge (distance is unknown, so the
+// honest default is the base fee).
+func (s *Service) DeliveryFeeForStore(ctx context.Context, storeID string, lat, lng float64) (DeliveryFeeQuoteView, error) {
+	return s.deliveryFeeForStore(ctx, storeID, lat, lng, true)
+}
+
+// PreviewDeliveryFeeForStore is the free Stage-1 quote for store cards and cart browsing: the
+// local H3 road estimate (no Google call, no quote lock), priced by the same rate card.
+func (s *Service) PreviewDeliveryFeeForStore(ctx context.Context, storeID string, lat, lng float64) (DeliveryFeeQuoteView, error) {
+	return s.deliveryFeeForStore(ctx, storeID, lat, lng, false)
+}
+
+func (s *Service) deliveryFeeForStore(ctx context.Context, storeID string, lat, lng float64, lock bool) (DeliveryFeeQuoteView, error) {
 	coords, err := s.repo.StoreCoordinates(ctx, []string{storeID})
 	if err != nil {
-		return DeliveryFeeQuote{}, err
+		return DeliveryFeeQuoteView{}, err
 	}
 	settings, err := s.repo.DeliveryFeeSettings(ctx)
 	if err != nil {
-		return DeliveryFeeQuote{}, err
+		return DeliveryFeeQuoteView{}, err
 	}
 	distanceKm := 0.0
+	provider := geo.RouteH3Fallback
+	quoteHash := ""
 	if c, ok := coords[storeID]; ok {
-		distanceKm = haversineKm(lat, lng, c.Latitude, c.Longitude)
+		if lock {
+			legKm, legProvider, _, legErr := s.resolveRoadLeg(ctx, c.Latitude, c.Longitude, lat, lng)
+			if legErr != nil {
+				return DeliveryFeeQuoteView{}, legErr
+			}
+			distanceKm, provider = legKm, legProvider
+		} else {
+			preview := geo.PreviewRoute(c.Latitude, c.Longitude, lat, lng)
+			distanceKm, provider = preview.DistanceKm, preview.Provider
+		}
+		quoteHash = geo.QuoteHashForStore(storeID, c.Latitude, c.Longitude, lat, lng)
 	}
-	return s.priceDelivery(ctx, distanceKm, settings, time.Now(), geo.GeoCell(lat, lng))
+	b, err := s.priceDelivery(ctx, distanceKm, settings, time.Now(), geo.GeoCell(lat, lng))
+	if err != nil {
+		return DeliveryFeeQuoteView{}, err
+	}
+	return DeliveryFeeQuoteView{
+		PriceBreakdown: b,
+		Estimate:       !lock,
+		RouteProvider:  provider,
+		QuoteHash:      quoteHash,
+	}, nil
 }
 
 // priceDelivery resolves the active surge reasons and computes the customer bill. Night is derived

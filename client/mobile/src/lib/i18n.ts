@@ -316,7 +316,6 @@ export const TAMIL_UI: Record<string, string> = {
   'New': 'புதியது',
   'Featured': 'சிறப்பு',
   'Browse products and add them to your basket.': 'பொருட்களை உலாவி உங்கள் கூடையில் சேர்க்கவும்.',
-  'Browse sub categories': 'துணை வகைகளை உலாவு',
   'This store hasn’t listed any products.': 'இந்தக் கடை இன்னும் எந்தப் பொருட்களையும் பட்டியலிடவில்லை.',
   "This store hasn't listed any products.": 'இந்தக் கடை இன்னும் எந்தப் பொருட்களையும் பட்டியலிடவில்லை.',
   'Your saved products': 'உங்கள் சேமித்த பொருட்கள்',

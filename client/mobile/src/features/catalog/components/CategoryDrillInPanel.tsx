@@ -261,7 +261,7 @@ export function CategoryDrillInPanel({
   <TouchableOpacity
     style={styles.floatingPill}
     onPress={() => setMenuVisible(true)}
-    accessibilityLabel="Browse sub categories"
+    accessibilityLabel={`Browse ${title}`}
     accessibilityRole="button"
     activeOpacity={0.88}
   >
@@ -274,7 +274,6 @@ export function CategoryDrillInPanel({
   <SlideUpSheet visible={menuVisible} onRequestClose={() => setMenuVisible(false)} padded={false}>
     <View style={styles.sheetHeader}>
       <AppText style={styles.sheetTitle} numberOfLines={1}>Browse {title}</AppText>
-      <AppText style={styles.sheetCount}>{items.length} sub-categories</AppText>
     </View>
     {items.map((it, idx) => (
       <TouchableOpacity
@@ -353,12 +352,6 @@ const styles = StyleSheet.create({
     fontSize: ms(16),
     fontWeight: '600',
     color: neutral.ink,
-  },
-  sheetCount: {
-    marginTop: vs(2),
-    fontSize: ms(11),
-    fontWeight: '500',
-    color: neutral.inkMuted,
   },
   sheetList: {
     flexGrow: 0,

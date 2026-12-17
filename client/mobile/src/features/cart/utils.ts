@@ -75,6 +75,12 @@ export interface DeliveryFeeBreakdown {
   /** Legacy alias for totalPaisa. */
   feePaisa: number;
   surgeReasons?: string[];
+  /** True for the free Stage-1 preview quote (H3 road estimate, no Google call). */
+  estimate?: boolean;
+  /** Road-distance engine behind the quote: google | h3_fallback. */
+  routeProvider?: 'google' | 'h3_fallback' | string;
+  /** Hash binding the pinned store coordinates + rounded drop fix of this quote. */
+  quoteHash?: string;
 }
 
 /**

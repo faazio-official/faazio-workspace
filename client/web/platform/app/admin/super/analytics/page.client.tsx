@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table";
 import { formatINR, formatNumber, formatPercent } from "@/lib/format";
 import { periodDelta, sumGmv, sumOrders } from "@/lib/analytics/derive";
-import { useAnalyticsRanks, useAnalyticsSeries, usePortalLoading, useOrders, useProducts, useSellers, useStates } from "@/lib/api/hooks";
+import { useAnalyticsRanks, useAnalyticsSeries, usePortalLoading, useOrders, useProducts, useRoutingMetrics, useSellers, useStates } from "@/lib/api/hooks";
 
 
 const PERIODS = [7, 30, 90];
@@ -31,6 +31,16 @@ function SuperAnalytics() {
   const sellers = useSellers();
   const products = useProducts();
   const orders = useOrders();
+  const { data: routing, failed: routingFailed } = useRoutingMetrics();
+
+  const routingCalls = routing?.googleCalls ?? 0;
+  const routingCap = routing?.monthlyCap ?? 70000;
+  const quotaPct = routingCap > 0 ? Math.min(100, (routingCalls / routingCap) * 100) : 0;
+  const quotaBarClass =
+    quotaPct >= 95 ? "bg-red-500" : quotaPct >= 75 ? "bg-amber-500" : "bg-emerald-500";
+  const cacheHits = routing?.cacheHits ?? 0;
+  const cacheSavedPct =
+    routingCalls + cacheHits > 0 ? (cacheHits / (routingCalls + cacheHits)) * 100 : 0;
 
   const sellerTotal = new Map(ranks.sellers.map((rank) => [rank.id, rank]));
   const stateTotal = new Map(ranks.states.map((rank) => [rank.id, rank]));
@@ -110,6 +120,69 @@ function SuperAnalytics() {
           ]}
         />
       </DataShell>
+
+      <SectionCard
+        title="Routing & distance telemetry"
+        description={
+          routing?.billingMonth
+            ? `Google Routes Essentials · ${routing.billingMonth}`
+            : "Google Routes Essentials · this billing month"
+        }
+        actions={<ComponentHelp id="routing-telemetry" label="About routing telemetry" />}
+      >
+        {routingFailed && !routing ? (
+          <p className="text-[12px] text-muted-foreground">
+            Routing telemetry is unavailable right now.
+          </p>
+        ) : (
+          <>
+            <div className="mb-3">
+              <div className="flex items-center justify-between text-[12px] text-muted-foreground">
+                <span>Google Routes monthly quota</span>
+                <span className="num">
+                  {formatNumber(routingCalls)} / {formatNumber(routingCap)}
+                </span>
+              </div>
+              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div className={`h-full ${quotaBarClass}`} style={{ width: `${quotaPct}%` }} />
+              </div>
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                {quotaPct.toFixed(1)}% of the free monthly cap · hard stop at{" "}
+                {formatNumber(routing?.softCap ?? 68000)}
+              </p>
+            </div>
+            <KpiStrip
+              items={[
+                {
+                  label: "Google Routes calls",
+                  value: formatNumber(routingCalls),
+                  hint: `${quotaPct.toFixed(1)}% of ${formatNumber(routingCap)}`,
+                },
+                {
+                  label: "Quote-lock cache hits",
+                  value: formatNumber(cacheHits),
+                  hint:
+                    cacheSavedPct > 0
+                      ? `${cacheSavedPct.toFixed(1)}% saved`
+                      : "15-minute quote lock",
+                },
+                {
+                  label: "H3 fallbacks",
+                  value: formatNumber(routing?.h3Fallbacks ?? 0),
+                  hint: "Road estimate, no Google call",
+                },
+                {
+                  label: "Avg quoted vs actual",
+                  value: routing
+                    ? `${(routing.avgQuotedKm ?? 0).toFixed(2)} km vs ${(routing.avgActualKm ?? 0).toFixed(2)} km`
+                    : "—",
+                  hint: "Last 30 days",
+                },
+              ]}
+            />
+          </>
+        )}
+      </SectionCard>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <SectionCard title="GMV trend" className="lg:col-span-2">
