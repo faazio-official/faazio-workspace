@@ -126,12 +126,14 @@ export function ZoneBaseMap({
   onSelectRef.current = onSelect;
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState<string>("");
+  const [boundaryWarning, setBoundaryWarning] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let map: MaplibreMap | null = null;
     setStatus("loading");
     setMessage("");
+    setBoundaryWarning(null);
 
     (async () => {
       try {
@@ -149,15 +151,21 @@ export function ZoneBaseMap({
 
         // Read the archive metadata so we only add layers for vector layers it actually carries.
         let vectorLayers = new Set<string>();
+        let metadataFailed = false;
+        let fatalError = false;
         try {
           const archive = new pmtiles.PMTiles(pmtilesUrl);
           const meta = (await archive.getMetadata()) as { vector_layers?: { id?: string }[] };
           vectorLayers = new Set(
             (meta.vector_layers ?? []).map((l) => l.id).filter((id): id is string => !!id),
           );
-        } catch {
-          // Metadata probe failed (e.g. CORS misconfig) — still mount the source; MapLibre surfaces
-          // the real tile error through its "error" event and the console logs it.
+        } catch (err) {
+          // A failed probe means the archive is unreachable (usually CORS or missing range support).
+          // Surface it in the operator-facing overlay instead of leaving a blank navy canvas.
+          metadataFailed = true;
+          setStatus("error");
+          setMessage("Base map couldn't load — check map file access.");
+          console.warn("Zone base map metadata probe failed:", err);
         }
 
         const layers: NonNullable<StyleSpecification["layers"]> = [
@@ -286,7 +294,7 @@ export function ZoneBaseMap({
           instance.on("mouseleave", "zones-fill", () => {
             instance.getCanvas().style.cursor = "";
           });
-          setStatus("ready");
+          if (!metadataFailed && !fatalError) setStatus("ready");
 
           if (boundaryGeojsonUrl) {
             fetch(boundaryGeojsonUrl)
@@ -302,15 +310,33 @@ export function ZoneBaseMap({
                     paint: { "line-color": "#e2e8f0", "line-width": 1.2 },
                   });
                 }
+                setBoundaryWarning(null);
               })
-              .catch(() => {
-                if (!cancelled) console.warn("India boundary overlay unavailable:", boundaryGeojsonUrl);
+              .catch((err) => {
+                if (!cancelled) {
+                  console.warn("India boundary overlay unavailable:", boundaryGeojsonUrl, err);
+                  setBoundaryWarning("Boundary overlay unavailable — zone paint still loads.");
+                }
               });
           }
         });
 
         instance.on("error", (e) => {
+          const detail = e.error?.message?.toLowerCase() ?? "";
+          // Sprite/glyph lookups are cosmetic; a failed basemap tile or range read is fatal.
+          const cosmetic =
+            /sprite|glyph|image/.test(detail) && !/pmtiles|tile|range/.test(detail);
+          const fatal =
+            !cosmetic &&
+            /pmtiles|tile|range|ajax|network|fetch|cors|blocked|40[34]|41[36]|206/.test(detail);
           console.warn("Zone base map tile error:", e.error);
+          if (fatal) {
+            fatalError = true;
+            if (!cancelled) {
+              setStatus("error");
+              setMessage("Base map couldn't load — check map file access.");
+            }
+          }
         });
       } catch (err) {
         if (cancelled) return;
@@ -371,6 +397,11 @@ export function ZoneBaseMap({
       {status === "error" ? (
         <div className="absolute inset-0 flex items-center justify-center bg-[#080d1a] px-6 text-center text-[12px] text-amber-300">
           Base map unavailable ({message}). Check NEXT_PUBLIC_INDIA_PMTILES_URL and the R2 bucket CORS/range access.
+        </div>
+      ) : null}
+      {boundaryWarning && status !== "error" ? (
+        <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-200">
+          {boundaryWarning}
         </div>
       ) : null}
     </div>
