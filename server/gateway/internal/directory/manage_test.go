@@ -185,10 +185,10 @@ func TestMenuLifecycle(t *testing.T) {
 	}
 
 	// Status writes are ownership-scoped (the handler separately gates which statuses a role may set).
-	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, "sel-other", "ACTIVE", false, nil); err != nil || ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, "sel-other", "ACTIVE", "", false, nil); err != nil || ok {
 		t.Fatalf("cross-seller status write must be denied: ok=%v err=%v", ok, err)
 	}
-	if m, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "ACTIVE", false, nil); err != nil || !ok || m.Status != "ACTIVE" {
+	if m, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "ACTIVE", "", false, nil); err != nil || !ok || m.Status != "ACTIVE" {
 		t.Fatalf("owner status write: ok=%v err=%v m=%+v", ok, err, m)
 	}
 
@@ -202,7 +202,7 @@ func TestMenuLifecycle(t *testing.T) {
 	}
 
 	// Delisting removes it from the public menu (the seller pull takes effect).
-	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "DELISTED", false, nil); err != nil || !ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, venueID, dishID, sellerID, "DELISTED", "", false, nil); err != nil || !ok {
 		t.Fatalf("delist: ok=%v err=%v", ok, err)
 	}
 	if dishes, err := repo.Menu(ctx, venueID); err != nil || len(dishes) != 0 {
@@ -351,7 +351,7 @@ func TestMenuWritesRequireFoodSector(t *testing.T) {
 		values ($1,$2,'Seeded',10000,'DRAFT')`, martID, dishID); err != nil {
 		t.Fatalf("seed menu row: %v", err)
 	}
-	if _, ok, err := repo.SetMenuStatus(ctx, martID, dishID, sellerID, "ACTIVE", false, nil); err != nil || ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, martID, dishID, sellerID, "ACTIVE", "", false, nil); err != nil || ok {
 		t.Fatalf("MART store status write must be denied: ok=%v err=%v", ok, err)
 	}
 	if ok, err := repo.DeleteMenu(ctx, martID, dishID, sellerID, false); err != nil || ok {
@@ -443,7 +443,7 @@ func TestMenuRequiresLeafSubCategory(t *testing.T) {
 	}
 
 	// Publishing the dish makes the public menu read serve the taxonomy placement + names.
-	if _, ok, err := repo.SetMenuStatus(ctx, venueID, m.DishID, sellerID, "ACTIVE", false, nil); err != nil || !ok {
+	if _, ok, err := repo.SetMenuStatus(ctx, venueID, m.DishID, sellerID, "ACTIVE", "", false, nil); err != nil || !ok {
 		t.Fatalf("publish dish: ok=%v err=%v", ok, err)
 	}
 	dishes, err := repo.Menu(ctx, venueID)

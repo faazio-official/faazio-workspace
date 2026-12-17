@@ -526,6 +526,15 @@ function SuperProducts() {
             />
           ))}
           <ComponentHelp id="view-mode-toggle" label="About the moderation tabs" />
+          {/* Item approval pipeline audit (read-only reference: schema, seller writes, customer reads, queues) */}
+          <a
+            href="/docs/item-approval-pipeline-forensics.md"
+            target="_blank"
+            rel="noreferrer"
+            className="ml-auto rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold text-info hover:bg-muted"
+          >
+            Architecture report
+          </a>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">

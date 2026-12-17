@@ -56,7 +56,8 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
                   and v.store_id = p.store_id
-                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
+                  and v.status = 'ACTIVE' and v.deleted_at is null
+                  and not v.admin_locked_disabled) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
        coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, ''),
        d.paused_until, d.open_override_until
@@ -87,7 +88,8 @@ select p.id, p.app::text, p.category, p.name, p.search_tokens,
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
                   and v.store_id = p.store_id
-                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
+                  and v.status = 'ACTIVE' and v.deleted_at is null
+                  and not v.admin_locked_disabled) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
        coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, ''),
        d.paused_until, d.open_override_until
@@ -108,6 +110,7 @@ func (r *Repo) ByID(ctx context.Context, id string) (contracts.Product, bool, er
 		return contracts.Product{}, false, fmt.Errorf("catalog: database not configured")
 	}
 	rows, err := r.pool.Query(ctx, productSelect+` where p.id = $1 and p.status = 'ACTIVE' and p.deleted_at is null
+		  and not p.admin_locked_disabled
 		  and d.is_live and d.approval_status = 'ACTIVE'`, id)
 	if err != nil {
 		return contracts.Product{}, false, err
@@ -196,7 +199,8 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
                 where v.variant_group_id = p.variant_group_id
                   and v.id <> p.id
                   and v.store_id = p.store_id
-                  and v.status = 'ACTIVE' and v.deleted_at is null) as has_variants,
+                  and v.status = 'ACTIVE' and v.deleted_at is null
+                  and not v.admin_locked_disabled) as has_variants,
        coalesce(p.taxonomy_category_id, ''), coalesce(tp.id, ''),
        coalesce(d.manual_closed, false), d.rush_until, coalesce(d.is_live, false), coalesce(d.approval_status::text, ''),
        d.paused_until, d.open_override_until
@@ -207,6 +211,7 @@ func (r *Repo) Nearby(ctx context.Context, app, district string, lat, lng, radiu
 		left join taxonomy.categories tp on tp.id = tc.parent_id
 		where p.status = 'ACTIVE'
 		  and p.deleted_at is null
+		  and not p.admin_locked_disabled
 		  and d.is_live
 		  and d.approval_status = 'ACTIVE'
 		  and d.latitude is not null and d.longitude is not null
@@ -257,6 +262,7 @@ func (r *Repo) ByIDs(ctx context.Context, ids []string) ([]contracts.Product, er
 		return []contracts.Product{}, nil
 	}
 	rows, err := r.pool.Query(ctx, productListSelect+` where p.id = any($1) and p.status = 'ACTIVE' and p.deleted_at is null
+		  and not p.admin_locked_disabled
 		  and d.is_live and d.approval_status = 'ACTIVE'`, ids)
 	if err != nil {
 		return nil, err
@@ -295,6 +301,7 @@ func (r *Repo) ByIDsScoped(ctx context.Context, ids []string, district string) (
 		where p.id = any($1)
 		  and p.status = 'ACTIVE'
 		  and p.deleted_at is null
+		  and not p.admin_locked_disabled
 		  and d.is_live and d.approval_status = 'ACTIVE'
 		  and ($2 = '' or d.district_code = $2)`, ids, district)
 	if err != nil {
@@ -356,6 +363,7 @@ func (r *Repo) newestActive(ctx context.Context, app, district string, taxonomyC
 	rows, err := r.pool.Query(ctx, productListSelect+`
 		where p.status = 'ACTIVE'
 		  and p.deleted_at is null
+		  and not p.admin_locked_disabled
 		  and d.is_live and d.approval_status = 'ACTIVE'
 		  and ($1::text = '' or p.app::text = $1)
 		  and ($2 = '' or d.district_code = $2)
@@ -395,6 +403,7 @@ func (r *Repo) ByStorePage(ctx context.Context, storeID string, limit int, curso
 		where p.store_id = $1
 		  and p.status = 'ACTIVE'
 		  and p.deleted_at is null
+		  and not p.admin_locked_disabled
 		  and exists (select 1 from directory.stores d
 		               where d.id = p.store_id and d.is_live and d.approval_status = 'ACTIVE')
 		  -- One card per product: a multi-pack listing shows its primary pack (lowest variant_order)
@@ -407,6 +416,7 @@ func (r *Repo) ByStorePage(ctx context.Context, storeID string, limit int, curso
 		           and v.store_id = p.store_id
 		           and v.deleted_at is null
 		           and v.status = 'ACTIVE'
+		           and not v.admin_locked_disabled
 		         order by coalesce(v.variant_order, 0) asc, v.id asc
 		         limit 1))
 		  and (not $2::bool or p.rating < $3::float8 or (p.rating = $3::float8 and p.id > $4))
@@ -448,7 +458,8 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit 
 	fetch := limit * 3
 	if q == "" {
 		rows, err = r.pool.Query(ctx, productListSelect+
-			` where p.deleted_at is null and p.status = 'ACTIVE' and ($1 = '' or p.app::text = $1)
+			` where p.deleted_at is null and p.status = 'ACTIVE' and not p.admin_locked_disabled
+			    and ($1 = '' or p.app::text = $1)
 			    and d.is_live and d.approval_status = 'ACTIVE'
 			    and ($3 = '' or d.district_code = $3)
 			  order by p.created_at desc, p.id desc limit $2`, app, fetch, district)
@@ -458,6 +469,7 @@ func (r *Repo) SearchScoped(ctx context.Context, q, app, district string, limit 
 		rows, err = r.pool.Query(ctx, productListSelect+`
 			where p.deleted_at is null
 			  and p.status = 'ACTIVE'
+			  and not p.admin_locked_disabled
 			  and d.is_live and d.approval_status = 'ACTIVE'
 			  and p.search_vec @@ websearch_to_tsquery('simple', catalog.immutable_unaccent($1))
 			  and ($2 = '' or p.app::text = $2)
@@ -496,7 +508,7 @@ func (r *Repo) BrowseByCategory(ctx context.Context, app, categoryID, subcategor
 		limit = 40
 	}
 	rows, err := r.pool.Query(ctx, productListSelect+`
- where p.deleted_at is null and p.status = 'ACTIVE'
+ where p.deleted_at is null and p.status = 'ACTIVE' and not p.admin_locked_disabled
    and d.is_live and d.approval_status = 'ACTIVE'
    and ($1::text = '' or p.app::text = $1)
    and ($2::text = '' or p.taxonomy_category_id = $2 or tc.parent_id = $2)
@@ -534,7 +546,7 @@ func (r *Repo) BrowseByCategoryNear(ctx context.Context, app, categoryID, subcat
 		limit = 40
 	}
 	rows, err := r.pool.Query(ctx, productListSelect+`
- where p.deleted_at is null and p.status = 'ACTIVE'
+ where p.deleted_at is null and p.status = 'ACTIVE' and not p.admin_locked_disabled
    and coalesce(p.in_stock, true) and s.available
    and d.is_live and d.approval_status = 'ACTIVE'
    and ($1::text = '' or p.app::text = $1)
@@ -640,6 +652,7 @@ func (r *Repo) VoiceSearch(ctx context.Context, candidates []string, app, distri
 	rows, err := tx.Query(ctx, productListSelect+`
 		where p.deleted_at is null
 		  and p.status = 'ACTIVE'
+		  and not p.admin_locked_disabled
 		  and d.is_live and d.approval_status = 'ACTIVE'
 		  and ($4 = '' or p.app::text = $4)
 		  and ($6 = '' or d.district_code = $6)
@@ -993,6 +1006,7 @@ func (r *Repo) VariantSiblings(ctx context.Context, groupID string) ([]contracts
 		  left join inventory.stock s on s.product_id = p.id
 		  left join directory.stores st on st.id = p.store_id
 		 where p.variant_group_id = $1 and p.status = 'ACTIVE' and p.deleted_at is null
+		   and not p.admin_locked_disabled
 		 order by coalesce(p.variant_order,0) asc, p.price_paisa asc`, groupID)
 	if err != nil {
 		return nil, err

@@ -48,6 +48,12 @@ const KIND_ROUTE: Record<string, string> = {
   ADDON_APPROVED: "/seller/menus",
   ADDON_CHANGES_REQUESTED: "/seller/menus",
   ADDON_REJECTED: "/seller/menus",
+  // A Food dish decision (0240) lands on the dish board, where the status pill and the admin's
+  // note are shown on the row itself.
+  DISH_APPROVED: "/seller/menus",
+  DISH_CHANGES_REQUESTED: "/seller/menus",
+  DISH_REJECTED: "/seller/menus",
+  DISH_DELISTED: "/seller/menus",
   SELLER_ORDER_NEW: "/seller/orders",
   SELLER_SLA_BREACH: "/seller/orders",
   SELLER_APPROVED: "/seller/orders",
@@ -67,6 +73,10 @@ const KIND_ICON: Record<string, { icon: LucideIcon; tint: string }> = {
   ADDON_CHANGES_REQUESTED: { icon: Layers, tint: "bg-warning-soft text-warning" },
   ADDON_REJECTED: { icon: Layers, tint: "bg-warning-soft text-warning" },
   ADDON_APPROVED: { icon: Layers, tint: "bg-success-soft text-success" },
+  DISH_CHANGES_REQUESTED: { icon: MessageSquareWarning, tint: "bg-warning-soft text-warning" },
+  DISH_REJECTED: { icon: XCircle, tint: "bg-warning-soft text-warning" },
+  DISH_DELISTED: { icon: XCircle, tint: "bg-warning-soft text-warning" },
+  DISH_APPROVED: { icon: CheckCircle2, tint: "bg-success-soft text-success" },
   SELLER_ORDER_NEW: { icon: ShoppingBag, tint: "bg-brand-soft text-brand" },
   SELLER_SLA_BREACH: { icon: Timer, tint: "bg-warning-soft text-warning" },
   SELLER_LOW_STOCK: { icon: AlertTriangle, tint: "bg-warning-soft text-warning" },

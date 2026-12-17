@@ -141,12 +141,14 @@ func (r *Repo) TopRatedStores(ctx context.Context, app, district string, taxonom
 		  and approval_status = 'ACTIVE'
 		  and (upper($1) <> 'FOOD' or not $3::bool or (select count(*) from directory.menus m
 		                         where m.venue_id = directory.stores.id
-		                           and m.status = 'ACTIVE'::product_status) >= $4)
+		                           and m.status = 'ACTIVE'::product_status
+		                           and not m.admin_locked_disabled) >= $4)
 		  and (upper($1) <> 'FOOD' or $6::text[] is null or exists (
 		        select 1 from directory.menus tm
 		          left join taxonomy.categories tsub on tsub.id = tm.sub_category_id
 		         where tm.venue_id = directory.stores.id
 		           and tm.status = 'ACTIVE'::product_status
+		           and not tm.admin_locked_disabled
 		           and (tm.sub_category_id = any($6::text[])
 		                or coalesce(tm.section_id, tsub.parent_id) = any($6::text[]))))
 		order by rating desc nulls last, created_at desc nulls last, id asc
@@ -336,6 +338,7 @@ func (r *Repo) Menu(ctx context.Context, venueID string) ([]contracts.MenuDish, 
 		   and st.app = 'FOOD'::app_brand
 		   and st.is_live
 		   and st.approval_status = 'ACTIVE'
+		   and not m.admin_locked_disabled
 		 order by ss.sort_order asc nulls last, coalesce(sec.sort_order, 0) asc, coalesce(sub.sort_order, 0) asc, m.rating desc nulls last, m.name asc`, venueID)
 	if err != nil {
 		return nil, err
@@ -512,6 +515,7 @@ func (r *Repo) NewestDishes(ctx context.Context, district string, taxonomyCatego
 		   and st.is_live
 		   and st.approval_status = 'ACTIVE'
 		   and coalesce(m.in_stock, true)
+		   and not m.admin_locked_disabled
 		   and ($1 = '' or st.district_code = $1)
 		   and ($2::text[] is null
 		        or m.sub_category_id = any($2::text[])
@@ -597,6 +601,7 @@ func (r *Repo) CuisinePills(ctx context.Context, district string, limit int) ([]
 		 where m.status = 'ACTIVE'::product_status
 		   and st.is_live
 		   and st.approval_status = 'ACTIVE'
+		   and not m.admin_locked_disabled
 		   and coalesce(m.cuisine, '') <> ''
 		   and ($1 = '' or st.district_code = $1)
 		 group by 1
@@ -745,6 +750,7 @@ func (r *Repo) searchDishes(ctx context.Context, candidates []string, district, 
 		   and st.app = 'FOOD'::app_brand
 		   and st.is_live
 		   and st.approval_status = 'ACTIVE'
+		   and not m.admin_locked_disabled
 		   and ($2 = '' or st.district_code = $2)
 		   and ($3 = '' or coalesce(m.sub_category_id, '') = $3
 		        or coalesce(m.section_id, sub.parent_id) = $3)
@@ -1907,6 +1913,15 @@ type SellerMenu struct {
 	// into directory.menus.translations so one save ships five languages. nil keeps the stored map,
 	// and the 0214 trigger copies a language with no column back into its name_<lang> column.
 	Translations map[string]map[string]string `json:"translations,omitempty"`
+	// StoreName names the shop the dish belongs to (read-only, for the review queue row).
+	StoreName string `json:"storeName,omitempty"`
+	// ReviewReason is the admin's note on the last decision (REJECTED / CHANGES_REQUESTED /
+	// DELISTED). Cleared by an approval or a resubmission, so a live dish carries none.
+	ReviewReason string `json:"reviewReason,omitempty"`
+	// SubmittedAt is when the dish entered PENDING_REVIEW (0240) — the queue's ordering column.
+	SubmittedAt *time.Time `json:"submittedAt,omitempty"`
+	// ApprovedAt is when an admin last set the dish ACTIVE (0191).
+	ApprovedAt *time.Time `json:"approvedAt,omitempty"`
 }
 
 // translationsJSON marshals an authored language map for the jsonb column. nil means "leave the row's
@@ -1937,7 +1952,8 @@ select m.venue_id, m.dish_id, m.name, coalesce(m.description, ''), coalesce(m.se
        coalesce(m.in_stock, true),
        coalesce((select array_agg(a.option_id order by a.option_id)
                    from directory.menu_item_attributes a
-                  where a.venue_id = m.venue_id and a.dish_id = m.dish_id), '{}'::text[])
+                  where a.venue_id = m.venue_id and a.dish_id = m.dish_id), '{}'::text[]),
+       coalesce(st.name, ''), coalesce(m.review_reason, ''), m.submitted_at, m.approved_at
 from directory.menus m
 left join directory.stores st on st.id = m.venue_id
 left join taxonomy.categories sub on sub.id = m.sub_category_id
@@ -1990,6 +2006,51 @@ func (r *Repo) SellerOwnsVenue(ctx context.Context, sellerID, venueID string) (b
 	return ok, nil
 }
 
+// scanSellerMenus projects sellerMenuSelect rows into SellerMenu records. The seller board and the
+// Super Admin dish queue read the same projection, so they scan it the same way.
+func scanSellerMenus(rows pgx.Rows, cdnBase string) ([]SellerMenu, error) {
+	out := []SellerMenu{}
+	for rows.Next() {
+		var (
+			m        SellerMenu
+			mrp      *int64
+			isVeg    *bool
+			cuisine  *string
+			rating   *float64
+			imageKey *string
+		)
+		if err := rows.Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID,
+			&m.DietaryType, &m.SectionName, &m.SubCategoryName,
+			&m.StoreSectionID, &m.StoreSectionName,
+			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
+			&m.NameTA, &m.DescriptionTA, &m.NameKn, &m.NameHi, &m.NameMl, &m.InStock, &m.AttributeOptionIDs,
+			&m.StoreName, &m.ReviewReason, &m.SubmittedAt, &m.ApprovedAt); err != nil {
+			return nil, err
+		}
+		m.VariantGroups = []contracts.DishOptionGroup{}
+		m.ModifierGroups = []contracts.DishOptionGroup{}
+		if imageKey != nil {
+			m.ImageKey = *imageKey
+			if *imageKey != "" && cdnBase != "" {
+				m.Image = cdnBase + "/" + *imageKey
+			}
+		}
+		m.Price = m.Price / 100
+		m.MRP = rupeesPtr(mrp)
+		m.IsVeg = isVeg
+		m.Rating = rating
+		if cuisine != nil {
+			m.Cuisine = *cuisine
+		}
+		out = append(out, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SellerMenus lists menus scoped by seller, district and/or venue. A district admin passes
 // district (strict); a seller passes sellerID; a super admin passes neither and sees all.
 func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID string) ([]SellerMenu, error) {
@@ -2007,42 +2068,46 @@ func (r *Repo) SellerMenus(ctx context.Context, sellerID, district, venueID stri
 		return nil, err
 	}
 	defer rows.Close()
-	out := []SellerMenu{}
-	for rows.Next() {
-		var (
-			m        SellerMenu
-			mrp      *int64
-			isVeg    *bool
-			cuisine  *string
-			rating   *float64
-			imageKey *string
-		)
-		if err := rows.Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID,
-			&m.DietaryType, &m.SectionName, &m.SubCategoryName,
-			&m.StoreSectionID, &m.StoreSectionName,
-			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
-			&m.NameTA, &m.DescriptionTA, &m.NameKn, &m.NameHi, &m.NameMl, &m.InStock, &m.AttributeOptionIDs); err != nil {
-			return nil, err
-		}
-		m.VariantGroups = []contracts.DishOptionGroup{}
-		m.ModifierGroups = []contracts.DishOptionGroup{}
-		if imageKey != nil {
-			m.ImageKey = *imageKey
-			if *imageKey != "" && r.cdnBase != "" {
-				m.Image = r.cdnBase + "/" + *imageKey
-			}
-		}
-		m.Price = m.Price / 100
-		m.MRP = rupeesPtr(mrp)
-		m.IsVeg = isVeg
-		m.Rating = rating
-		if cuisine != nil {
-			m.Cuisine = *cuisine
-		}
-		out = append(out, m)
+	out, err := scanSellerMenus(rows, r.cdnBase)
+	if err != nil {
+		return nil, err
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := r.attachSellerOptionGroups(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AdminMenuQueue is the Super Admin Food dish review queue (GET /admin/menus/queue). Every dish is
+// read newest submission first — `submitted_at` is stamped on the transition into PENDING_REVIEW
+// (0240), so a resubmission re-enters at the top instead of hiding behind its original create.
+// status "" reads every status (the queue's ALL tab); storeID narrows to one shop; q is a
+// name/dish-id/store-name substring. district scopes a district admin to their own sellers (strict —
+// a super admin passes none and sees every store).
+func (r *Repo) AdminMenuQueue(ctx context.Context, status, storeID, q, district string, limit int) ([]SellerMenu, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("directory: database not configured")
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := r.pool.Query(ctx, sellerMenuSelect+`
+		where ($1 = '' or m.status::text = $1)
+		  and ($2 = '' or m.venue_id = $2)
+		  and ($3 = '' or exists (
+		         select 1 from sellers.sellers se
+		          where se.seller_id = st.seller_id and se.district_code = $3))
+		  and ($4 = '' or m.name ilike '%' || $4 || '%'
+		       or coalesce(st.name, '') ilike '%' || $4 || '%'
+		       or m.dish_id ilike '%' || $4 || '%')
+		order by m.submitted_at desc nulls last, m.updated_at desc nulls last, m.dish_id asc
+		limit $5`, status, storeID, district, strings.TrimSpace(q), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out, err := scanSellerMenus(rows, r.cdnBase)
+	if err != nil {
 		return nil, err
 	}
 	if err := r.attachSellerOptionGroups(ctx, out); err != nil {
@@ -2278,7 +2343,12 @@ func uniqueNonEmpty(in []string) []string {
 // (0201/0205), so a shop still in review — or suspended after approval — cannot hold ACTIVE dishes.
 // The condition lives in the statement itself, so it is atomic; a refusal is reported as
 // ErrMenuNotPublishable only when the dish really is the caller's own on a not-yet-live FOOD shop.
-func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, status string, all bool, inStock *bool) (SellerMenu, bool, error) {
+//
+// The review trail moves with the status: a submission into PENDING_REVIEW stamps submitted_at
+// (0240 — the column the Super Admin queue orders on) and clears the note the seller was asked to
+// fix; an approval stamps approved_at (0191); a REJECTED / CHANGES_REQUESTED / DELISTED decision
+// keeps the admin's reason so the seller is told why.
+func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, status, reason string, all bool, inStock *bool) (SellerMenu, bool, error) {
 	if r.pool == nil {
 		return SellerMenu{}, false, fmt.Errorf("directory: database not configured")
 	}
@@ -2293,10 +2363,14 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 	err := r.pool.QueryRow(ctx, `
 		update directory.menus set
 		  status = coalesce(nullif($4,'')::product_status, status),
-		  in_stock = coalesce($6, in_stock),
-		  approved_at = case when $4 = 'ACTIVE' then now() else approved_at end
+		  in_stock = coalesce($7, in_stock),
+		  submitted_at = case when $4 = 'PENDING_REVIEW' then now() else submitted_at end,
+		  approved_at = case when $4 = 'ACTIVE' then now() else approved_at end,
+		  review_reason = case when $4 in ('REJECTED','CHANGES_REQUESTED','DELISTED') then nullif($5,'')
+		                       when $4 in ('ACTIVE','PENDING_REVIEW','DRAFT') then null
+		                       else review_reason end
 		 where venue_id = $1 and dish_id = $2
-		   and ($5 or exists (
+		   and ($6 or exists (
 		          select 1 from directory.stores st
 		           where st.id = directory.menus.venue_id and st.seller_id = $3
 		             and st.app::text = 'FOOD'))
@@ -2308,11 +2382,14 @@ func (r *Repo) SetMenuStatus(ctx context.Context, venueID, dishID, sellerID, sta
 		           coalesce(sub_category_id, ''), coalesce(dietary_type, ''),
 		           price_paisa, mrp_paisa, is_veg, cuisine, rating, image, image_key,
 		           coalesce((select st.seller_id from directory.stores st where st.id = directory.menus.venue_id), ''),
-		           status::text, coalesce(name_ta, ''), coalesce(description_ta, ''), coalesce(in_stock, true)`,
-		venueID, dishID, sellerID, status, all, inStock).
+		           status::text, coalesce(name_ta, ''), coalesce(description_ta, ''), coalesce(in_stock, true),
+		           coalesce((select st.name from directory.stores st where st.id = directory.menus.venue_id), ''),
+		           coalesce(review_reason, ''), submitted_at, approved_at`,
+		venueID, dishID, sellerID, status, reason, all, inStock).
 		Scan(&m.VenueID, &m.DishID, &m.Name, &m.Description, &m.SectionID, &m.SubCategoryID, &m.DietaryType,
 			&m.Price, &mrp, &isVeg, &cuisine, &rating, &m.Image, &imageKey, &m.SellerID, &m.Status,
-			&m.NameTA, &m.DescriptionTA, &m.InStock)
+			&m.NameTA, &m.DescriptionTA, &m.InStock,
+			&m.StoreName, &m.ReviewReason, &m.SubmittedAt, &m.ApprovedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// A refused ACTIVE on the caller's own FOOD shop that is not live is its own answer: the
@@ -2877,6 +2954,7 @@ func (r *Repo) DishOptions(ctx context.Context, venueID, dishID string) ([]contr
 			  join directory.stores st on st.id = m.venue_id
 			 where m.venue_id = $1 and m.dish_id = $2
 			   and m.status = 'ACTIVE'::product_status and st.is_live
+			   and not m.admin_locked_disabled
 			   and st.approval_status = 'ACTIVE' and st.app = 'FOOD'::app_brand)`,
 		venueID, dishID).Scan(&exists); err != nil {
 		return nil, nil, false, err

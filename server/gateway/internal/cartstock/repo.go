@@ -153,7 +153,8 @@ func (r *Repo) EnsureInStock(ctx context.Context, q contracts.Querier, productID
 		  join inventory.stock s on s.product_id = p.id
 		 where p.id = $1
 		   and p.status = 'ACTIVE'
-		   and p.deleted_at is null`, productID).Scan(&ok)
+		   and p.deleted_at is null
+		   and not p.admin_locked_disabled`, productID).Scan(&ok)
 	if err != nil {
 		if isNoRows(err) {
 			return false, nil

@@ -162,6 +162,9 @@ func build() map[string]string {
 	add("districtAdmins.manage", "PATCH /admin/district-payout-accounts/{id}")
 	add("items.override", "PATCH /admin/items/product/{id}/override",
 		"PATCH /admin/items/menu/{venueId}/{dishId}/override")
+	// The Food dish review queue (0240) is the moderator's read of a dish that cannot go live
+	// without a decision, so reading it is the same catalog read the products board uses.
+	add("catalog.read", "GET /admin/menus/queue")
 	add("sellers.manage", "DELETE /admin/sellers/{id}/devices/{sessionId}")
 
 	add("content.manage", "PUT /media/{id}/status", "DELETE /media/{id}", "POST /media/gc")
