@@ -1,4 +1,4 @@
--- 0240: lunch-break slot rule + manual-override pay penalty.
+-- 0242: lunch-break slot rule + manual-override pay penalty.
 -- The lunch-break hour and the −₹100 override penalty live on the admin rate card
 -- (delivery.payout_settings), so ops can move them without a code change.
 

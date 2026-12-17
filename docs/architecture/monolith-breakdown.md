@@ -564,6 +564,6 @@ Owned by `internal/delivery` (same context row above; no new package):
 - Rules live in `internal/delivery/overhaul.go` (`assessBlackmark`, `nextRejectState`, `incentiveWindow`, `applyRiderControls`) with unit tests in `overhaul_rules_test.go`. Completion accrual runs inside the delivery-completion transaction (`accrueIncentivesTx`, `qualifyReferralTx`). The daily rejection cap blocks offers until the next IST midnight after the 5th rejection (`IncrementDailyReject`).
 - Portal: `client/web/platform/src/components/delivery/DeliveryControlsBoard.tsx` on `/admin/district/delivery/controls` and `/admin/super/delivery/controls`.
 
-## Delivery lunch break + override penalty (`0240`)
+## Delivery lunch break + override penalty (`0242`)
 
 Owned by `internal/delivery` (same context row): `delivery.rider_penalties` (one row per pay penalty; `ApplyBlackmark` inserts a 10000-paisa `OPEN` row for `OVERRIDE_ABUSE` using `payout_settings.override_penalty_paisa`) and `payout_settings.lunch_break_hour` (default 13 IST; `validateSlotSelection` rejects it and `SlotAvailability` omits it).

@@ -1,4 +1,4 @@
--- 0241: bootstrap default delivery.incentive_rules rows (0239 shipped the table with no seed).
+-- 0243: bootstrap default delivery.incentive_rules rows (0239 shipped the table with no seed).
 -- Idempotent: existing rules (admin-edited or not) are left untouched.
 
 insert into delivery.incentive_rules (rule_id, title, metric, threshold, bonus_paisa, active)

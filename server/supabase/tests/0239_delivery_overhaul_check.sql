@@ -353,7 +353,7 @@ begin
   end loop;
 end $$;
 
--- --------------------------------------------------------------------------- 6. 0240 lunch-break + override penalty
+-- --------------------------------------------------------------------------- 6. 0242 lunch-break + override penalty
 do $$
 declare
   n int;
@@ -364,7 +364,7 @@ begin
    where table_schema = 'delivery' and table_name = 'payout_settings'
      and column_name in ('lunch_break_hour', 'override_penalty_paisa');
   if n <> 2 then
-    raise exception 'delivery.payout_settings missing 0240 columns: found % of 2', n;
+    raise exception 'delivery.payout_settings missing 0242 columns: found % of 2', n;
   end if;
   select column_default into d from information_schema.columns
    where table_schema = 'delivery' and table_name = 'payout_settings' and column_name = 'lunch_break_hour';
@@ -402,7 +402,7 @@ begin
   end;
 end $$;
 
--- --------------------------------------------------------------------------- 7. seeded incentive rules (0241)
+-- --------------------------------------------------------------------------- 7. seeded incentive rules (0243)
 do $$
 declare
   n int;
