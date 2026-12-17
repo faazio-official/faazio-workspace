@@ -2100,7 +2100,7 @@ func (r *Repo) AdminMenuQueue(ctx context.Context, status, storeID, q, district 
 		  and ($4 = '' or m.name ilike '%' || $4 || '%'
 		       or coalesce(st.name, '') ilike '%' || $4 || '%'
 		       or m.dish_id ilike '%' || $4 || '%')
-		order by m.submitted_at desc nulls last, m.updated_at desc nulls last, m.dish_id asc
+		order by m.submitted_at desc nulls last, m.dish_id asc
 		limit $5`, status, storeID, district, strings.TrimSpace(q), limit)
 	if err != nil {
 		return nil, err

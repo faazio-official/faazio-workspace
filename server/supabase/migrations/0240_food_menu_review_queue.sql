@@ -14,10 +14,11 @@
 alter table directory.menus
   add column if not exists submitted_at timestamptz;
 
--- A dish sitting in PENDING_REVIEW has no submission instant yet; the edit that put it there is the
--- closest honest answer, and `now()` is the fallback for a row with no updated_at.
+-- A dish sitting in PENDING_REVIEW has no submission instant yet, and directory.menus carries no
+-- created_at / updated_at to borrow one from (0013 only ever had the editorial columns), so the
+-- backfill uses now(): the queue is ordered, never empty for the rows already waiting.
 update directory.menus
-   set submitted_at = coalesce(updated_at, now())
+   set submitted_at = now()
  where status = 'PENDING_REVIEW'
    and submitted_at is null;
 
