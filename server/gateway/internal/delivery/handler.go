@@ -402,20 +402,14 @@ func validateApplication(req *ApplyRequest) (string, bool) {
 	if req.MaxCapacity < 1 || req.MaxCapacity > cap {
 		return fmt.Sprintf("%s capacity is capped at %d orders", req.VehicleType, cap), false
 	}
-	// 0241: a motorized rider must supply the driving licence and RC numbers. Only their
-	// SHA-256 hash and masked tail are stored; the district itself is validated against
-	// admins.district_master by the handler.
+	// 0241: a motorized rider must supply the driving licence and RC numbers. Their length is
+	// checked after the document set below, so a rider who has not captured the DL/RC photos is
+	// told about the missing document first (the app can only read the numbers off them).
+	// Only the SHA-256 hash and masked tail are stored; the district itself is validated
+	// against admins.district_master by the handler.
 	req.DistrictCode = strings.ToUpper(strings.TrimSpace(req.DistrictCode))
 	req.DLNumber = normalizeCredential(req.DLNumber)
 	req.RCNumber = normalizeCredential(req.RCNumber)
-	if req.VehicleType != VehicleBicycle {
-		if len(req.DLNumber) < 8 || len(req.DLNumber) > 24 {
-			return "a valid driving licence number is required", false
-		}
-		if len(req.RCNumber) < 6 || len(req.RCNumber) > 24 {
-			return "a valid RC number is required", false
-		}
-	}
 	if req.Bank.AccountName = strings.TrimSpace(req.Bank.AccountName); req.Bank.AccountName == "" {
 		return "bank account name is required", false
 	}
@@ -450,6 +444,16 @@ func validateApplication(req *ApplyRequest) (string, bool) {
 	for _, required := range requiredDocsFor(req.VehicleType) {
 		if !seen[required] {
 			return "missing required document: " + required, false
+		}
+	}
+	// 0241: the numbers themselves, once the DL/RC photographs are all captured. A motorized
+	// rider without them cannot be matched to a licence or an RC at the RTO.
+	if req.VehicleType != VehicleBicycle {
+		if len(req.DLNumber) < 8 || len(req.DLNumber) > 24 {
+			return "a valid driving licence number is required", false
+		}
+		if len(req.RCNumber) < 6 || len(req.RCNumber) > 24 {
+			return "a valid RC number is required", false
 		}
 	}
 	return "", true
