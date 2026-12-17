@@ -930,6 +930,14 @@ func (h *Handler) allowFaceAttempt(ctx context.Context, riderID string) bool {
 	return n <= FaceRateLimitAttempts
 }
 
+// refundFaceAttempt returns the budget spent by a call that succeeded, so honest register and
+// verify calls never lock a rider out; only failed attempts count toward the 5/10-minute cap.
+func (h *Handler) refundFaceAttempt(ctx context.Context, riderID string) {
+	if _, err := h.cache.IncrBy(ctx, faceAttemptKeyPrefix+riderID, -1, FaceRateLimitWindow); err != nil {
+		return
+	}
+}
+
 // faceRateLimited answers the 429 shape shared by register and verify.
 func faceRateLimited(w http.ResponseWriter) {
 	httpx.JSON(w, http.StatusTooManyRequests, map[string]any{
@@ -1014,6 +1022,7 @@ func (h *Handler) registerFace(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	h.refundFaceAttempt(r.Context(), rider.RiderID)
 	h.auditEvent(r.Context(), "DELIVERY_FACE_REGISTER", rider.RiderID, nil, map[string]any{
 		"dimensions":      len(front),
 		"duplicateFace":   result.DuplicateFaceFlag,
@@ -1101,6 +1110,7 @@ func (h *Handler) verifyFace(w http.ResponseWriter, r *http.Request) {
 		httpx.JSON(w, http.StatusForbidden, body)
 		return
 	}
+	h.refundFaceAttempt(r.Context(), rider.RiderID)
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"ok":               true,
 		"verified":         true,

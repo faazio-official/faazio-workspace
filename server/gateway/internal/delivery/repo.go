@@ -523,7 +523,7 @@ func (r *Repo) SetBankStatus(ctx context.Context, riderID, status, reason, revie
 	}
 	ct, err := r.pool.Exec(ctx, `
 		update delivery.delivery_bank_accounts
-		   set status=$2::delivery_doc_status, rejection_reason=$3, reviewed_at=now()
+		   set status=$2::delivery_bank_status, rejection_reason=$3, reviewed_at=now()
 		 where rider_id=$1`, riderID, status, reason)
 	if err != nil {
 		return err

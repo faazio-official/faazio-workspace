@@ -113,6 +113,8 @@ func TestValidateApplicationRequiresVehicleDocuments(t *testing.T) {
 		City:             "Hyderabad",
 		Pincode:          "500081",
 		EmergencyContact: "9876500000",
+		DLNumber:         "TS0920110001234",
+		RCNumber:         "TS09AB1234",
 		Bank: BankInput{
 			AccountName:   "Ravi Kumar",
 			AccountNumber: "123456789012",
