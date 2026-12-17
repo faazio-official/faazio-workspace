@@ -118,7 +118,9 @@ func faceChallenge(t *testing.T, srv *httptest.Server, phone string) faceChallen
 func seedFaceRider(t *testing.T, pool *pgxpool.Pool, srv *httptest.Server, tag string) (e2eRider, []float64) {
 	t.Helper()
 	rider := seedRider(t, pool, tag)
-	anchor := testEmbedding(float64(len(tag)) + 11)
+	// A unique anchor per run: a fixed seed would tie with a rider left over from an earlier
+	// run on a reused database, so the duplicate-face match could name the stale rider.
+	anchor := testEmbedding(float64(len(tag)) + 11 + math.Mod(float64(time.Now().UnixNano()), 1e6))
 	ch := faceChallenge(t, srv, rider.phone)
 	code, body := e2eDo(t, srv, "POST", "/delivery/face/register", rider.phone, "", map[string]any{
 		"front": anchor, "left": testEmbedding(101), "right": testEmbedding(202),
