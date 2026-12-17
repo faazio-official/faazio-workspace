@@ -8,6 +8,7 @@ import { SectionCard } from "@/components/patterns/SectionCard";
 import { ErrorState, TableSkeleton } from "@/components/patterns/DataState";
 import { SectorPill, StatusPill } from "@/components/patterns/Pills";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
+import { PAYMENT_MODE_LABEL } from "@/lib/labels";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -102,7 +103,7 @@ function AdminOrderDetail() {
     <div className="space-y-4">
       <PageHeader
         title={order.orderNumber || order.orderId}
-        description="Status and SLA so you can answer a customer's delivery question."
+        description="Status and due time for a customer's delivery question."
       />
 
       <SectionCard>
@@ -116,7 +117,7 @@ function AdminOrderDetail() {
               {[order.districtName, order.stateCode].filter(Boolean).join(", ") || "—"}
             </Row>
             <Row label="Seller">{order.sellerName || order.sellerId || "—"}</Row>
-            <Row label="Sector">
+            <Row label="App">
               <SectorPill sector={order.sector} />
             </Row>
           </dl>
@@ -124,14 +125,17 @@ function AdminOrderDetail() {
             <Row label="Placed">
               <span className="num">{formatDateTime(order.placedAt)}</span>
             </Row>
+            <Row label="Payment">
+              {PAYMENT_MODE_LABEL[order.paymentMode ?? ""] ?? "—"}
+            </Row>
             <Row label="Order value">
               <span className="num font-medium">{formatINR(order.amountPaisa)}</span>
             </Row>
             <Row label="Status">
               <StatusPill status={order.status} />
             </Row>
-            <Row label="SLA due">
-              <span className="num">
+            <Row label="Due by">
+              <span className="num" title="SLA target">
                 {formatDateTime(order.slaDueAt)}
                 <span className="ml-1 text-muted-foreground">
                   {hoursLeft > 0
@@ -140,7 +144,7 @@ function AdminOrderDetail() {
                 </span>
               </span>
             </Row>
-            <Row label="Fulfillment">{order.fulfillment || "DELIVERY"}</Row>
+            <Row label="Fulfillment">{order.fulfillment === "DELIVERY" ? "Delivery" : order.fulfillment || "Delivery"}</Row>
           </dl>
         </div>
       </SectionCard>

@@ -177,6 +177,18 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/admin/delivery/orders/{orderId}/manual-fare", h.recordManualFare)
 		g.Get("/admin/delivery/payouts", h.adminPayouts)
 		g.Get("/admin/delivery/tips", h.adminTips)
+		// 0246 H3 zones: the Super Admin / District Admin zone console. Every handler checks
+		// auth.CanActForDistrict before mutating a zone outside the caller's district.
+		g.Get("/admin/zones", h.adminZones)
+		g.Get("/admin/zones/unserved-hotspots", h.adminUnservedHotspots)
+		g.Get("/admin/zones/{zoneId}", h.adminZone)
+		g.Post("/admin/zones", h.adminCreateZone)
+		g.Put("/admin/zones/{zoneId}/boundary", h.adminUpdateZoneBoundary)
+		g.Post("/admin/zones/{zoneId}/split", h.adminSplitZone)
+		g.Post("/admin/zones/merge", h.adminMergeZones)
+		g.Post("/admin/zones/{zoneId}/rollback/{version}", h.adminRollbackZone)
+		g.Patch("/admin/zones/{zoneId}/status", h.adminZonesStatus)
+		g.Patch("/admin/zones/{zoneId}/controls", h.adminZoneControls)
 	})
 	// Money settlement: district admins are scoped to their own district; super admins may settle
 	// anywhere. This is a recorded "Mark Paid" action, never an automatic Razorpay transfer.

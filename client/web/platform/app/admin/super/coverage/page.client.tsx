@@ -72,7 +72,7 @@ function Coverage() {
       rows: reviews.length,
     },
     {
-      surface: "Stock, availability and delivery ETA",
+      surface: "Stock, availability and delivery time",
       table: "inventory.stock",
       owners: ["Seller"],
       rows: stock.length,

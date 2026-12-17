@@ -70,10 +70,11 @@ import {
 } from "@/components/sellers/PortalCredentialCreateSheet";
 import type {
   PortalCredential,
-  Role,
   SellerCredentialGap,
   SellerLoginCredential,
 } from "@/data/types";
+import { ROLE_LABEL } from "@/lib/auth/permissions";
+import { humanLabel } from "@/lib/labels";
 import { remoteConfigured } from "@/lib/config";
 
 const MIN_PASSWORD = 12;
@@ -91,31 +92,6 @@ function generatePassword(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => PASSWORD_CHARS[b % PASSWORD_CHARS.length]).join("");
-}
-
-function roleLabel(role: Role): string {
-  switch (role) {
-    case "SELLER":
-      return "Seller";
-    case "DISTRICT_ADMIN":
-      return "District admin";
-    case "DISTRICT_SUB_ADMIN":
-      return "District assistant";
-    case "JILLA_ADMIN":
-      return "Jilla admin";
-    case "JILLA_SUB_ADMIN":
-      return "Jilla assistant";
-    case "ZONAL_ADMIN":
-      return "Zonal admin";
-    case "ZONAL_SUB_ADMIN":
-      return "Zonal assistant";
-    case "SUPER_ZONAL_ADMIN":
-      return "Super zonal admin";
-    case "SUPER_SUB_ADMIN":
-      return "Super assistant";
-    default:
-      return "Super admin";
-  }
 }
 
 function credentialScope(c: PortalCredential): string {
@@ -315,7 +291,7 @@ function CredentialsPage() {
         .filter((c) =>
           q
             ? matches(
-                [c.name, c.email, c.shopName, c.ownerName, roleLabel(c.role)],
+                [c.name, c.email, c.shopName, c.ownerName, humanLabel(ROLE_LABEL, c.role)],
                 c.contactPhone,
                 q,
                 digits,
@@ -342,7 +318,7 @@ function CredentialsPage() {
                 c.shopName,
                 c.storeNames,
                 c.ownerName,
-                roleLabel(c.role),
+                humanLabel(ROLE_LABEL, c.role),
                 credentialScope(c),
               ],
               c.contactPhone,
@@ -772,7 +748,7 @@ function CredentialsPage() {
                       {login?.email ?? gap?.contactEmail ?? "No contact email"}
                     </TableCell>
                     <TableCell className="text-[12px]">
-                      <span className="block">{roleLabel(login?.role ?? "SELLER")}</span>
+                      <span className="block">{humanLabel(ROLE_LABEL, login?.role ?? "SELLER")}</span>
                       <span className="num block text-[11px] text-muted-foreground">
                         {rowScope(row)}
                       </span>
@@ -1070,7 +1046,7 @@ function ViewPasswordDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Password for {credential.name}</AlertDialogTitle>
           <AlertDialogDescription>
-            {credential.email} · {roleLabel(credential.role)}
+            {credential.email} · {humanLabel(ROLE_LABEL, credential.role)}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="space-y-3 py-1">

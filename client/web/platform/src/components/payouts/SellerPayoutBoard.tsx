@@ -121,7 +121,7 @@ export function SellerPayoutBoard({
     return { owed, paid };
   }, [rows]);
 
-  /** Download the separate payout invoice (0078) for a payout row as a JSON settlement document. */
+  /** Download the separate payout invoice (0078) for a payout row as a JSON settlement file. */
   const downloadInvoice = useCallback(async (row: SellerPayoutSummary) => {
     if (!row.payoutId) return;
     try {
@@ -147,7 +147,7 @@ export function SellerPayoutBoard({
       {embedded ? null : (
         <PageHeader
           title="Seller payouts"
-          description="Server-computed seller earnings per cycle (total item sales − commission − TCS − TDS) with manual 'Mark as Paid'. Balance carries forward when a partial amount is paid."
+          description="What the seller earns after commission and tax."
         />
       )}
 
@@ -197,7 +197,7 @@ export function SellerPayoutBoard({
                 <TableHead className="text-right">Orders</TableHead>
                 <TableHead className="text-right">Total item sales</TableHead>
                 <TableHead className="text-right">Commission</TableHead>
-                <TableHead className="text-right">TCS+TDS</TableHead>
+                <TableHead className="text-right">Tax</TableHead>
                 <TableHead className="text-right">Owed</TableHead>
                 <TableHead className="text-right">Paid</TableHead>
                 <TableHead>Status</TableHead>
@@ -222,7 +222,7 @@ export function SellerPayoutBoard({
                   <TableCell className="num text-right text-[12px]">
                     {formatINR(row.commissionPaisa)}
                   </TableCell>
-                  <TableCell className="num text-right text-[12px]">
+                  <TableCell className="num text-right text-[12px]" title="TCS & TDS deducted at source">
                     {formatINR(row.tcsPaisa + row.tdsPaisa)}
                   </TableCell>
                   <TableCell className="num text-right text-[12px] font-semibold">

@@ -57,6 +57,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
+import { APP_HEADER_LABEL } from "@/lib/labels";
 import {
   createCategory,
   deleteCategory,
@@ -94,8 +95,8 @@ type Tab = (typeof TABS)[number];
 const APP_LABEL: Record<CategoryApp, string> = {
   MART: "Mart",
   FOOD: "Food",
-  PHARMA: "Pharma",
-  MAIN_APP_HEADER: "Main app header",
+  PHARMA: "Pharmacy",
+  MAIN_APP_HEADER: APP_HEADER_LABEL,
 };
 
 type ViewMode = "tree" | "flat";

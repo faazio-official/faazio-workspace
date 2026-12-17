@@ -32,6 +32,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDate, formatINR, formatNumber } from "@/lib/format";
+import { ITEM_REVIEW_TABS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
   deleteProduct,
@@ -53,15 +54,7 @@ const SECTORS: (Sector | "ALL")[] = ["ALL", "MART", "FOOD", "PHARMA"];
 type Tab =
   "PENDING_REVIEW" | "CHANGES_REQUESTED" | "ACTIVE" | "REJECTED" | "DELISTED" | "TRASH" | "ALL";
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "PENDING_REVIEW", label: "Pending review" },
-  { id: "CHANGES_REQUESTED", label: "Changes requested" },
-  { id: "ACTIVE", label: "Active" },
-  { id: "REJECTED", label: "Rejected" },
-  { id: "DELISTED", label: "Delisted" },
-  { id: "TRASH", label: "Trash" },
-  { id: "ALL", label: "All" },
-];
+const TABS = ITEM_REVIEW_TABS as { id: Tab; label: string }[];
 
 const PAGE_SIZES = [25, 50] as const;
 type PageSize = (typeof PAGE_SIZES)[number];

@@ -1,0 +1,1255 @@
+package delivery
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/faazio/server/gateway/internal/geo"
+	"github.com/faazio/server/gateway/internal/platform/auth"
+	"github.com/faazio/server/gateway/internal/platform/httpx"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/uber/h3-go/v4"
+)
+
+// AdminZone is the admin projection of one delivery.zones row. H3Cells is populated for the
+// inspector and the z11+ map; the list response trims it at lower zooms.
+type AdminZone struct {
+	ZoneID                 string          `json:"zoneId"`
+	ZoneCode               string          `json:"zoneCode"`
+	ZoneName               string          `json:"zoneName"`
+	DistrictCode           string          `json:"districtCode"`
+	DistrictName           string          `json:"districtName"`
+	StateCode              string          `json:"stateCode"`
+	StateName              string          `json:"stateName"`
+	Status                 string          `json:"status"`
+	Resolution             int             `json:"resolution"`
+	BoundaryVersion        int             `json:"boundaryVersion"`
+	IsActive               bool            `json:"isActive"`
+	VerticalFoodLive       bool            `json:"verticalFoodLive"`
+	VerticalMartLive       bool            `json:"verticalMartLive"`
+	VerticalPharmaLive     bool            `json:"verticalPharmaLive"`
+	ZoneCashHeadID         string          `json:"zoneCashHeadId,omitempty"`
+	ZoneCashHeadName       string          `json:"zoneCashHeadName,omitempty"`
+	ZoneCashHeadPhone      string          `json:"zoneCashHeadPhone,omitempty"`
+	ZoneCashHeadUPI        string          `json:"zoneCashHeadUpi,omitempty"`
+	PricingOverride        json.RawMessage `json:"pricingOverride,omitempty"`
+	ManualSurgeAmountPaisa int             `json:"manualSurgeAmountPaisa"`
+	ManualSurgeExpiresAt   string          `json:"manualSurgeExpiresAt,omitempty"`
+	SpilloverEnabled       bool            `json:"spilloverEnabled"`
+	SpilloverWaitSeconds   int             `json:"spilloverWaitSeconds"`
+	NeighborZoneIDs        []string        `json:"neighborZoneIds"`
+	SoftLaunchPhones       []string        `json:"softLaunchPhones"`
+	CentroidLat            *float64        `json:"centroidLat,omitempty"`
+	CentroidLng            *float64        `json:"centroidLng,omitempty"`
+	AreaSqKm               *float64        `json:"areaSqKm,omitempty"`
+	H3Cells                []string        `json:"h3Cells"`
+	H3CellCount            int             `json:"h3CellCount"`
+	/** Outer ring as [lat,lng] pairs — the map draws this without a second API call. */
+	Polygon                [][2]float64    `json:"polygon,omitempty"`
+	LiveOrders             int             `json:"liveOrders"`
+	FreeRiders             int             `json:"freeRiders"`
+	CreatedAt              string          `json:"createdAt"`
+	UpdatedAt              string          `json:"updatedAt"`
+}
+
+type AdminZoneList struct {
+	Zoom       int         `json:"zoom"`
+	Mode       string      `json:"mode"`
+	Zones      []AdminZone `json:"zones"`
+	Aggregates []ZoneAgg   `json:"aggregates,omitempty"`
+}
+
+type ZoneAgg struct {
+	DistrictCode string `json:"districtCode"`
+	DistrictName string `json:"districtName"`
+	StateCode    string `json:"stateCode"`
+	ZoneCount    int    `json:"zoneCount"`
+	LiveOrders   int    `json:"liveOrders"`
+}
+
+func (h *Handler) adminZoneScope(r *http.Request) (district, state string, all bool) {
+	if auth.Role(r.Context()) == auth.RoleSuperAdmin {
+		return strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("districtCode"))),
+			strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("stateCode"))), true
+	}
+	return auth.DistrictCode(r.Context()), auth.StateCode(r.Context()), false
+}
+
+// adminZones handles GET /admin/zones. The response is zoom-adaptive: z4–z8 returns district
+// aggregates, z9–z11 returns zones with their outer polygon rings, z11+ returns raw H3 cells.
+func (h *Handler) adminZones(w http.ResponseWriter, r *http.Request) {
+	district, state, all := h.adminZoneScope(r)
+	zoom, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("zoom")))
+	if zoom <= 0 {
+		zoom = 7
+	}
+	vertical := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("vertical")))
+	if all && auth.Role(r.Context()) != auth.RoleSuperAdmin {
+		district, state = auth.DistrictCode(r.Context()), auth.StateCode(r.Context())
+	}
+	zones, err := h.repo.AdminZones(r.Context(), district, state, zoom)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	out := AdminZoneList{Zoom: zoom, Mode: "polygon", Zones: zones}
+	if zoom <= 8 {
+		out.Mode = "district"
+		out.Aggregates = aggregateZones(zones)
+		out.Zones = nil
+	} else if zoom >= 12 {
+		out.Mode = "cells"
+	}
+	if vertical == "FOOD" || vertical == "MART" || vertical == "PHARMA" {
+		filtered := make([]AdminZone, 0, len(zones))
+		for _, z := range zones {
+			switch vertical {
+			case "FOOD":
+				if !z.VerticalFoodLive {
+					continue
+				}
+			case "MART":
+				if !z.VerticalMartLive {
+					continue
+				}
+			case "PHARMA":
+				if !z.VerticalPharmaLive {
+					continue
+				}
+			}
+			filtered = append(filtered, z)
+		}
+		out.Zones = filtered
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+func aggregateZones(zones []AdminZone) []ZoneAgg {
+	by := map[string]*ZoneAgg{}
+	for _, z := range zones {
+		key := z.DistrictCode
+		agg := by[key]
+		if agg == nil {
+			agg = &ZoneAgg{DistrictCode: z.DistrictCode, DistrictName: z.DistrictName, StateCode: z.StateCode}
+			by[key] = agg
+		}
+		agg.ZoneCount++
+		agg.LiveOrders += z.LiveOrders
+	}
+	out := make([]ZoneAgg, 0, len(by))
+	for _, a := range by {
+		out = append(out, *a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DistrictCode < out[j].DistrictCode })
+	return out
+}
+
+// adminZone handles GET /admin/zones/{zoneId}.
+func (h *Handler) adminZone(w http.ResponseWriter, r *http.Request) {
+	zone, err := h.repo.AdminZoneByID(r.Context(), chi.URLParam(r, "zoneId"))
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), zone.DistrictCode, zone.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	h.expireManualSurge(&zone)
+	httpx.JSON(w, http.StatusOK, zone)
+}
+
+func (h *Handler) expireManualSurge(zone *AdminZone) {
+	if zone.ManualSurgeExpiresAt == "" {
+		if zone.ManualSurgeAmountPaisa > 0 {
+			zone.ManualSurgeAmountPaisa = 0
+		}
+		return
+	}
+	if t, err := time.Parse(time.RFC3339, zone.ManualSurgeExpiresAt); err == nil && !t.After(time.Now()) {
+		zone.ManualSurgeAmountPaisa = 0
+	}
+}
+
+type zoneCreateRequest struct {
+	ZoneCode       string   `json:"zoneCode"`
+	ZoneName       string   `json:"zoneName"`
+	DistrictCode   string   `json:"districtCode"`
+	StateCode      string   `json:"stateCode"`
+	H3Cells        []string `json:"h3Cells"`
+	CloneFromZone  string   `json:"cloneFromZoneId"`
+	Resolution     int      `json:"resolution"`
+	SoftLaunchOnly bool     `json:"softLaunchOnly"`
+	Reason         string   `json:"reason"`
+}
+
+// adminCreateZone handles POST /admin/zones, including cloning fees, slot caps, surge caps and
+// app switches from an existing zone template.
+func (h *Handler) adminCreateZone(w http.ResponseWriter, r *http.Request) {
+	var req zoneCreateRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid zone body")
+		return
+	}
+	req.ZoneName = strings.TrimSpace(req.ZoneName)
+	req.DistrictCode = strings.ToUpper(strings.TrimSpace(req.DistrictCode))
+	req.StateCode = strings.ToUpper(strings.TrimSpace(req.StateCode))
+	if len(req.ZoneName) < 2 || len(req.ZoneName) > 80 || req.DistrictCode == "" || len(req.StateCode) != 2 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "zoneName, districtCode and a 2-letter stateCode are required")
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), req.DistrictCode, req.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "district is outside your scope")
+		return
+	}
+	if req.Resolution == 0 {
+		req.Resolution = 7
+	}
+	if req.Resolution != 7 && req.Resolution != 8 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "resolution must be 7 or 8")
+		return
+	}
+	if req.ZoneCode == "" {
+		req.ZoneCode = "zn_" + shortID()
+	}
+	zone, err := h.repo.CreateZone(r.Context(), req)
+	if errors.Is(err, ErrConflict) {
+		httpx.Fail(w, http.StatusConflict, "duplicate_zone", "zone code or H3 cell already belongs to another zone")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_ZONE_CREATE", zone.ZoneID, nil,
+		map[string]any{"zoneCode": zone.ZoneCode, "districtCode": zone.DistrictCode, "cells": len(zone.H3Cells)})
+	httpx.JSON(w, http.StatusCreated, zone)
+}
+
+type boundaryUpdateRequest struct {
+	Cells              []string `json:"cells"`
+	H3Cells            []string `json:"h3Cells"`
+	ExpectedVersion    int      `json:"expectedVersion"`
+	AllowDisconnected  bool     `json:"allowDisconnected"`
+	Reason             string   `json:"reason"`
+}
+
+// adminUpdateZoneBoundary handles PUT /admin/zones/{zoneId}/boundary. It is one transaction:
+// optimistic version check, overlap check, BFS connected-island check, history append.
+func (h *Handler) adminUpdateZoneBoundary(w http.ResponseWriter, r *http.Request) {
+	zoneID := chi.URLParam(r, "zoneId")
+	var req boundaryUpdateRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid boundary body")
+		return
+	}
+	cells := req.Cells
+	if len(cells) == 0 {
+		cells = req.H3Cells
+	}
+	cells = normalizeCells(cells)
+	if len(cells) == 0 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "boundary needs at least one H3 cell")
+		return
+	}
+	zone, err := h.repo.AdminZoneByID(r.Context(), zoneID)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), zone.DistrictCode, zone.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	if req.ExpectedVersion != 0 && req.ExpectedVersion != zone.BoundaryVersion {
+		httpx.JSON(w, http.StatusConflict, httpx.Error{
+			Error: "boundary changed since you opened it", Message: "boundary changed since you opened it",
+			Code: "stale_version", Details: map[string]string{"currentVersion": strconv.Itoa(zone.BoundaryVersion)},
+		})
+		return
+	}
+	updated, err := h.repo.UpdateZoneBoundary(r.Context(), zone, cells, req.AllowDisconnected, req.Reason)
+	if errors.Is(err, ErrConflict) {
+		httpx.JSON(w, http.StatusConflict, httpx.Error{
+			Error: "H3 cell already belongs to another zone", Message: "H3 cell already belongs to another zone",
+			Code: "cell_conflict", Details: map[string]string{"zoneId": zone.ZoneID},
+		})
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_ZONE_BOUNDARY", zone.ZoneID,
+		map[string]any{"version": zone.BoundaryVersion}, map[string]any{"version": updated.BoundaryVersion, "cells": len(updated.H3Cells)})
+	httpx.JSON(w, http.StatusOK, updated)
+}
+
+type zoneSplitRequest struct {
+	ZoneID      string   `json:"zoneId"`
+	Cells       []string `json:"cells"`
+	ZoneName    string   `json:"zoneName"`
+	ZoneCode    string   `json:"zoneCode"`
+	Reason      string   `json:"reason"`
+}
+
+// adminSplitZone handles POST /admin/zones/{zoneId}/split.
+func (h *Handler) adminSplitZone(w http.ResponseWriter, r *http.Request) {
+	zoneID := chi.URLParam(r, "zoneId")
+	var req zoneSplitRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid split body")
+		return
+	}
+	req.Cells = normalizeCells(req.Cells)
+	if len(req.Cells) == 0 || strings.TrimSpace(req.ZoneName) == "" {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "cells and zoneName are required")
+		return
+	}
+	zone, err := h.repo.AdminZoneByID(r.Context(), zoneID)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), zone.DistrictCode, zone.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	created, source, err := h.repo.SplitZone(r.Context(), zone, req)
+	if errors.Is(err, ErrConflict) {
+		httpx.Fail(w, http.StatusConflict, "split_rejected", "cells must belong to the source zone and leave at least one cell")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"source": source, "zone": created})
+}
+
+type zoneMergeRequest struct {
+	FromZoneID string `json:"fromZoneId"`
+	ToZoneID   string `json:"toZoneId"`
+	Reason     string `json:"reason"`
+}
+
+// adminMergeZones handles POST /admin/zones/merge. Both zones must be in the caller's scope and
+// the source must be drained (no live order or booked shift).
+func (h *Handler) adminMergeZones(w http.ResponseWriter, r *http.Request) {
+	var req zoneMergeRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid merge body")
+		return
+	}
+	from, err := h.repo.AdminZoneByID(r.Context(), req.FromZoneID)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "source zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	to, err := h.repo.AdminZoneByID(r.Context(), req.ToZoneID)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "target zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), from.DistrictCode, from.StateCode) ||
+		!auth.CanActForDistrict(r.Context(), to.DistrictCode, to.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	if from.ZoneID == to.ZoneID {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "source and target must differ")
+		return
+	}
+	merged, err := h.repo.MergeZones(r.Context(), from, to, req.Reason)
+	if errors.Is(err, ErrConflict) {
+		httpx.Fail(w, http.StatusConflict, "merge_blocked", "source zone still has live orders or booked shifts")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, merged)
+}
+
+// adminRollbackZone handles POST /admin/zones/{zoneId}/rollback/{version}.
+func (h *Handler) adminRollbackZone(w http.ResponseWriter, r *http.Request) {
+	zoneID := chi.URLParam(r, "zoneId")
+	version, err := strconv.Atoi(chi.URLParam(r, "version"))
+	if err != nil || version < 1 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "version must be a positive number")
+		return
+	}
+	zone, err := h.repo.AdminZoneByID(r.Context(), zoneID)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), zone.DistrictCode, zone.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	cells, err := h.repo.ZoneBoundaryVersion(r.Context(), zone.ZoneID, version)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "version_not_found", "boundary version not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	updated, err := h.repo.UpdateZoneBoundary(r.Context(), zone, cells, false, fmt.Sprintf("Restore v%d", version))
+	if errors.Is(err, ErrConflict) {
+		httpx.Fail(w, http.StatusConflict, "rollback_conflict", "restored boundary overlaps another zone")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, updated)
+}
+
+type zoneStatusRequest struct {
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
+// adminZonesStatus handles PATCH /admin/zones/{zoneId}/status with the Go-Live checklist and
+// concrete blockers for delete/ARCHIVED.
+func (h *Handler) adminZonesStatus(w http.ResponseWriter, r *http.Request) {
+	zoneID := chi.URLParam(r, "zoneId")
+	var req zoneStatusRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid status body")
+		return
+	}
+	req.Status = strings.ToUpper(strings.TrimSpace(req.Status))
+	switch req.Status {
+	case "DRAFT", "SOFT_LAUNCH", "LIVE", "PAUSED", "ARCHIVED":
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "status must be DRAFT, SOFT_LAUNCH, LIVE, PAUSED or ARCHIVED")
+		return
+	}
+	zone, err := h.repo.AdminZoneByID(r.Context(), zoneID)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), zone.DistrictCode, zone.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	if req.Status == "LIVE" {
+		blockers := []string{}
+		if len(zone.H3Cells) == 0 {
+			blockers = append(blockers, "add at least one H3 cell")
+		}
+		if strings.TrimSpace(zone.ZoneCashHeadName) == "" && strings.TrimSpace(zone.ZoneCashHeadID) == "" {
+			blockers = append(blockers, "assign a Zone Cash Head")
+		}
+		if zone.PricingOverride == nil && !h.repo.DistrictPricingExists(r.Context(), zone.DistrictCode) {
+			blockers = append(blockers, "attach pricing rules or inherit District defaults")
+		}
+		if len(blockers) > 0 {
+			httpx.JSON(w, http.StatusConflict, httpx.Error{
+				Error: "Go-Live checklist is incomplete", Message: "Go-Live checklist is incomplete",
+				Code: "go_live_blocked", Details: map[string]string{"blockers": strings.Join(blockers, "; ")},
+			})
+			return
+		}
+	}
+	if req.Status == "ARCHIVED" {
+		blockers, err := h.repo.ZoneArchiveBlockers(r.Context(), zone.ZoneID)
+		if err != nil {
+			h.writeErr(w, err)
+			return
+		}
+		if len(blockers) > 0 {
+			httpx.JSON(w, http.StatusConflict, httpx.Error{
+				Error: "Zone still has live work", Message: "Zone still has live work",
+				Code: "archive_blocked", Details: map[string]string{"blockers": strings.Join(blockers, "; ")},
+			})
+			return
+		}
+	}
+	updated, err := h.repo.SetZoneStatus(r.Context(), zone, req.Status, req.Reason)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_ZONE_STATUS", zone.ZoneID, map[string]any{"status": zone.Status}, map[string]any{"status": req.Status})
+	httpx.JSON(w, http.StatusOK, updated)
+}
+
+type zoneControlsRequest struct {
+	VerticalFoodLive       *bool   `json:"verticalFoodLive"`
+	VerticalMartLive       *bool   `json:"verticalMartLive"`
+	VerticalPharmaLive     *bool   `json:"verticalPharmaLive"`
+	ManualSurgeAmountPaisa *int    `json:"manualSurgeAmountPaisa"`
+	AutoRevertMinutes      *int    `json:"autoRevertMinutes"`
+	SpilloverEnabled       *bool   `json:"spilloverEnabled"`
+	SpilloverWaitSeconds   *int    `json:"spilloverWaitSeconds"`
+	ZoneCashHeadID         *string `json:"zoneCashHeadId"`
+	ZoneCashHeadName       *string `json:"zoneCashHeadName"`
+	ZoneCashHeadPhone      *string `json:"zoneCashHeadPhone"`
+	ZoneCashHeadUPI        *string `json:"zoneCashHeadUpi"`
+}
+
+// adminZoneControls handles PATCH /admin/zones/{zoneId}/controls: independent app switches,
+// manual surge with a mandatory auto-off timer, spillover, and the Zone Cash Head editor.
+func (h *Handler) adminZoneControls(w http.ResponseWriter, r *http.Request) {
+	zoneID := chi.URLParam(r, "zoneId")
+	var req zoneControlsRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid controls body")
+		return
+	}
+	zone, err := h.repo.AdminZoneByID(r.Context(), zoneID)
+	if errors.Is(err, ErrNotFound) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "zone not found")
+		return
+	}
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !auth.CanActForDistrict(r.Context(), zone.DistrictCode, zone.StateCode) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	if req.ManualSurgeAmountPaisa != nil && *req.ManualSurgeAmountPaisa > 0 {
+		if req.AutoRevertMinutes == nil {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "autoRevertMinutes is required when manual surge is set")
+			return
+		}
+		switch *req.AutoRevertMinutes {
+		case 60, 120, 180, 1440:
+		default:
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "autoRevertMinutes must be 60, 120, 180 or 1440 (midnight)")
+			return
+		}
+	}
+	if req.SpilloverWaitSeconds != nil && (*req.SpilloverWaitSeconds < 0 || *req.SpilloverWaitSeconds > 900) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "spilloverWaitSeconds must be between 0 and 900")
+		return
+	}
+	updated, err := h.repo.UpdateZoneControls(r.Context(), zone, req)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.expireManualSurge(&updated)
+	httpx.JSON(w, http.StatusOK, updated)
+}
+
+// adminUnservedHotspots handles GET /admin/zones/unserved-hotspots?bbox=.
+func (h *Handler) adminUnservedHotspots(w http.ResponseWriter, r *http.Request) {
+	minLat, maxLat, minLng, maxLng := -90.0, 90.0, -180.0, 180.0
+	if raw := strings.TrimSpace(r.URL.Query().Get("bbox")); raw != "" {
+		parts := strings.Split(raw, ",")
+		if len(parts) == 4 {
+			for i, p := range parts {
+				v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+				if err != nil {
+					httpx.Fail(w, http.StatusBadRequest, "bad_request", "bbox must be minLng,minLat,maxLng,maxLat")
+					return
+				}
+				switch i {
+				case 0:
+					minLng = v
+				case 1:
+					minLat = v
+				case 2:
+					maxLng = v
+				case 3:
+					maxLat = v
+				}
+			}
+		}
+	}
+	rows, err := h.repo.UnservedHotspots(r.Context())
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		lat, lng, ok := geo.GeoCellCenter(row.H3Cell)
+		if !ok {
+			continue
+		}
+		if lat < minLat || lat > maxLat || lng < minLng || lng > maxLng {
+			continue
+		}
+		out = append(out, map[string]any{
+			"h3Cell": row.H3Cell, "hitCount": row.HitCount, "lastSeenAt": row.LastSeenAt,
+			"latitude": lat, "longitude": lng,
+		})
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+func normalizeCells(cells []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(cells))
+	for _, raw := range cells {
+		cell := strings.TrimSpace(raw)
+		if cell == "" || seen[cell] {
+			continue
+		}
+		seen[cell] = true
+		out = append(out, cell)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func validCells(cells []string) bool {
+	for _, raw := range cells {
+		var cell h3.Cell
+		if err := cell.UnmarshalText([]byte(raw)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// connectedCells reports whether every cell is reachable from the first through 1-ring neighbours.
+func connectedCells(cells []string) bool {
+	if len(cells) <= 1 {
+		return true
+	}
+	set := map[string]bool{}
+	for _, c := range cells {
+		set[c] = true
+	}
+	start := cells[0]
+	seen := map[string]bool{start: true}
+	queue := []string{start}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		var cell h3.Cell
+		if err := cell.UnmarshalText([]byte(cur)); err != nil {
+			return false
+		}
+		ring, err := h3.GridDisk(cell, 1)
+		if err != nil {
+			continue
+		}
+		for _, n := range ring {
+			id := n.String()
+			if set[id] && !seen[id] {
+				seen[id] = true
+				queue = append(queue, id)
+			}
+		}
+	}
+	return len(seen) == len(set)
+}
+
+func zoneCentroidArea(cells []string, resolution int) (lat, lng, area float64, ok bool) {
+	if len(cells) == 0 {
+		return 0, 0, 0, false
+	}
+	var sumLat, sumLng float64
+	count := 0
+	for _, raw := range cells {
+		cLat, cLng, ok := geo.GeoCellCenter(raw)
+		if !ok {
+			continue
+		}
+		sumLat += cLat
+		sumLng += cLng
+		count++
+	}
+	if count == 0 {
+		return 0, 0, 0, false
+	}
+	areaPerCell := 5.16
+	if resolution == 8 {
+		areaPerCell = 0.737
+	}
+	return sumLat / float64(count), sumLng / float64(count), math.Round(float64(len(cells))*areaPerCell*100) / 100, true
+}
+
+// ------------------------------------------------------------------ repo methods
+
+const zoneColumns = `z.zone_id, z.zone_code, z.zone_name, z.district_code, dm.district_name,
+	z.state_code::text, coalesce(s.name, ''), z.status, z.resolution, z.boundary_version,
+	z.is_active, z.vertical_food_live, z.vertical_mart_live, z.vertical_pharma_live,
+	coalesce(z.zone_cash_head_id, ''), coalesce(z.zone_cash_head_name, ''),
+	coalesce(z.zone_cash_head_phone, ''), coalesce(z.zone_cash_head_upi, ''),
+	z.pricing_override_json,
+	case when z.manual_surge_expires_at is not null and z.manual_surge_expires_at <= now()
+	     then 0 else z.manual_surge_amount_paisa end,
+	z.manual_surge_expires_at, z.spillover_enabled, z.spillover_wait_seconds,
+	z.neighbor_zone_ids, z.soft_launch_phones, z.centroid_lat, z.centroid_lng,
+	z.area_sq_km, z.created_at, z.updated_at`
+
+func scanAdminZone(row pgx.Row) (AdminZone, error) {
+	var z AdminZone
+	var surgeAt *time.Time
+	var pricing []byte
+	var createdAt, updatedAt time.Time
+	err := row.Scan(
+		&z.ZoneID, &z.ZoneCode, &z.ZoneName, &z.DistrictCode, &z.DistrictName,
+		&z.StateCode, &z.StateName, &z.Status, &z.Resolution, &z.BoundaryVersion,
+		&z.IsActive, &z.VerticalFoodLive, &z.VerticalMartLive, &z.VerticalPharmaLive,
+		&z.ZoneCashHeadID, &z.ZoneCashHeadName, &z.ZoneCashHeadPhone, &z.ZoneCashHeadUPI,
+		&pricing, &z.ManualSurgeAmountPaisa, &surgeAt, &z.SpilloverEnabled, &z.SpilloverWaitSeconds,
+		&z.NeighborZoneIDs, &z.SoftLaunchPhones, &z.CentroidLat, &z.CentroidLng,
+		&z.AreaSqKm, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	if len(pricing) > 0 {
+		z.PricingOverride = json.RawMessage(pricing)
+	}
+	if surgeAt != nil {
+		z.ManualSurgeExpiresAt = surgeAt.UTC().Format(time.RFC3339)
+	}
+	if !createdAt.IsZero() {
+		z.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+	}
+	if !updatedAt.IsZero() {
+		z.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+	}
+	return z, nil
+}
+
+func (r *Repo) loadZoneCells(ctx context.Context, zoneID string, fallback []string) []string {
+	if r.pool == nil {
+		return fallback
+	}
+	rows, err := r.pool.Query(ctx,
+		`select h3_cell from delivery.zone_h3_cells where zone_id = $1 order by h3_cell`, zoneID)
+	if err != nil {
+		return fallback
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var cell string
+		if rows.Scan(&cell) == nil {
+			out = append(out, cell)
+		}
+	}
+	if len(out) == 0 {
+		return fallback
+	}
+	return out
+}
+
+func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int) ([]AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, `
+		select `+zoneColumns+`
+		  from delivery.zones z
+		  join admins.district_master dm on dm.district_code = z.district_code
+		  left join admins.states s on s.state_code = z.state_code
+		 where ($1 = '' or z.district_code = $1)
+		   and ($2 = '' or upper(z.state_code::text) = upper($2))
+		 order by z.zone_name, z.zone_code
+		 limit 500`, district, state)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AdminZone, 0)
+	for rows.Next() {
+		z, err := scanAdminZone(rows)
+		if err != nil {
+			return nil, err
+		}
+		z.H3Cells = r.loadZoneCells(ctx, z.ZoneID, nil)
+		if len(z.H3Cells) == 0 {
+			z.H3Cells = r.loadZoneArray(ctx, z.ZoneID)
+		}
+		z.H3CellCount = len(z.H3Cells)
+		if zoom <= 8 {
+			z.H3Cells = nil
+		} else if zoom >= 12 {
+			// raw cells are already the payload.
+		} else {
+			// z9–z11: keep cells; the client draws the outer polygon from them.
+		}
+		if zoom >= 9 {
+			if loops := geo.ZoneBoundaryGeoJSON(z.H3Cells); len(loops) > 0 {
+				z.Polygon = loops[0]
+			}
+		}
+		if z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID); z.LiveOrders < 0 {
+			z.LiveOrders = 0
+		}
+		out = append(out, z)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repo) loadZoneArray(ctx context.Context, zoneID string) []string {
+	var cells []string
+	_ = r.pool.QueryRow(ctx, `select h3_cells from delivery.zones where zone_id = $1`, zoneID).Scan(&cells)
+	return cells
+}
+
+func (r *Repo) AdminZoneByID(ctx context.Context, zoneID string) (AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return AdminZone{}, err
+	}
+	z, err := scanAdminZone(r.pool.QueryRow(ctx, `
+		select `+zoneColumns+`
+		  from delivery.zones z
+		  join admins.district_master dm on dm.district_code = z.district_code
+		  left join admins.states s on s.state_code = z.state_code
+		 where z.zone_id = $1 or z.zone_code = $1
+		 limit 1`, zoneID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AdminZone{}, ErrNotFound
+	}
+	if err != nil {
+		return AdminZone{}, err
+	}
+	z.H3Cells = r.loadZoneCells(ctx, z.ZoneID, nil)
+	if len(z.H3Cells) == 0 {
+		z.H3Cells = r.loadZoneArray(ctx, z.ZoneID)
+	}
+	z.H3CellCount = len(z.H3Cells)
+	if loops := geo.ZoneBoundaryGeoJSON(z.H3Cells); len(loops) > 0 {
+		z.Polygon = loops[0]
+	}
+	z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID)
+	z.FreeRiders = r.zoneFreeRiders(ctx, z.ZoneID)
+	return z, nil
+}
+
+func (r *Repo) zoneLiveOrders(ctx context.Context, zoneID string) (int, error) {
+	if r.pool == nil || zoneID == "" {
+		return 0, nil
+	}
+	var n int
+	err := r.pool.QueryRow(ctx, `
+		select count(*) from delivery.delivery_orders
+		 where zone_id = $1 and status not in ('DELIVERED', 'CANCELLED', 'ROUTE_COMPLETE')`, zoneID).Scan(&n)
+	return n, err
+}
+
+func (r *Repo) zoneFreeRiders(ctx context.Context, zoneID string) int {
+	if r.pool == nil || zoneID == "" {
+		return 0
+	}
+	var n int
+	_ = r.pool.QueryRow(ctx, `
+		select count(*) from delivery.delivery_boys
+		 where zone_id = $1 and status = 'ACTIVE' and is_available and current_load = 0`, zoneID).Scan(&n)
+	return n
+}
+
+func (r *Repo) DistrictPricingExists(ctx context.Context, districtCode string) bool {
+	if r.pool == nil {
+		return false
+	}
+	var ok bool
+	_ = r.pool.QueryRow(ctx, `
+		select exists (select 1 from delivery.payout_settings where district_code = $1)`,
+		districtCode).Scan(&ok)
+	return ok
+}
+
+func (r *Repo) CreateZone(ctx context.Context, req zoneCreateRequest) (AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return AdminZone{}, err
+	}
+	cells := normalizeCells(req.H3Cells)
+	if len(cells) > 0 && !validCells(cells) {
+		return AdminZone{}, fmt.Errorf("%w: invalid H3 cell", ErrConflict)
+	}
+	zoneID := req.ZoneCode
+	if zoneID == "" {
+		zoneID = "zn_" + shortID()
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// A clone copies fee/surge/slot/app settings; the caller supplies the new name and code.
+	_, err = tx.Exec(ctx, `
+		insert into delivery.zones
+		  (zone_id, zone_code, zone_name, district_code, state_code, h3_cells, is_active,
+		   status, resolution, boundary_version, pricing_override_json,
+		   spillover_enabled, spillover_wait_seconds, vertical_food_live,
+		   vertical_mart_live, vertical_pharma_live, soft_launch_phones)
+		select $1, $2, $3, $4, $5, $6, false, $7, $8, 1,
+		       case when $9 <> '' and t.zone_id is not null then t.pricing_override_json else null end,
+		       case when $9 <> '' and t.zone_id is not null then t.spillover_enabled else false end,
+		       case when $9 <> '' and t.zone_id is not null then t.spillover_wait_seconds else 90 end,
+		       case when $9 <> '' and t.zone_id is not null then t.vertical_food_live else true end,
+		       case when $9 <> '' and t.zone_id is not null then t.vertical_mart_live else true end,
+		       case when $9 <> '' and t.zone_id is not null then t.vertical_pharma_live else true end,
+		       case when $9 <> '' and t.zone_id is not null then t.soft_launch_phones else '{}'::text[] end
+		  from (select 1) one
+		  left join delivery.zones t on t.zone_id = $9
+		 limit 1`,
+		zoneID, req.ZoneCode, req.ZoneName, req.DistrictCode, req.StateCode, cells,
+		zoneStatus(req.SoftLaunchOnly), req.Resolution, req.CloneFromZone)
+	if err != nil {
+		return AdminZone{}, fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	for _, cell := range cells {
+		if _, err := tx.Exec(ctx, `
+			insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution, assigned_by)
+			values ($1, $2, $3, $4)`, cell, zoneID, req.Resolution, "admin"); err != nil {
+			return AdminZone{}, ErrConflict
+		}
+	}
+	if len(cells) > 0 {
+		lat, lng, area, ok := zoneCentroidArea(cells, req.Resolution)
+		if ok {
+			_, _ = tx.Exec(ctx, `update delivery.zones set centroid_lat=$2, centroid_lng=$3, area_sq_km=$4 where zone_id=$1`,
+				zoneID, lat, lng, area)
+		}
+	}
+	_, _ = tx.Exec(ctx, `
+		insert into delivery.zone_boundary_history
+		  (history_id, zone_id, boundary_version, h3_cells, changed_by, reason)
+		values ($1, $2, 1, $3, $4, $5)`,
+		"zbh_"+zoneID+"_1", zoneID, cells, "admin", req.Reason)
+	if err := tx.Commit(ctx); err != nil {
+		return AdminZone{}, err
+	}
+	return r.AdminZoneByID(ctx, zoneID)
+}
+
+func zoneStatus(soft bool) string {
+	if soft {
+		return "SOFT_LAUNCH"
+	}
+	return "DRAFT"
+}
+
+func (r *Repo) UpdateZoneBoundary(ctx context.Context, zone AdminZone, cells []string, allowDisconnected bool, reason string) (AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return AdminZone{}, err
+	}
+	if !validCells(cells) {
+		return AdminZone{}, ErrConflict
+	}
+	if !allowDisconnected && !connectedCells(cells) {
+		return AdminZone{}, fmt.Errorf("%w: disconnected cells", ErrConflict)
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Overlap check: any cell already owned by another zone is a 409.
+	var conflictCell, owningZone string
+	err = tx.QueryRow(ctx, `
+		select h3_cell, zone_id from delivery.zone_h3_cells
+		 where h3_cell = any($1) and zone_id <> $2
+		 order by h3_cell limit 1`, cells, zone.ZoneID).Scan(&conflictCell, &owningZone)
+	if err == nil {
+		return AdminZone{}, fmt.Errorf("%w: %s owned by %s", ErrConflict, conflictCell, owningZone)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return AdminZone{}, err
+	}
+
+	newVersion := zone.BoundaryVersion + 1
+	lat, lng, area, ok := zoneCentroidArea(cells, zone.Resolution)
+	_, err = tx.Exec(ctx, `
+		update delivery.zones
+		   set h3_cells = $2, boundary_version = $3, updated_at = now(),
+		       centroid_lat = case when $4 then $5 else centroid_lat end,
+		       centroid_lng = case when $4 then $6 else centroid_lng end,
+		       area_sq_km = case when $4 then $7 else area_sq_km end
+		 where zone_id = $1`, zone.ZoneID, cells, newVersion, ok, lat, lng, area)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	if _, err := tx.Exec(ctx, `delete from delivery.zone_h3_cells where zone_id = $1`, zone.ZoneID); err != nil {
+		return AdminZone{}, err
+	}
+	for _, cell := range cells {
+		if _, err := tx.Exec(ctx, `
+			insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution, assigned_by)
+			values ($1, $2, $3, $4)`, cell, zone.ZoneID, zone.Resolution, "admin"); err != nil {
+			return AdminZone{}, ErrConflict
+		}
+	}
+	_, _ = tx.Exec(ctx, `
+		insert into delivery.zone_boundary_history
+		  (history_id, zone_id, boundary_version, h3_cells, changed_by, reason)
+		values ($1, $2, $3, $4, $5, $6)
+		on conflict (zone_id, boundary_version) do nothing`,
+		fmt.Sprintf("zbh_%s_%d", zone.ZoneID, newVersion), zone.ZoneID, newVersion, cells, "admin", reason)
+	if err := tx.Commit(ctx); err != nil {
+		return AdminZone{}, err
+	}
+	return r.AdminZoneByID(ctx, zone.ZoneID)
+}
+
+func (r *Repo) ZoneBoundaryVersion(ctx context.Context, zoneID string, version int) ([]string, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	var cells []string
+	err := r.pool.QueryRow(ctx, `
+		select h3_cells from delivery.zone_boundary_history
+		 where zone_id = $1 and boundary_version = $2`, zoneID, version).Scan(&cells)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return cells, err
+}
+
+func (r *Repo) SplitZone(ctx context.Context, zone AdminZone, req zoneSplitRequest) (AdminZone, AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return AdminZone{}, AdminZone{}, err
+	}
+	selected := map[string]bool{}
+	for _, c := range req.Cells {
+		selected[c] = true
+	}
+	remaining := make([]string, 0)
+	moved := make([]string, 0)
+	for _, c := range zone.H3Cells {
+		if selected[c] {
+			moved = append(moved, c)
+		} else {
+			remaining = append(remaining, c)
+		}
+	}
+	if len(moved) == 0 || len(remaining) == 0 {
+		return AdminZone{}, AdminZone{}, ErrConflict
+	}
+	newCode := req.ZoneCode
+	if newCode == "" {
+		newCode = "zn_" + shortID()
+	}
+	created, err := r.CreateZone(ctx, zoneCreateRequest{
+		ZoneCode: newCode, ZoneName: req.ZoneName, DistrictCode: zone.DistrictCode,
+		StateCode: zone.StateCode, H3Cells: moved, Resolution: zone.Resolution,
+		SoftLaunchOnly: true, Reason: req.Reason,
+	})
+	if err != nil {
+		return AdminZone{}, AdminZone{}, err
+	}
+	source, err := r.UpdateZoneBoundary(ctx, zone, remaining, false, "Split: "+req.Reason)
+	if err != nil {
+		return AdminZone{}, AdminZone{}, err
+	}
+	return created, source, nil
+}
+
+func (r *Repo) MergeZones(ctx context.Context, from, to AdminZone, reason string) (AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return AdminZone{}, err
+	}
+	blockers, err := r.ZoneArchiveBlockers(ctx, from.ZoneID)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	if len(blockers) > 0 {
+		return AdminZone{}, fmt.Errorf("%w: %s", ErrConflict, strings.Join(blockers, "; "))
+	}
+	cells := append([]string{}, to.H3Cells...)
+	for _, c := range from.H3Cells {
+		if !containsString(cells, c) {
+			cells = append(cells, c)
+		}
+	}
+	cells = normalizeCells(cells)
+	merged, err := r.UpdateZoneBoundary(ctx, to, cells, false, "Merge from "+from.ZoneCode+": "+reason)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	_, _ = r.pool.Exec(ctx, `update delivery.zones set status = 'ARCHIVED', is_active = false where zone_id = $1`, from.ZoneID)
+	_, _ = r.pool.Exec(ctx, `delete from delivery.zone_h3_cells where zone_id = $1`, from.ZoneID)
+	return merged, nil
+}
+
+func containsString(list []string, needle string) bool {
+	for _, item := range list {
+		if item == needle {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Repo) ZoneArchiveBlockers(ctx context.Context, zoneID string) ([]string, error) {
+	if r.pool == nil {
+		return nil, nil
+	}
+	blockers := []string{}
+	var liveOrders, shifts int
+	_ = r.pool.QueryRow(ctx, `
+		select count(*) from delivery.delivery_orders
+		 where zone_id = $1 and status not in ('DELIVERED', 'CANCELLED', 'ROUTE_COMPLETE')`, zoneID).Scan(&liveOrders)
+	if liveOrders > 0 {
+		blockers = append(blockers, fmt.Sprintf("%d live orders", liveOrders))
+	}
+	_ = r.pool.QueryRow(ctx, `
+		select count(*) from delivery.rider_slot_bookings
+		 where zone_id = $1 and status = 'BOOKED' and slot_date >= current_date`, zoneID).Scan(&shifts)
+	if shifts > 0 {
+		blockers = append(blockers, fmt.Sprintf("%d booked shifts", shifts))
+	}
+	var riders int
+	_ = r.pool.QueryRow(ctx, `
+		select count(*) from delivery.delivery_boys
+		 where zone_id = $1 and status = 'ACTIVE'`, zoneID).Scan(&riders)
+	if riders > 0 {
+		blockers = append(blockers, fmt.Sprintf("%d active riders", riders))
+	}
+	return blockers, nil
+}
+
+func (r *Repo) SetZoneStatus(ctx context.Context, zone AdminZone, status, reason string) (AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return AdminZone{}, err
+	}
+	_, err := r.pool.Exec(ctx, `
+		update delivery.zones
+		   set status = $2, is_active = ($2 in ('LIVE', 'SOFT_LAUNCH', 'PAUSED')), updated_at = now()
+		 where zone_id = $1`, zone.ZoneID, status)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	return r.AdminZoneByID(ctx, zone.ZoneID)
+}
+
+func (r *Repo) UpdateZoneControls(ctx context.Context, zone AdminZone, req zoneControlsRequest) (AdminZone, error) {
+	if err := r.ready(); err != nil {
+		return AdminZone{}, err
+	}
+	// Build the update dynamically so an omitted field keeps the stored value.
+	sets := []string{"updated_at = now()"}
+	args := []any{zone.ZoneID}
+	add := func(col string, val any) {
+		args = append(args, val)
+		sets = append(sets, fmt.Sprintf("%s = $%d", col, len(args)))
+	}
+	if req.VerticalFoodLive != nil {
+		add("vertical_food_live", *req.VerticalFoodLive)
+	}
+	if req.VerticalMartLive != nil {
+		add("vertical_mart_live", *req.VerticalMartLive)
+	}
+	if req.VerticalPharmaLive != nil {
+		add("vertical_pharma_live", *req.VerticalPharmaLive)
+	}
+	if req.ManualSurgeAmountPaisa != nil {
+		add("manual_surge_amount_paisa", *req.ManualSurgeAmountPaisa)
+		if *req.ManualSurgeAmountPaisa > 0 && req.AutoRevertMinutes != nil {
+			minutes := *req.AutoRevertMinutes
+			expires := time.Now().Add(time.Duration(minutes) * time.Minute)
+			add("manual_surge_expires_at", expires)
+		} else if *req.ManualSurgeAmountPaisa == 0 {
+			add("manual_surge_expires_at", nil)
+		}
+	}
+	if req.SpilloverEnabled != nil {
+		add("spillover_enabled", *req.SpilloverEnabled)
+	}
+	if req.SpilloverWaitSeconds != nil {
+		add("spillover_wait_seconds", *req.SpilloverWaitSeconds)
+	}
+	if req.ZoneCashHeadID != nil {
+		add("zone_cash_head_id", strings.TrimSpace(*req.ZoneCashHeadID))
+	}
+	if req.ZoneCashHeadName != nil {
+		add("zone_cash_head_name", strings.TrimSpace(*req.ZoneCashHeadName))
+	}
+	if req.ZoneCashHeadPhone != nil {
+		add("zone_cash_head_phone", strings.TrimSpace(*req.ZoneCashHeadPhone))
+	}
+	if req.ZoneCashHeadUPI != nil {
+		add("zone_cash_head_upi", strings.TrimSpace(*req.ZoneCashHeadUPI))
+	}
+	_, err := r.pool.Exec(ctx,
+		`update delivery.zones set `+strings.Join(sets, ", ")+` where zone_id = $1`, args...)
+	if err != nil {
+		return AdminZone{}, err
+	}
+	return r.AdminZoneByID(ctx, zone.ZoneID)
+}
+
+type UnservedHotspot struct {
+	H3Cell     string
+	HitCount   int
+	LastSeenAt string
+}
+
+func (r *Repo) UnservedHotspots(ctx context.Context) ([]UnservedHotspot, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, `
+		select h3_cell, hit_count, last_seen_at
+		  from delivery.unserved_h3_demand
+		 order by hit_count desc, last_seen_at desc
+		 limit 200`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]UnservedHotspot, 0)
+	for rows.Next() {
+		var h UnservedHotspot
+		var seen time.Time
+		if err := rows.Scan(&h.H3Cell, &h.HitCount, &seen); err != nil {
+			return nil, err
+		}
+		h.LastSeenAt = seen.UTC().Format(time.RFC3339)
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+var _ = context.Background

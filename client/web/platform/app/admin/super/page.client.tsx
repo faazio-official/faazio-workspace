@@ -16,6 +16,8 @@ import {
   useVelocity,
 } from "@/lib/api/hooks";
 import { districtName } from "@/lib/api/reference";
+import { humanLabel, PAYMENT_MODE_LABEL } from "@/lib/labels";
+import { SECTOR_LABELS } from "@/lib/sector";
 
 const VERTICAL_TONE: Record<string, string> = {
   MART: "var(--color-mart)",
@@ -118,7 +120,7 @@ function SuperDashboard() {
     <div className="space-y-4">
       <PageHeader
         title="Executive summary"
-        description="Filtered by State, Jilla, District and Zone. COD cash and COD GPay/UPI are separate collections."
+        description="Filtered by State, District and Zone. Paid online, cash and COD via UPI are separate collections."
       />
 
       <div className="flex flex-wrap items-end gap-2 rounded-[10px] border border-border bg-card px-3 py-2.5">
@@ -182,7 +184,7 @@ function SuperDashboard() {
       {failed ? (
         <div className="flex items-center gap-2 rounded-[10px] border border-warning/40 bg-warning/10 px-3 py-2 text-[13px]">
           <AlertTriangle className="size-4 text-warning" />
-          Money board unavailable right now — the gateway did not answer.
+          Sales data couldn&apos;t load. Try again.
         </div>
       ) : null}
 
@@ -204,30 +206,30 @@ function SuperDashboard() {
             note="Net of tax and fee"
           />
           <Kpi label="GST" value={formatINR(money?.gstPaisa ?? 0, { compact: true })} note="Product + platform" />
-          <Kpi label="Rain surge" value={formatINR(money?.rainSurgePaisa ?? 0, { compact: true })} note="Rider surge paid" />
-          <Kpi label="Discount expense" value={formatINR(money?.discountPaisa ?? 0, { compact: true })} note="Coupons applied" />
+          <Kpi label="Rider surge" value={formatINR(money?.rainSurgePaisa ?? 0, { compact: true })} note="Rain surge paid" />
+          <Kpi label="Discounts" value={formatINR(money?.discountPaisa ?? 0, { compact: true })} note="Coupons applied" />
         </div>
       </DataShell>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <SectionCard title="Payment split" description="COD cash and COD GPay/UPI tracked apart" className="lg:col-span-2">
+        <SectionCard title="Payments" description="Paid online, cash and COD via UPI tracked apart" className="lg:col-span-2">
           <div className="space-y-3">
             <SplitBar
-              label="Online / GPay"
+              label={humanLabel(PAYMENT_MODE_LABEL, "UPI")}
               value={money?.onlinePaisa ?? 0}
               total={collectionTotal}
               count={money?.onlineOrders ?? 0}
               tone="var(--color-primary, #0E7C5B)"
             />
             <SplitBar
-              label="COD cash"
+              label={humanLabel(PAYMENT_MODE_LABEL, "COD_CASH")}
               value={money?.codCashPaisa ?? 0}
               total={collectionTotal}
               count={money?.codCashOrders ?? 0}
               tone="var(--color-warning, #B4690E)"
             />
             <SplitBar
-              label="COD GPay / UPI"
+              label={humanLabel(PAYMENT_MODE_LABEL, "COD_UPI")}
               value={money?.codUpiPaisa ?? 0}
               total={collectionTotal}
               count={money?.codUpiOrders ?? 0}
@@ -240,8 +242,8 @@ function SuperDashboard() {
         </SectionCard>
 
         <SectionCard
-          title="Vertical velocity"
-          description="What is moving, Mart / Food / Pharma"
+          title="Orders by app"
+          description="What is moving, Mart / Food / Pharmacy"
           className="lg:col-span-3"
           actions={
             <Link href="/admin/super/velocity" className="flex items-center gap-1 text-[12px] font-medium text-primary">
@@ -256,14 +258,16 @@ function SuperDashboard() {
               {velocity.map((v) => (
                 <div key={v.vertical} className="rounded-lg border border-border px-3 py-2.5">
                   <div className="flex items-center justify-between">
-                    <p className="text-[12px] font-medium">{v.vertical}</p>
+                    <p className="text-[12px] font-medium">
+                      {SECTOR_LABELS[v.vertical as keyof typeof SECTOR_LABELS] ?? v.vertical}
+                    </p>
                     <span
                       className="size-2 rounded-full"
                       style={{ background: VERTICAL_TONE[v.vertical] ?? "var(--color-muted-foreground)" }}
                     />
                   </div>
                   <p className="num mt-1 text-[18px] font-medium leading-none">{formatNumber(v.orders)}</p>
-                  <p className="num text-[11px] text-muted-foreground">{formatINR(v.gmvPaisa, { compact: true })} GMV</p>
+                  <p className="num text-[11px] text-muted-foreground">{formatINR(v.gmvPaisa, { compact: true })} sales</p>
                   <ul className="mt-2 space-y-1">
                     {v.categories.slice(0, 3).map((c) => (
                       <li key={c.name} className="flex justify-between text-[11px] text-muted-foreground">
@@ -309,12 +313,14 @@ function SuperDashboard() {
           })}
         </div>
         <div className="mt-3 flex items-center justify-between text-[12px]">
-          <Link href="/admin/super/district-admins" className="font-medium text-primary">
-            Team &amp; vertical access
-          </Link>
-          <Link href="/admin/super/velocity" className="font-medium text-primary">
-            Vertical velocity
-          </Link>
+          <div className="flex items-center gap-4">
+            <Link href="/admin/super/district-admins" className="font-medium text-primary">
+              Team access
+            </Link>
+            <Link href="/admin/super/velocity" className="font-medium text-primary">
+              Orders by app
+            </Link>
+          </div>
         </div>
       </SectionCard>
     </div>

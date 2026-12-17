@@ -39,7 +39,8 @@ import { AdminCreateDrawer, type ConsoleScope } from "@/components/admin/AdminCr
 import { HierarchyVisualTree, type TierNode } from "@/components/admin/HierarchyVisualTree";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/lib/hooks/useSession";
-import { can, type Capability } from "@/lib/auth/permissions";
+import { can, ROLE_LABEL, type Capability } from "@/lib/auth/permissions";
+import { humanLabel } from "@/lib/labels";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import {
@@ -61,18 +62,6 @@ import {
   type HierarchyCatalog,
   type HierarchyGeo,
 } from "@/lib/api/hierarchy";
-
-/** Short labels for every admin tier, used by the roster pills and the filter chips. */
-const ROLE_LABEL: Record<string, string> = {
-  SUPER_SUB_ADMIN: "Super Assistant",
-  SUPER_ZONAL_ADMIN: "Super Zonal",
-  JILLA_ADMIN: "Jilla Admin",
-  JILLA_SUB_ADMIN: "Jilla Assistant",
-  DISTRICT_ADMIN: "District Admin",
-  DISTRICT_SUB_ADMIN: "District Assistant",
-  ZONAL_ADMIN: "Zonal Admin",
-  ZONAL_SUB_ADMIN: "Zonal Assistant",
-};
 
 const ALL = "__all__";
 
@@ -373,7 +362,7 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
                         </td>
                         <td className="px-3 py-2.5">
                           <Badge variant="outline" className="font-normal">
-                            {ROLE_LABEL[admin.role] ?? admin.role}
+                            {humanLabel(ROLE_LABEL, admin.role)}
                           </Badge>
                         </td>
                         <td className="px-3 py-2.5">
@@ -695,7 +684,7 @@ function AdminDevicesSheet({
           <SheetDescription className="flex flex-wrap items-center gap-1.5">
             <span className="truncate">{admin?.displayName}</span>
             <span className="text-[11px] text-muted-foreground">
-              {admin ? ROLE_LABEL[admin.role] ?? admin.role : ""}
+              {admin ? humanLabel(ROLE_LABEL, admin.role) : ""}
             </span>
           </SheetDescription>
           {canManage && admin ? (

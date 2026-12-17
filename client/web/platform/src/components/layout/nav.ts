@@ -96,7 +96,7 @@ export const SUPER_HUBS = {
     { label: "Edit Requests", to: "/admin/super/seller-change-requests", icon: Banknote, capability: "sellers.review" },
   ],
   riders: [
-    { label: "Applications & Roster", to: "/admin/super/delivery-boys", icon: Truck, capability: "riders.read" },
+    { label: "Riders & applications", to: "/admin/super/delivery-boys", icon: Truck, capability: "riders.read" },
     { label: "Rules & Limits", to: "/admin/super/delivery/controls", icon: ShieldCheck, capability: "riders.read" },
   ],
   items: [
@@ -132,7 +132,8 @@ export const SUPER_HUBS = {
     { label: "GST Rates", to: "/admin/super/gst-rates", icon: Tags, capability: "tax.read" },
   ],
   setup: [
-    { label: "Zones", to: "/admin/super/districts", icon: Grid2x2, capability: "districts.read" },
+    { label: "Districts", to: "/admin/super/districts", icon: Grid2x2, capability: "districts.read" },
+    { label: "Zones", to: "/admin/super/zones", icon: Layers, capability: "districts.read" },
     { label: "District Admins", to: "/admin/super/district-admins", icon: UserCog, capability: "districtAdmins.read" },
     { label: "Team & Access", to: "/admin/super/hierarchy", icon: Users, capability: "portalUsers.read" },
     { label: "Logins & Keys", to: "/admin/super/credentials", icon: KeyRound, capability: "portalUsers.read" },
@@ -272,7 +273,7 @@ export const DISTRICT_ADMIN_NAV: NavItem[] = [
   { label: "Team", to: "/admin/district/team", icon: UserCog, group: "Overview", capability: "portalUsers.read" },
   { label: "Sellers", to: "/admin/district/sellers", icon: Users, group: "Supply", capability: "sellers.read" },
   { label: "Customers", to: "/admin/district/customers", icon: Users, group: "Supply", capability: "orders.read" },
-  { label: "Delivery partners", to: "/admin/district/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },
+  { label: "Riders", to: "/admin/district/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },
   { label: "Rider controls", to: "/admin/district/delivery/controls", icon: ShieldCheck, group: "Supply", capability: "riders.read" },
   { label: "Products", to: "/admin/district/products", icon: Package, group: "Supply", capability: "catalog.read" },
   { label: "Listing queue", to: "/admin/district/products/queue", icon: ClipboardList, group: "Supply", capability: "catalog.read" },

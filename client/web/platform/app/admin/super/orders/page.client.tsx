@@ -26,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { PAYMENT_MODE_LABEL } from "@/lib/labels";
 import { formatDateTime, formatINR, formatNumber } from "@/lib/format";
 import { useAdminOrders, useStates } from "@/lib/api/hooks";
 import { hierarchyGeo, type HierarchyGeo } from "@/lib/api/hierarchy";
@@ -192,7 +193,7 @@ function SuperOrders() {
           {(["ALL", "UPI", "COD_CASH", "COD_UPI"] as const).map((mode) => (
             <FilterChip
               key={mode}
-              label={mode === "ALL" ? "All payments" : mode === "UPI" ? "GPay/UPI" : mode === "COD_CASH" ? "COD Cash" : "COD GPay"}
+              label={mode === "ALL" ? "All payments" : PAYMENT_MODE_LABEL[mode] ?? mode}
               active={paymentMode === mode}
               onClick={() => setPaymentMode(mode)}
             />
@@ -289,14 +290,14 @@ function SuperOrders() {
                 <TableHead>District</TableHead>
                 <TableHead>State</TableHead>
                 <TableHead>Seller</TableHead>
-                <TableHead>Sector</TableHead>
+                <TableHead>App</TableHead>
                 <TableHead className="text-right">Items</TableHead>
                 <TableHead className="text-right">Value</TableHead>
                 <TableHead>Payment</TableHead>
                 <TableHead className="text-right">Tip</TableHead>
                 <TableHead className="text-right">Splits</TableHead>
                 <TableHead>Placed</TableHead>
-                <TableHead>SLA due</TableHead>
+                <TableHead title="SLA target">Due by</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -322,13 +323,7 @@ function SuperOrders() {
                   <TableCell className="num text-right">{order.itemsCount}</TableCell>
                   <TableCell className="num text-right">{formatINR(order.amountPaisa)}</TableCell>
                   <TableCell className="text-[12px]">
-                    {order.paymentMode === "COD_CASH"
-                      ? "COD Cash"
-                      : order.paymentMode === "COD_UPI"
-                        ? "COD GPay"
-                        : order.paymentMode === "UPI"
-                          ? "GPay/UPI"
-                          : "—"}
+                    {order.paymentMode ? (PAYMENT_MODE_LABEL[order.paymentMode] ?? "—") : "—"}
                   </TableCell>
                   <TableCell className="num text-right text-[12px]">
                     {order.tipPaisa ? formatINR(order.tipPaisa) : "—"}

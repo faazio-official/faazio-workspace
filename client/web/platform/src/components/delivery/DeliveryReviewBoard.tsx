@@ -262,11 +262,11 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Delivery partners"
+        title="Riders"
         description={
           scope === "SUPER"
-            ? "All-India rider KYC, activation and live availability. District admins are scoped to their own district."
-            : "Review rider KYC and monitor available partners in your state."
+            ? "Rider KYC, activation and live availability."
+            : "Review rider KYC and live availability."
         }
       />
 
@@ -317,7 +317,7 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
               description={
                 remoteConfigured()
                   ? "Clear the filters, or wait for a new application to arrive."
-                  : "Set GATEWAY_URL to connect the portal to the delivery API."
+                  : "Delivery data isn't connected yet."
               }
             />
           }

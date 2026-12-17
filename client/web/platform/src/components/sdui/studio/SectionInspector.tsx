@@ -241,7 +241,7 @@ export function SectionInspector({
           Inspector
         </p>
         <p className="mt-1 truncate text-sm font-medium">
-          {kind ? KIND_LABELS[kind] : "Legacy section"}
+          {kind ? KIND_LABELS[kind] : "Old layout"}
         </p>
         <p className="truncate font-mono text-xs text-muted-foreground">{section.id}</p>
       </div>

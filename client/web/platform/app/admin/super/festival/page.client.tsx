@@ -96,13 +96,13 @@ function SuperFestival() {
           { label: "Campaigns", value: formatNumber(campaigns.length) },
           { label: "Live", value: formatNumber(campaigns.filter((c) => c.status === "LIVE").length) },
           { label: "Seller opt-ins", value: formatNumber(optins.length) },
-          { label: "Opted-in GMV (30d)", value: formatINR(optinGmv, { compact: true }) },
+          { label: "Opted-in sales (30d)", value: formatINR(optinGmv, { compact: true }) },
         ]}
       />
 
       <SectionCard
-        title="Global sector caps"
-        description="Maximum festival discount per sector"
+        title="Global app caps"
+        description="Maximum festival discount per app"
         actions={<ComponentHelp id="global-cap" label="About the global cap" />}
       >
         <div className="grid gap-4 md:grid-cols-3">

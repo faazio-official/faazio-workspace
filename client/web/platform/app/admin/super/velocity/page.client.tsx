@@ -6,6 +6,7 @@ import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { DataShell } from "@/components/patterns/DataState";
 import { formatINR, formatNumber } from "@/lib/format";
 import { useDistricts, usePortalLoading, useVelocity } from "@/lib/api/hooks";
+import { SECTOR_LABELS } from "@/lib/sector";
 
 const TONES: Record<string, string> = {
   MART: "var(--color-mart, #0E7C5B)",
@@ -36,7 +37,7 @@ function VelocityPage() {
     <div className="space-y-4">
       <SuperHubTabs hub="insights" />
 
-      <PageHeader title="Speed" description="Order volume by vertical." />
+      <PageHeader title="Orders by app" description="Order volume by app." />
       <div className="flex flex-wrap items-end gap-2 rounded-[10px] border border-border bg-card px-3 py-2.5">
         <label className="flex flex-col gap-1">
           <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">District</span>
@@ -85,10 +86,13 @@ function VelocityPage() {
         ) : (
           <div className="grid gap-3 md:grid-cols-3">
             {rows.map((v) => (
-              <SectionCard key={v.vertical} title={v.vertical}>
+              <SectionCard
+                key={v.vertical}
+                title={SECTOR_LABELS[v.vertical as keyof typeof SECTOR_LABELS] ?? v.vertical}
+              >
                 <p className="num text-[26px] font-medium leading-none">{formatNumber(v.orders)}</p>
                 <p className="num mt-1 text-[12px] text-muted-foreground">
-                  orders · {formatINR(v.gmvPaisa, { compact: true })} GMV
+                  orders · {formatINR(v.gmvPaisa, { compact: true })} sales
                 </p>
                 <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-muted">
                   <div

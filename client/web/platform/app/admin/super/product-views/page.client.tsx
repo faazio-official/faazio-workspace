@@ -92,8 +92,8 @@ export default function ProductViewsPage() {
       </SectionCard>
 
       <SectionCard
-        title="Stores"
-        description="Visits each store received and the orders those views produced. Open a seller to see this split per product."
+        title="Shops"
+        description="Visits each shop received and the orders those views produced. Open a seller to see this split per product."
         bodyClassName="p-0"
       >
         <DataShell
@@ -102,15 +102,15 @@ export default function ProductViewsPage() {
           isEmpty={stores.length === 0}
           empty={
             <EmptyState
-              title="No store traffic in this window"
-              description="Store rows appear once customers view their products in the app."
+              title="No shop traffic in this window"
+              description="Shop rows appear once customers view their products in the app."
             />
           }
         >
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Store</TableHead>
+                <TableHead>Shop</TableHead>
                 <TableHead className="text-right">Views</TableHead>
                 <TableHead className="text-right">Products viewed</TableHead>
                 <TableHead className="text-right">Orders</TableHead>

@@ -40,6 +40,7 @@ import {
 } from "@/lib/api";
 import type { CategoryApp, GSTRateCategory } from "@/lib/api";
 import { useGSTRateCategories } from "@/lib/api/hooks";
+import { APP_HEADER_LABEL } from "@/lib/labels";
 
 /** GST slabs in force. 40 is the demerit slab (aerated drinks, tobacco). */
 const GST_SLABS = [0, 5, 12, 18, 28, 40];
@@ -47,8 +48,8 @@ const GST_SLABS = [0, 5, 12, 18, 28, 40];
 const SECTOR_LABEL: Record<CategoryApp, string> = {
   MART: "Mart",
   FOOD: "Food",
-  PHARMA: "Pharma",
-  MAIN_APP_HEADER: "Main app header",
+  PHARMA: "Pharmacy",
+  MAIN_APP_HEADER: APP_HEADER_LABEL,
 };
 
 /** One GST slab per sector, as the GST slab pick-list uses them. */
