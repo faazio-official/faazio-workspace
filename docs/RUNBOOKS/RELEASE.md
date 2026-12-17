@@ -491,6 +491,8 @@ never committed: `SMTP_PASSWORD`, `OTP_EMAIL_SECRET` and `OTP_STORE_DSN` come fr
 | --- | --- | --- |
 | `NEXT_PUBLIC_GATEWAY_URL` | bare gateway origin, e.g. `https://api.faazio.com` (no path/query/fragment/credentials) | yes (build-time; redeploy after a change) |
 | `NEXT_PUBLIC_MEDIA_CDN_BASE` | `https://img.faazio.com` | optional |
+| `NEXT_PUBLIC_INDIA_PMTILES_URL` | `https://img.faazio.com/maps/basemap/india-<YYYYMMDD>.pmtiles` — plain `https`, **no** `pmtiles://` prefix (the component adds it); the `faazio-public` bucket CORS must allow the portal origin (`https://app.faazio.com`) with `GET`/`HEAD` + `Range` | optional (build-time; unset ⇒ navy grid fallback) |
+| `NEXT_PUBLIC_INDIA_BOUNDARY_GEOJSON_URL` | optional India national/state boundary GeoJSON overlay URL | optional |
 | `NEXT_PUBLIC_TERMS_URL` / `NEXT_PUBLIC_PRIVACY_URL` | landing-page legal pages | optional |
 | `SMTP_HOST` | `smtp.gmail.com` (or the transactional provider's host) | for invite email |
 | `SMTP_PORT` | `587` (STARTTLS) or `465` with `SMTP_SECURE=true` | for invite email |
