@@ -7,11 +7,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
+  Camera,
   ChevronDown,
   ChevronRight,
-  ImagePlus,
   ListFilter,
-  Loader2,
   Plus,
   Search,
   SlidersHorizontal,
@@ -57,11 +56,12 @@ import {
   type CategoryRow,
   type DishOptionGroupDto,
   type MenuAttributeGroup,
+  type MenuAttributeOption,
   type MenuDto,
   type StoreMenuSectionDto,
 } from "@/lib/api";
-import { DishOptionsEditor } from "@/components/sellers/DishOptionsEditor";
 import { StoreSectionsEditor } from "@/components/sellers/StoreSectionsEditor";
+import { DishExtrasSheet, type NewAddonState } from "@/components/sellers/DishExtrasSheet";
 import {
   useCategoryTree,
   useMenus,
@@ -83,11 +83,31 @@ const STATUS_PILL: Record<ProductStatus, string> = {
   DELISTED: "bg-muted text-muted-foreground",
 };
 
-const DIETARY: { value: "VEG" | "NON_VEG" | "EGG"; label: string }[] = [
-  { value: "VEG", label: "Veg" },
-  { value: "NON_VEG", label: "Non-veg" },
-  { value: "EGG", label: "Egg" },
+const DIETARY: { value: "VEG" | "NON_VEG" | "EGG"; label: string; dot: string }[] = [
+  { value: "VEG", label: "Veg", dot: "bg-success" },
+  { value: "NON_VEG", label: "Non-Veg", dot: "bg-red-600" },
+  { value: "EGG", label: "Egg", dot: "bg-amber-500" },
 ];
+
+type DietaryFacet = "veg" | "non_veg" | "egg" | "jain" | "vegan";
+
+/** The taxonomy's Dietary Preference facet group (slug `dietary-preference`) mirrors the pill. */
+function isDietaryGroup(group: MenuAttributeGroup): boolean {
+  const slug = group.slug.trim().toLowerCase();
+  const name = group.displayName.trim().toLowerCase();
+  return slug === "dietary-preference" || slug.includes("dietary") || name.includes("dietary");
+}
+
+/** Which dietary facet an option is: the three primary diets plus the Jain / Vegan extras. */
+function dietaryFacet(option: MenuAttributeOption): DietaryFacet | null {
+  const label = option.label.trim().toLowerCase();
+  if (label.includes("jain")) return "jain";
+  if (label.includes("vegan")) return "vegan";
+  if (label.includes("egg")) return "egg";
+  if (label.includes("non")) return "non_veg";
+  if (label.includes("veg")) return "veg";
+  return null;
+}
 
 const CUISINE_SUGGESTIONS = [
   "South Indian",
@@ -435,8 +455,10 @@ function SellerMenus() {
   // Deleting a dish is destructive and had no confirmation: the trash icon now arms a confirm
   // inside the same footer, so a stray tap can never remove a live dish.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [tamilOpen, setTamilOpen] = useState(false);
-  const [addonsOpen, setAddonsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [hoursOpen, setHoursOpen] = useState(false);
+  const [translationsOpen, setTranslationsOpen] = useState(false);
+  const [extrasOpen, setExtrasOpen] = useState(false);
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
   const [categoryPicker, setCategoryPicker] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -457,12 +479,74 @@ function SellerMenus() {
     () => new Set(detectAttributeOptions(form.name, attrGroups)),
     [form.name, attrGroups],
   );
+  const pickedSectionName = useMemo(
+    () => (form.sectionId ? sections.find((s) => s.id === form.sectionId)?.name : undefined),
+    [sections, form.sectionId],
+  );
+  // The one dietary source of truth: the taxonomy's Dietary Preference facet mirrors the pill.
+  const dietaryGroup = useMemo(() => attrGroups.find(isDietaryGroup), [attrGroups]);
+  const dietOptionIds = useMemo(() => {
+    const map = new Map<DietaryFacet, string>();
+    if (!dietaryGroup) return map;
+    for (const option of dietaryGroup.options) {
+      const facet = dietaryFacet(option);
+      if (facet && !map.has(facet)) map.set(facet, option.id);
+    }
+    return map;
+  }, [dietaryGroup]);
+  const primaryDietIds = useMemo(
+    () =>
+      new Set(
+        [dietOptionIds.get("veg"), dietOptionIds.get("non_veg"), dietOptionIds.get("egg")].filter(
+          (id): id is string => Boolean(id),
+        ),
+      ),
+    [dietOptionIds],
+  );
+  const visibleSuggestedOptions = useMemo(
+    () => new Set([...suggestedOptions].filter((id) => !primaryDietIds.has(id))),
+    [suggestedOptions, primaryDietIds],
+  );
+  const activeDietId =
+    form.dietaryType === "VEG"
+      ? dietOptionIds.get("veg")
+      : form.dietaryType === "NON_VEG"
+        ? dietOptionIds.get("non_veg")
+        : dietOptionIds.get("egg");
+  const visibleAttrGroups = useMemo(
+    () => attrGroups.filter((g) => g.id !== dietaryGroup?.id),
+    [attrGroups, dietaryGroup],
+  );
+  const extraDietOptions = useMemo(
+    () =>
+      dietaryGroup
+        ? dietaryGroup.options.filter((option) => {
+            const facet = dietaryFacet(option);
+            return facet === "jain" || facet === "vegan";
+          })
+        : [],
+    [dietaryGroup],
+  );
+  // Category-matched placeholder: never "Mutton Biryani" while a Dosa leaf is picked.
+  const namePlaceholder = useMemo(() => {
+    const leaf = pickedCategory?.name?.trim() ?? "";
+    if (!leaf) return "e.g. Masala Dosa";
+    const lower = leaf.toLowerCase();
+    if (lower.includes("biryani")) return "e.g. Mutton Biryani";
+    if (lower.includes("dosa")) return "e.g. Masala Dosa";
+    return `e.g. ${leaf}`;
+  }, [pickedCategory]);
 
   const [addons, setAddons] = useState<AddonRecord[]>([]);
   const [links, setLinks] = useState<MenuAddonRecord[]>([]);
   const [addonsLoading, setAddonsLoading] = useState(false);
   const [selectedAddons, setSelectedAddons] = useState<string[]>([]);
-  const [newAddon, setNewAddon] = useState({ name: "", group: "Extras", price: "", isVeg: true });
+  const [newAddon, setNewAddon] = useState<NewAddonState>({
+    name: "",
+    group: "Extras",
+    price: "",
+    isVeg: true,
+  });
   const [creatingAddon, setCreatingAddon] = useState(false);
 
   // Dishes of the active shop, narrowed by the status filter and the search box. The counts below
@@ -477,6 +561,26 @@ function SellerMenus() {
       (m.sectionName ?? "").toLowerCase().includes(q)
     );
   });
+
+  // Most-used cuisine across this shop's existing dishes: the silent default for a new dish.
+  const storeMenus = useMenus({ sellerId, venueId: storeId || undefined });
+  const defaultCuisine = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of storeMenus) {
+      const c = (m.cuisine ?? "").trim();
+      if (!c) continue;
+      counts.set(c, (counts.get(c) ?? 0) + 1);
+    }
+    let best = "";
+    let bestCount = 0;
+    for (const [c, n] of counts) {
+      if (n > bestCount) {
+        best = c;
+        bestCount = n;
+      }
+    }
+    return best;
+  }, [storeMenus]);
 
   const leafCounts = useMemo(() => {
     const out = new Map<string, number>();
@@ -531,18 +635,23 @@ function SellerMenus() {
 
   // Rebuild the effective selection from manual picks + name-based suggestions. A chip the seller
   // explicitly removed is suppressed until they re-pick it, so the auto-tagger never fights them.
+  // The primary dietary facet (Veg / Non-Veg / Egg) is never stored as a manual pick: it always
+  // derives from the Row 2 pill, the single source of truth, so one pill taps on both sides.
   useEffect(() => {
     if (attrGroups.length === 0) return;
     const valid = new Set(attrGroups.flatMap((g) => g.options.map((o) => o.id)));
     setAttrSelected((prev) => {
-      const manual = prev.filter((id) => attrTouched.has(id) && valid.has(id));
+      const manual = prev.filter(
+        (id) => attrTouched.has(id) && valid.has(id) && !primaryDietIds.has(id),
+      );
       const next = new Set(manual);
       for (const id of suggestedOptions) {
-        if (!attrSuppressed.has(id) && valid.has(id)) next.add(id);
+        if (!attrSuppressed.has(id) && valid.has(id) && !primaryDietIds.has(id)) next.add(id);
       }
+      if (activeDietId && valid.has(activeDietId)) next.add(activeDietId);
       return [...next];
     });
-  }, [attrGroups, attrTouched, attrSuppressed, suggestedOptions]);
+  }, [attrGroups, attrTouched, attrSuppressed, suggestedOptions, primaryDietIds, activeDietId]);
 
   function resetAttributes() {
     setAttrSelected([]);
@@ -569,13 +678,34 @@ function SellerMenus() {
     });
   }
 
-  function openCreate() {
+  /** Jain / Vegan are extra tags on the same facet group, so they toggle independently. */
+  function toggleExtraDiet(optionId: string) {
+    const wasSelected = attrSelected.includes(optionId);
+    setAttrSelected((prev) =>
+      wasSelected ? prev.filter((id) => id !== optionId) : [...prev, optionId],
+    );
+    setAttrTouched((prev) => new Set(prev).add(optionId));
+    setAttrSuppressed((prev) => {
+      const next = new Set(prev);
+      if (wasSelected) next.add(optionId);
+      else next.delete(optionId);
+      return next;
+    });
+  }
+
+  function openCreate(sectionId?: string) {
     setEditing(null);
-    setForm(emptyForm());
+    setForm({
+      ...emptyForm(),
+      cuisine: defaultCuisine,
+      ...(sectionId ? { sectionId } : {}),
+    });
     resetAttributes();
     setSelectedAddons([]);
-    setTamilOpen(false);
-    setAddonsOpen(false);
+    setMoreOpen(false);
+    setHoursOpen(false);
+    setTranslationsOpen(false);
+    setExtrasOpen(false);
     setConfirmingDelete(false);
     setOpen(true);
   }
@@ -589,8 +719,10 @@ function SellerMenus() {
     setSelectedAddons(
       links.filter((l) => l.venueId === m.venueId && l.dishId === m.dishId).map((l) => l.addonId),
     );
-    setTamilOpen(Boolean(m.nameTa || m.descriptionTa));
-    setAddonsOpen(false);
+    setMoreOpen(false);
+    setHoursOpen(false);
+    setTranslationsOpen(false);
+    setExtrasOpen(false);
     setConfirmingDelete(false);
     setOpen(true);
   }
@@ -601,7 +733,7 @@ function SellerMenus() {
     try {
       assertUploadableImage(file);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Pick an image file (JPG, PNG, WebP or AVIF).");
+      toast.error(error instanceof Error ? error.message : "Pick an image file.");
       return;
     }
     // The locked 1:1 crop runs before anything is kept: the cropped square is the real upload, so
@@ -633,7 +765,7 @@ function SellerMenus() {
       return;
     }
     if (!form.subCategoryId) {
-      toast.error("Pick a sub-category — a parent category is a section header, not a dish target.");
+      toast.error("Pick a category.");
       return;
     }
     const pricePaisa = parseRupeesToPaisa(form.price);
@@ -854,16 +986,13 @@ function SellerMenus() {
   /** The section the board is narrowed to, for the floating button's badge (empty = all items). */
   const activeSectionName =
     sectionFilter === "ALL" ? "" : (sections.find((s) => s.id === sectionFilter)?.name ?? "");
-  // One picker for where the dish sits: every active leaf under its section header, so one tap picks
-  // both the section and the sub-category instead of two separate native pickers.
+  // One clean category picker: no internal GST or taxonomy jargon in the seller form (GST stays
+  // in backend/billing). The leaf id still travels unchanged in the payload.
   const categoryOptions = sections.flatMap((section) =>
     subCategoriesFor(section.id).map((c) => ({
       id: c.id,
       name: c.name,
       group: section.name,
-      // The leaf's GST is what the customer pays and the seller's payout is computed from, so it
-      // travels with the pick along with how many dishes already sit there.
-      hint: `GST ${c.gstRatePct ?? 5}%${c.atomicCategory ? ` · ${c.atomicCategory}` : ""}`,
       count: leafCounts.get(c.id) ?? 0,
     })),
   );
@@ -873,6 +1002,18 @@ function SellerMenus() {
     if (!m || m <= p) return 0;
     return Math.round(((m - p) / m) * 100);
   })();
+  // Row 4 summary chips: "2 sizes · 1 extra".
+  const extrasSummary = useMemo(() => {
+    const sizes = form.variantGroups.reduce((n, g) => n + g.options.length, 0);
+    const extras =
+      form.modifierGroups.reduce((n, g) => n + g.options.length, 0) + selectedAddons.length;
+    return [
+      sizes > 0 ? `${sizes} ${sizes === 1 ? "size" : "sizes"}` : "",
+      extras > 0 ? `${extras} ${extras === 1 ? "extra" : "extras"}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }, [form.variantGroups, form.modifierGroups, selectedAddons]);
 
   // Group the (filtered) dishes by section → sub-category, the way the customer app shows them.
   // `id` is kept so the jump sheet can scroll to a section (and to one leaf inside it).
@@ -942,14 +1083,15 @@ function SellerMenus() {
   }, [menuSubCategories]);
 
   // The specs picked in the open drawer, resolved so the strip can name and remove each one.
+  // The Dietary Preference facet is excluded: the Row 2 pill is its one visible control.
   const selectedSpecs = useMemo(
     () =>
-      attrGroups.flatMap((group) =>
+      visibleAttrGroups.flatMap((group) =>
         group.options
           .filter((option) => attrSelected.includes(option.id))
           .map((option) => ({ group, option })),
       ),
-    [attrGroups, attrSelected],
+    [visibleAttrGroups, attrSelected],
   );
   /** Up to three resolved spec labels for a board card. */
   const specBadges = useCallback(
@@ -1095,9 +1237,21 @@ function SellerMenus() {
                     id={`menu-section-${section.id}`}
                     className="scroll-mt-28 space-y-2 md:mb-4 md:break-inside-avoid"
                   >
-                    <p className="px-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                      {section.label}
-                    </p>
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                        {section.label}
+                      </p>
+                      {sections.some((s) => s.id === section.id) ? (
+                        <button
+                          type="button"
+                          onClick={() => openCreate(section.id)}
+                          aria-label={`Add dish in ${section.label}`}
+                          className="inline-flex items-center gap-0.5 rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-semibold text-muted-foreground hover:border-info hover:text-info"
+                        >
+                          <Plus className="h-3 w-3" /> Add
+                        </button>
+                      ) : null}
+                    </div>
                     {[...section.subs.entries()].map(([subKey, sub]) => (
                       <div
                         key={subKey}
@@ -1302,7 +1456,7 @@ function SellerMenus() {
               onClick={() => void save("DRAFT")}
               className="flex-1 rounded-xl border border-border bg-card px-3 py-3 text-sm font-semibold disabled:opacity-50"
             >
-              Save as Draft
+              Save Draft
             </button>
             <button
               disabled={busy}
@@ -1315,10 +1469,9 @@ function SellerMenus() {
         }
       >
         <div className="pb-2">
-          {/* Photo dropzone */}
-          <div className="py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Dish photo</span>
-            <div className="flex items-center gap-3">
+          {/* Row 1 — identity: compact photo tile + dish name */}
+          <div className="flex items-center gap-3">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
@@ -1327,33 +1480,48 @@ function SellerMenus() {
                   e.preventDefault();
                   ingestPhoto(e.dataTransfer.files);
                 }}
-                className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-border text-muted-foreground hover:border-info hover:text-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                aria-label={form.imagePreview ? "Change dish photo" : "Add photo"}
+                className="flex h-20 w-20 flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border border-dashed border-border bg-card text-muted-foreground hover:border-info hover:text-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
               >
                 {form.imagePreview ? (
                   <img src={form.imagePreview} alt="" className="h-full w-full object-cover" />
                 ) : (
-                  <ImagePlus className="h-5 w-5" />
+                  <>
+                    <Camera className="h-5 w-5" />
+                    <span className="text-[10px] font-semibold">Add photo</span>
+                  </>
                 )}
               </button>
-              <div className="text-[11px] text-muted-foreground">
-                <p>Drop a photo or tap to choose.</p>
-                <p>JPG, PNG, WebP or AVIF up to 8 MB. Uploaded when you save.</p>
-                <p className="text-muted-foreground/80">
-                  Cropped to 1:1 square and compressed to WebP automatically for fast mobile loading.
-                </p>
-                {form.imagePreview ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm((f) => ({ ...f, imageFile: null, imageSize: null, imagePreview: "", imageKey: "" }))
-                    }
-                    className="mt-1 font-semibold text-brand"
-                  >
-                    Remove photo
-                  </button>
-                ) : null}
-              </div>
+              {form.imagePreview ? (
+                <button
+                  type="button"
+                  aria-label="Remove photo"
+                  onClick={() =>
+                    setForm((f) => ({
+                      ...f,
+                      imageFile: null,
+                      imageSize: null,
+                      imagePreview: "",
+                      imageKey: "",
+                    }))
+                  }
+                  className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-background"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
             </div>
+            <label className="min-w-0 flex-1">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Dish name
+              </span>
+              <input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder={namePlaceholder}
+                className="w-full rounded-xl border border-border bg-card px-3 py-3 text-base font-semibold outline-none focus:border-info md:text-sm"
+              />
+            </label>
             <input
               ref={fileRef}
               type="file"
@@ -1366,83 +1534,88 @@ function SellerMenus() {
             />
           </div>
 
-          <TextField
-            label="Dish name"
-            value={form.name}
-            onChange={(v) => setForm({ ...form, name: v })}
-            placeholder="Mutton Biryani"
-          />
+          {/* Row 2 — decision pair: dietary pills + large price */}
+          <div className="mt-3 flex items-end gap-3">
+            <div className="min-w-0 flex-1">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Dietary
+              </span>
+              <div className="flex gap-1.5" role="group" aria-label="Dietary type">
+                {DIETARY.map((d) => {
+                  const active = form.dietaryType === d.value;
+                  return (
+                    <button
+                      key={d.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setForm({ ...form, dietaryType: d.value })}
+                      className={cn(
+                        "flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-xs font-semibold transition-colors",
+                        active
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border bg-card text-muted-foreground hover:bg-muted",
+                      )}
+                    >
+                      <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", d.dot)} />
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <label className="w-28 shrink-0">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Price (₹)
+              </span>
+              <div className="flex items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-2 focus-within:border-info">
+                <span className="text-base font-semibold text-muted-foreground">₹</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  value={form.price}
+                  onChange={(e) => setForm({ ...form, price: e.target.value })}
+                  placeholder="240"
+                  className="w-full min-w-0 bg-transparent text-right text-lg font-bold tabular-nums outline-none"
+                />
+              </div>
+            </label>
+          </div>
+          {/* 0211: a Pure Veg shop declares its diet on the shop, so a dish that contradicts it
+              is a real problem, not a preference — one compact line says so. */}
+          {activeStore?.dietaryMode === "VEG" && form.dietaryType !== "VEG" ? (
+            <p className="mt-1.5 rounded-lg border border-brand/40 bg-brand-soft px-2.5 py-1.5 text-[11px] font-medium text-brand">
+              Pure Veg shop — pick Veg, or change the shop&apos;s diet under Stores.
+            </p>
+          ) : null}
 
-          <AutoTransliterateFields
-            baseId="dish-name"
-            label="Dish name"
-            english={form.name}
-            maxLength={200}
-            value={{
-              nameTa: form.nameTa,
-              nameKn: form.nameKn,
-              nameHi: form.nameHi,
-              nameMl: form.nameMl,
-            }}
-            onChange={(language, v) =>
-              setForm((current) => ({
-                ...current,
-                ...(language === "ta"
-                  ? { nameTa: v }
-                  : language === "kn"
-                    ? { nameKn: v }
-                    : language === "hi"
-                      ? { nameHi: v }
-                      : { nameMl: v }),
-              }))
-            }
-          />
-
-          <TextField
-            label="Description"
-            value={form.description}
-            onChange={(v) => setForm({ ...form, description: v })}
-            placeholder="Slow-cooked mutton with seeraga samba rice"
-          />
-
-          {/* Section → sub-category (leaf only), picked in one sheet */}
-          <div className="py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">
-              Menu section &amp; sub-category
-            </span>
+          {/* Row 3 — one clean category picker */}
+          <div className="mt-3">
             <button
               type="button"
               onClick={() => setCategoryPicker(true)}
-              className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-left"
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-left"
             >
-              <span className="min-w-0">
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                  Category
+                </span>
                 <span
                   className={cn(
-                    "block truncate text-sm",
-                    !pickedCategory && "text-muted-foreground",
+                    "min-w-0 flex-1 truncate text-sm font-semibold",
+                    !pickedCategory && "font-normal text-muted-foreground",
                   )}
                 >
-                  {pickedCategory ? pickedCategory.name : "Pick a sub-category"}
-                </span>
-                <span className="block truncate text-[11px] text-muted-foreground">
                   {pickedCategory
-                    ? `${
-                        sections.find((s) => s.id === form.sectionId)?.name ?? "Section"
-                      } · GST ${pickedCategory.gstRatePct ?? 5}%`
-                    : "A section is a header only — the dish goes in a sub-category."}
+                    ? `${pickedSectionName ? `${pickedSectionName} · ` : ""}${pickedCategory.name}`
+                    : "Pick a category"}
                 </span>
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
             </button>
-            {pickedCategory?.atomicCategory ? (
-              <span className="mt-1 block text-[10px] text-muted-foreground">
-                {pickedCategory.atomicCategory}
-                {pickedCategory.atomicSubcategory ? ` · ${pickedCategory.atomicSubcategory}` : ""}
-              </span>
-            ) : null}
             {sections.length > 0 && categoryOptions.length === 0 ? (
               <span className="mt-1 block text-[10px] text-brand">
-                No sub-categories are configured yet — ask the superadmin to add one.
+                No categories are configured yet — ask the superadmin to add one.
               </span>
             ) : null}
             {/* Visual quick-pick: the leaves the seller actually uses, one tap away, so moving a
@@ -1450,9 +1623,7 @@ function SellerMenus() {
             {categoryOptions.length > 0 ? (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {(form.sectionId
-                  ? categoryOptions.filter(
-                      (c) => c.group === sections.find((s) => s.id === form.sectionId)?.name,
-                    )
+                  ? categoryOptions.filter((c) => c.group === pickedSectionName)
                   : categoryOptions
                 )
                   .slice(0, 12)
@@ -1485,324 +1656,298 @@ function SellerMenus() {
             ) : null}
           </div>
 
-          {/* Section 1 — the dish's own specifications: taxonomy facets, never a price change. */}
-          {form.subCategoryId ? (
-            <div className="mt-1 rounded-xl border border-border bg-muted/20 p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold">
-                    1. Dish Specifications &amp; Filter Tags (Included in dish price)
-                  </p>
-                  <p className="text-[10px] text-muted-foreground">
-                    Helps customers discover this dish and see what&apos;s inside. Nothing here
-                    changes the price.
-                  </p>
-                </div>
-                {suggestedOptions.size > 0 ? (
-                  <span className="shrink-0 rounded-full bg-info-soft px-2 py-0.5 text-[9px] font-semibold text-info">
-                    Auto-detected — tap to adjust
-                  </span>
-                ) : null}
-              </div>
-              {/* The seller sees exactly what the customer will read, and drops a pick without
-                  hunting for its card again. */}
-              {selectedSpecs.length > 0 ? (
-                <div className="mt-2 flex flex-wrap items-center gap-1">
-                  <span className="text-[10px] font-semibold text-muted-foreground">
-                    Selected specs ({selectedSpecs.length})
-                  </span>
-                  {selectedSpecs.map(({ group, option }) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      onClick={() => toggleAttribute(group, option.id)}
-                      title={group.displayName}
-                      className="inline-flex items-center gap-1 rounded-full border border-foreground bg-foreground px-2 py-0.5 text-[10px] font-semibold text-background"
-                    >
-                      {option.label}
-                      <X className="h-2.5 w-2.5" />
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              <div className="mt-2 space-y-3">
-                {attrLoading ? (
-                  <p className="text-[11px] text-muted-foreground">Loading tags…</p>
-                ) : attrGroups.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground">
-                    No filter tags are defined for this sub-category yet.
-                  </p>
-                ) : (
-                  attrGroups.map((group) => (
-                    <AttributeGroupPicker
-                      key={group.id}
-                      group={group}
-                      selected={attrSelected}
-                      suggested={suggestedOptions}
-                      onToggle={toggleAttribute}
-                    />
-                  ))
-                )}
-              </div>
-            </div>
-          ) : null}
-
-          {/* Storefront section (seller-owned, 0233) */}
-          <label className="block py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">
-              Storefront section
+          {/* Row 4 — one compact trigger for Half / Full sizes and paid extras */}
+          <button
+            type="button"
+            onClick={() => setExtrasOpen(true)}
+            className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-left"
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate text-sm font-medium">Add Half / Full or Extras</span>
             </span>
-            <select
-              value={form.storeSectionId}
-              onChange={(e) => setForm({ ...form, storeSectionId: e.target.value })}
-              className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info md:text-sm"
-            >
-              <option value="">No section</option>
-              {storeSections.map((s) => (
-                <option key={s.sectionId} value={s.sectionId}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            {extrasSummary ? (
+              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                {extrasSummary}
+              </span>
+            ) : null}
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+          </button>
 
-          {/* Portions & add-on groups (0233) */}
-          <div className="py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">
-              Portions &amp; add-ons
-            </span>
-            <div className="rounded-xl border border-border bg-card p-3">
-              <DishOptionsEditor
-                subCategoryId={form.subCategoryId}
-                isVegDish={form.dietaryType === "VEG"}
-                variants={form.variantGroups}
-                modifiers={form.modifierGroups}
-                onChange={(kind, list) =>
-                  setForm(
-                    kind === "variants"
-                      ? { ...form, variantGroups: list }
-                      : { ...form, modifierGroups: list },
-                  )
-                }
-              />
-            </div>
-          </div>
-
-          {/* Cuisine (searchable suggestions) */}
-          <label className="block py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Cuisine</span>
-            <input
-              list="menu-cuisine-options"
-              value={form.cuisine}
-              onChange={(e) => setForm({ ...form, cuisine: e.target.value })}
-              placeholder="e.g. Chettinad"
-              className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info md:text-sm"
+          {/* Row 5 — More options, collapsed by default; content stays mounted so the
+              auto-transliteration keeps filling while hidden. */}
+          <button
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            aria-expanded={moreOpen}
+            aria-controls="dish-more-options"
+            className="mt-2 flex w-full items-center justify-between rounded-xl px-1 py-2 text-left text-sm font-semibold text-muted-foreground"
+          >
+            <span>More options</span>
+            <ChevronDown
+              className={cn("h-4 w-4 shrink-0 transition-transform", moreOpen && "rotate-180")}
             />
-            <datalist id="menu-cuisine-options">
-              {CUISINE_SUGGESTIONS.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-          </label>
-
-          {/* Dietary type */}
-          <div className="py-2">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Dietary type</span>
-            <div className="flex gap-2">
-              {DIETARY.map((d) => (
-                <button
-                  key={d.value}
-                  type="button"
-                  onClick={() => setForm({ ...form, dietaryType: d.value })}
-                  className={cn(
-                    "flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors",
-                    form.dietaryType === d.value
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-card text-muted-foreground",
-                  )}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
-            {/* 0211: a Pure Veg shop declares its diet on the shop, so a dish that contradicts it
-                is a real problem, not a preference — say so instead of silently saving it. */}
-            {activeStore?.dietaryMode === "VEG" && form.dietaryType !== "VEG" ? (
-              <p className="mt-2 rounded-xl border border-brand/40 bg-brand-soft px-3 py-2 text-[11px] font-medium text-brand">
-                This shop is set to Pure Veg, so a{" "}
-                {form.dietaryType === "EGG" ? "contains-egg" : "non-vegetarian"} dish contradicts the
-                shop&apos;s diet and customers filtering for Pure Veg will not see the shop correctly.
-                Pick Veg here, or change the shop&apos;s diet under Stores.
+          </button>
+          <div id="dish-more-options" className={cn("space-y-1", !moreOpen && "hidden")}>
+            <TextField
+              label="Description"
+              value={form.description}
+              onChange={(v) => setForm({ ...form, description: v })}
+              placeholder="One-line description (optional)"
+            />
+            <TextField
+              label="MRP / Strike-off price (₹)"
+              type="number"
+              value={form.mrp}
+              onChange={(v) => setForm({ ...form, mrp: v })}
+              placeholder="No offer"
+            />
+            {discountPct > 0 ? (
+              <p className="px-1 text-[11px] font-semibold text-success">
+                {discountPct}% off shown to customers
               </p>
             ) : null}
-          </div>
 
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <TextField
-                label="MRP (₹, optional)"
-                type="number"
-                value={form.mrp}
-                onChange={(v) => setForm({ ...form, mrp: v })}
-                placeholder="No offer"
-              />
-            </div>
-            <div className="flex-1">
-              <TextField
-                label="Price (₹)"
-                type="number"
-                value={form.price}
-                onChange={(v) => setForm({ ...form, price: v })}
-                placeholder="240"
-              />
-            </div>
-          </div>
-          {discountPct > 0 ? (
-            <p className="text-[11px] font-semibold text-success">{discountPct}% off shown to customers</p>
-          ) : null}
-
-          {/* Tamil copy — collapsible, relaxed validation */}
-          <button
-            type="button"
-            onClick={() => setTamilOpen((v) => !v)}
-            className="mt-2 flex w-full items-center justify-between rounded-xl border border-border px-3 py-2.5 text-left"
-          >
-            <span className="text-sm font-medium">Tamil translation (optional)</span>
-            <ChevronDown className={cn("h-4 w-4 transition-transform", tamilOpen && "rotate-180")} />
-          </button>
-          {tamilOpen ? (
-            <div className="pt-1">
-              <TextField
-                label="Tamil description"
-                value={form.descriptionTa}
-                lang="ta"
-                placeholder="தமிழில் விவரம்"
-                onChange={(v) => setForm({ ...form, descriptionTa: v })}
-              />
-              <p className="text-[10px] text-muted-foreground">
-                Tamil letters, digits and light punctuation. Leave blank to show the English copy.
-              </p>
-            </div>
-          ) : null}
-
-          {/* Selling windows (0195) — instant, never resets the dish's review status */}
-          <div className="mt-3 rounded-xl border border-border px-3 py-2.5">
-            <AvailabilitySlotsEditor
-              slots={form.availabilitySlots}
-              onChange={(next) => setForm({ ...form, availabilitySlots: next })}
-              storeWindow={
-                activeStore ? { openTime: activeStore.openTime, closeTime: activeStore.closeTime } : undefined
-              }
-              showErrors={false}
-            />
-          </div>
-
-          {/* Inline add-ons */}
-          <button
-            type="button"
-            onClick={() => setAddonsOpen((v) => !v)}
-            className="mt-3 flex w-full items-center justify-between rounded-xl border border-border px-3 py-2.5 text-left"
-          >
-            <span className="min-w-0">
-              <span className="block text-sm font-medium">
-                2. Paid Customer Add-Ons &amp; Extras (+₹)
-                {selectedAddons.length ? ` · ${selectedAddons.length} selected` : ""}
-              </span>
-              <span className="block text-[10px] text-muted-foreground">
-                Optional paid customizations customers can add to their order.
-              </span>
-            </span>
-            <ChevronDown className={cn("h-4 w-4 transition-transform", addonsOpen && "rotate-180")} />
-          </button>
-          {addonsOpen ? (
-            <div className="space-y-2 pt-2">
-              {addons.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground">
-                  No add-ons yet — create one below.
-                </p>
-              ) : (
-                addonGroups.map(([group, rows]) => (
-                  <div key={group}>
-                    <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
-                      {group}
-                    </p>
-                    {rows.map((a) => {
-                      const checked = selectedAddons.includes(a.addonId);
-                      return (
-                        <button
-                          key={a.addonId}
-                          type="button"
-                          onClick={() =>
-                            setSelectedAddons((prev) =>
-                              checked ? prev.filter((x) => x !== a.addonId) : [...prev, a.addonId],
-                            )
-                          }
-                          className="flex w-full items-center gap-2 border-b border-border py-2 text-left last:border-0"
-                        >
-                          <span
-                            className={cn(
-                              "flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-bold",
-                              checked ? "border-foreground bg-foreground text-background" : "border-border",
-                            )}
-                          >
-                            {checked ? "✓" : ""}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-xs">{a.name}</span>
-                          <span className="text-[10px] text-muted-foreground">{formatINR(a.pricePaisa)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
-              )}
-
-              <div className="rounded-xl border border-border p-2.5">
-                <p className="mb-1 text-[11px] font-semibold">+ Quick Create Add-On</p>
-                <div className="flex gap-2">
-                  <input
-                    value={newAddon.name}
-                    onChange={(e) => setNewAddon({ ...newAddon, name: e.target.value })}
-                    placeholder="Extra Cheese"
-                    className="min-w-0 flex-1 rounded-lg border border-border bg-card px-2 py-1.5 text-xs outline-none focus:border-info"
-                  />
-                  <input
-                    value={newAddon.price}
-                    onChange={(e) => setNewAddon({ ...newAddon, price: e.target.value })}
-                    placeholder="₹"
-                    type="number"
-                    className="w-16 rounded-lg border border-border bg-card px-2 py-1.5 text-xs outline-none focus:border-info"
+            {/* Custom selling hours — follows the shop's hours by default */}
+            <div className="py-2">
+              <button
+                type="button"
+                onClick={() => setHoursOpen((v) => !v)}
+                aria-expanded={hoursOpen}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-left"
+              >
+                <span className="text-sm font-medium">
+                  {form.availabilitySlots.length === 0
+                    ? "Follows shop hours"
+                    : `${form.availabilitySlots.length} custom window${
+                        form.availabilitySlots.length === 1 ? "" : "s"
+                      }`}
+                </span>
+                <ChevronDown
+                  className={cn(
+                    "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                    hoursOpen && "rotate-180",
+                  )}
+                />
+              </button>
+              {hoursOpen ? (
+                <div className="mt-2 rounded-xl border border-border px-3 py-2.5">
+                  <AvailabilitySlotsEditor
+                    slots={form.availabilitySlots}
+                    onChange={(next) => setForm({ ...form, availabilitySlots: next })}
+                    storeWindow={
+                      activeStore
+                        ? { openTime: activeStore.openTime, closeTime: activeStore.closeTime }
+                        : undefined
+                    }
+                    showErrors={false}
                   />
                 </div>
-                <div className="mt-2 flex items-center gap-2">
-                  <input
-                    value={newAddon.group}
-                    onChange={(e) => setNewAddon({ ...newAddon, group: e.target.value })}
-                    placeholder="Group (Extras)"
-                    className="min-w-0 flex-1 rounded-lg border border-border bg-card px-2 py-1.5 text-xs outline-none focus:border-info"
-                  />
-                  <button
-                    type="button"
-                    disabled={creatingAddon}
-                    onClick={() => void createNewAddon()}
-                    className="rounded-lg bg-foreground px-3 py-1.5 text-[11px] font-semibold text-background disabled:opacity-50"
-                  >
-                    {creatingAddon ? "Adding…" : "Add"}
-                  </button>
+              ) : null}
+            </div>
+
+            {/* Storefront section (seller-owned, 0233) */}
+            <label className="block py-2">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Storefront section
+              </span>
+              <select
+                value={form.storeSectionId}
+                onChange={(e) => setForm({ ...form, storeSectionId: e.target.value })}
+                className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info md:text-sm"
+              >
+                <option value="">No section</option>
+                {storeSections.map((s) => (
+                  <option key={s.sectionId} value={s.sectionId}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Extra dietary tags (Jain / Vegan) never block saving */}
+            {extraDietOptions.length > 0 ? (
+              <div className="py-2">
+                <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Extra dietary tags
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {extraDietOptions.map((option) => {
+                    const on = attrSelected.includes(option.id);
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => toggleExtraDiet(option.id)}
+                        className={cn(
+                          "rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                          on
+                            ? "border-foreground bg-foreground text-background"
+                            : "border-border bg-card text-muted-foreground hover:bg-muted",
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+            ) : null}
+
+            {/* Cuisine override (defaults to the shop's most-used cuisine) */}
+            <label className="block py-2">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">Cuisine</span>
+              <input
+                list="menu-cuisine-options"
+                value={form.cuisine}
+                onChange={(e) => setForm({ ...form, cuisine: e.target.value })}
+                placeholder="e.g. Chettinad"
+                className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-[16px] outline-none focus:border-info md:text-sm"
+              />
+              <datalist id="menu-cuisine-options">
+                {CUISINE_SUGGESTIONS.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
+
+            {/* Filter tags — the remaining taxonomy facet groups, auto-detected silently */}
+            {form.subCategoryId ? (
+              <div className="py-2">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Filter tags</span>
+                  {visibleSuggestedOptions.size > 0 ? (
+                    <span className="shrink-0 rounded-full bg-info-soft px-2 py-0.5 text-[9px] font-semibold text-info">
+                      Auto-detected — tap to adjust
+                    </span>
+                  ) : null}
+                </div>
+                {selectedSpecs.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap items-center gap-1">
+                    {selectedSpecs.map(({ group, option }) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => toggleAttribute(group, option.id)}
+                        title={group.displayName}
+                        className="inline-flex items-center gap-1 rounded-full border border-foreground bg-foreground px-2 py-0.5 text-[10px] font-semibold text-background"
+                      >
+                        {option.label}
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {attrLoading ? (
+                  <p className="text-[11px] text-muted-foreground">Loading tags…</p>
+                ) : visibleAttrGroups.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {extraDietOptions.length > 0
+                      ? "No other filter tags for this category."
+                      : "No filter tags are defined for this category yet."}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {visibleAttrGroups.map((group) => (
+                      <AttributeGroupPicker
+                        key={group.id}
+                        group={group}
+                        selected={attrSelected}
+                        suggested={visibleSuggestedOptions}
+                        onToggle={toggleAttribute}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {/* Edit translations — mounted while collapsed so auto-fill keeps running */}
+            <div className="py-2">
+              <button
+                type="button"
+                onClick={() => setTranslationsOpen((v) => !v)}
+                aria-expanded={translationsOpen}
+                className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-3 py-2.5 text-left"
+              >
+                <span className="text-sm font-medium">Edit translations</span>
+                <ChevronDown
+                  className={cn(
+                    "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                    translationsOpen && "rotate-180",
+                  )}
+                />
+              </button>
+              <div className={cn("pt-1", !translationsOpen && "hidden")}>
+                <AutoTransliterateFields
+                  baseId="dish-name"
+                  label="Dish name"
+                  english={form.name}
+                  maxLength={200}
+                  value={{
+                    nameTa: form.nameTa,
+                    nameKn: form.nameKn,
+                    nameHi: form.nameHi,
+                    nameMl: form.nameMl,
+                  }}
+                  onChange={(language, v) =>
+                    setForm((current) => ({
+                      ...current,
+                      ...(language === "ta"
+                        ? { nameTa: v }
+                        : language === "kn"
+                          ? { nameKn: v }
+                          : language === "hi"
+                            ? { nameHi: v }
+                            : { nameMl: v }),
+                    }))
+                  }
+                />
+                <TextField
+                  label="Tamil description"
+                  value={form.descriptionTa}
+                  lang="ta"
+                  placeholder="தமிழில் விவரம்"
+                  onChange={(v) => setForm({ ...form, descriptionTa: v })}
+                />
+              </div>
             </div>
-          ) : null}
+          </div>
         </div>
       </Sheet>
+
+      <DishExtrasSheet
+        open={extrasOpen}
+        onClose={() => setExtrasOpen(false)}
+        subCategoryId={form.subCategoryId}
+        isVegDish={form.dietaryType === "VEG"}
+        variants={form.variantGroups}
+        modifiers={form.modifierGroups}
+        onOptionsChange={(kind, list) =>
+          setForm((f) =>
+            kind === "variants" ? { ...f, variantGroups: list } : { ...f, modifierGroups: list },
+          )
+        }
+        addons={addons}
+        addonsLoading={addonsLoading}
+        selectedAddons={selectedAddons}
+        onSelectedAddonsChange={setSelectedAddons}
+        newAddon={newAddon}
+        onNewAddonChange={setNewAddon}
+        creatingAddon={creatingAddon}
+        onCreateAddon={() => void createNewAddon()}
+      />
 
       <CategoryPicker
         open={categoryPicker}
         onClose={() => setCategoryPicker(false)}
+        title="Category"
         value={form.subCategoryId}
         options={categoryOptions}
-        placeholder="Search sections and sub-categories"
-        emptyText="No sub-category matches that search."
-        emptyNote="No sub-categories are configured yet — ask the superadmin to add one."
+        placeholder="Search categories"
+        emptyText="No category matches that search."
+        emptyNote="No categories are configured yet — ask the superadmin to add one."
         onChange={(id) => pickSubCategory(id)}
       />
 
