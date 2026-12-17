@@ -1875,7 +1875,7 @@ export function useAdminMenuQueue(
   const qs = query.toString();
   const path =
     filter.status === undefined ? null : `/admin/menus/queue${qs ? `?${qs}` : ""}`;
-  const { data: raw, ...rest } = useLiveJson<Record<string, unknown>[]>(
+  const { data: raw, error, loading, refreshing, refresh } = useLiveJson<Record<string, unknown>[]>(
     remoteConfigured() ? path : null,
     { intervalMs: 15_000, idleIntervalMs: 45_000 },
   );
@@ -1883,7 +1883,12 @@ export function useAdminMenuQueue(
     () => (raw ? raw.map((row) => api.mapMenuItemRow(row)) : undefined),
     [raw],
   );
-  return { data, ...rest };
+  // Revalidate with the mapped rows so a refresh returns what the board renders, not the wire shape.
+  const refreshMenus = useCallback(
+    () => refresh().then((rows) => rows?.map((row) => api.mapMenuItemRow(row))),
+    [refresh],
+  );
+  return { data, error, loading, refreshing, refresh: refreshMenus };
 }
 
 /** The signed-in seller's payout cadence (sellers.sellers.payout_cycle, migration 0150). */
