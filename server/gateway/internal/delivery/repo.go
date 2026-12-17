@@ -2358,10 +2358,12 @@ func nullString(s string) any {
 	return s
 }
 
-// ZoneByCell returns the active delivery zone whose stored H3 resolution-7 cells contain cell —
-// the exact match GET /delivery/geo/resolve-zone answers with (`cell = any(h3_cells)`, instant
-// over the GIN index of 0245), joined with its district and state names. It never calls a
-// geocoding API (₹0).
+// ZoneByCell returns the active delivery zone that owns cell — the exact match
+// GET /delivery/geo/resolve-zone answers with — joined with its district and state names.
+// The lookup is an equality on delivery.zone_h3_cells.h3_cell (the PRIMARY KEY of 0246), so
+// it is one index probe and one cell belongs to exactly one zone; the zone's cell set is
+// aggregated from that same table, never from the 0245 array copy or a district row. It
+// never calls a geocoding API (₹0).
 func (r *Repo) ZoneByCell(ctx context.Context, cell string) (Zone, bool, error) {
 	if r.pool == nil {
 		return Zone{}, false, fmt.Errorf("delivery: database not configured")
@@ -2369,12 +2371,17 @@ func (r *Repo) ZoneByCell(ctx context.Context, cell string) (Zone, bool, error) 
 	var z Zone
 	err := r.pool.QueryRow(ctx, `
 		select z.zone_code, z.zone_name, z.district_code, dm.district_name,
-		       z.state_code::text, coalesce(s.name, ''), z.h3_cells, dm.latitude, dm.longitude
-		  from delivery.zones z
+		       z.state_code::text, coalesce(s.name, ''),
+		       coalesce((select array_agg(hc.h3_cell order by hc.h3_cell)
+		                   from delivery.zone_h3_cells hc
+		                  where hc.zone_id = z.zone_id), '{}'::text[]),
+		       dm.latitude, dm.longitude
+		  from delivery.zone_h3_cells c
+		  join delivery.zones z on z.zone_id = c.zone_id
 		  join admins.district_master dm on dm.district_code = z.district_code
 		  left join admins.states s on s.state_code = z.state_code
 		 where z.is_active
-		   and $1 = any(z.h3_cells)
+		   and c.h3_cell = $1
 		 order by z.zone_code
 		 limit 1`, strings.TrimSpace(cell)).
 		Scan(&z.ZoneCode, &z.ZoneName, &z.DistrictCode, &z.DistrictName, &z.StateCode, &z.StateName,
@@ -2448,10 +2455,12 @@ func (r *Repo) ZoneActive(ctx context.Context, stateCode, zoneCode string) (bool
 	return exists, err
 }
 
-// ZoneCells resolves the district master zone that owns the rider's hub_zone and returns its
-// stored H3 resolution-7 cells (admins.district_master.h3_cells). A zone with no cells yet (or
-// no matching district) returns an empty slice so the handler can fall back to the H3 cell that
-// contains the rider's latest heartbeat. Never a fabricated polygon.
+// ZoneCells resolves the delivery zone that owns the rider's hub_zone and returns its H3
+// cells from delivery.zone_h3_cells — the single source of truth for a zone boundary, never
+// the 0245 array copy and never admins.district_master.h3_cells (the legal district table,
+// which no boundary edit updates). A zone with no cells yet (or no matching zone) returns an
+// empty slice so the handler can fall back to the H3 cell that contains the rider's latest
+// heartbeat. Never a fabricated polygon.
 func (r *Repo) ZoneCells(ctx context.Context, stateCode, hubZone string) (zoneCode string, cells []string, err error) {
 	if r.pool == nil {
 		return "", nil, fmt.Errorf("delivery: database not configured")
@@ -2461,14 +2470,18 @@ func (r *Repo) ZoneCells(ctx context.Context, stateCode, hubZone string) (zoneCo
 		return "", nil, nil
 	}
 	err = r.pool.QueryRow(ctx, `
-		select coalesce(zone_code, district_code), h3_cells
-		  from admins.district_master
-		 where is_active
-		   and ($1 = '' or upper(state_code) = upper($1))
-		   and (lower(coalesce(zone_code,'')) = lower($2)
-		        or lower(district_name) = lower($2)
-		        or lower(district_code) = lower($2))
-		 order by district_code
+		select z.zone_code,
+		       coalesce((select array_agg(hc.h3_cell order by hc.h3_cell)
+		                   from delivery.zone_h3_cells hc
+		                  where hc.zone_id = z.zone_id), '{}'::text[])
+		  from delivery.zones z
+		 where z.is_active
+		   and ($1 = '' or upper(z.state_code::text) = upper($1))
+		   and (lower(z.zone_code) = lower($2)
+		        or lower(coalesce(z.zone_id, '')) = lower($2)
+		        or lower(z.zone_name) = lower($2)
+		        or lower(z.district_code) = lower($2))
+		 order by z.zone_code
 		 limit 1`, strings.TrimSpace(stateCode), hub).Scan(&zoneCode, &cells)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return hub, nil, nil

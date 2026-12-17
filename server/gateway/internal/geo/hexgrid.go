@@ -83,11 +83,12 @@ func parseZoneCells(cellIDs []string) []h3.Cell {
 	return out
 }
 
-// ZoneBoundaryGeoJSON converts a zone's H3 cell ids into the ordered rings of its largest
-// polygon: [loop][latitude, longitude], outer ring first then any holes (H3 orders polygons by
-// decreasing outer loop area). An empty or fully invalid cell list returns nil — never a
-// fabricated polygon.
-func ZoneBoundaryGeoJSON(h3Cells []string) [][][2]float64 {
+// ZoneBoundaryMultiPolygon converts a zone's H3 cell ids into the full multipolygon the map
+// draws: [polygon][loop][latitude, longitude]. Every polygon keeps its outer loop first then
+// its holes (a donut of cells is a polygon with an inner hole), and disjoint cell clusters
+// stay separate polygons — nothing is dropped. An empty or fully invalid cell list returns
+// nil, never a fabricated polygon.
+func ZoneBoundaryMultiPolygon(h3Cells []string) [][][][2]float64 {
 	cells := parseZoneCells(h3Cells)
 	if len(cells) == 0 {
 		return nil
@@ -96,21 +97,63 @@ func ZoneBoundaryGeoJSON(h3Cells []string) [][][2]float64 {
 	if err != nil || len(polys) == 0 {
 		return nil
 	}
-	poly := polys[0]
-	loops := make([][][2]float64, 0, 1+len(poly.Holes))
-	outer := make([][2]float64, 0, len(poly.GeoLoop))
-	for _, p := range poly.GeoLoop {
-		outer = append(outer, [2]float64{p.Lat, p.Lng})
-	}
-	loops = append(loops, outer)
-	for _, hole := range poly.Holes {
-		ring := make([][2]float64, 0, len(hole))
-		for _, p := range hole {
-			ring = append(ring, [2]float64{p.Lat, p.Lng})
+	out := make([][][][2]float64, 0, len(polys))
+	for _, poly := range polys {
+		loops := make([][][2]float64, 0, 1+len(poly.Holes))
+		outer := make([][2]float64, 0, len(poly.GeoLoop))
+		for _, p := range poly.GeoLoop {
+			outer = append(outer, [2]float64{p.Lat, p.Lng})
 		}
-		loops = append(loops, ring)
+		loops = append(loops, outer)
+		for _, hole := range poly.Holes {
+			ring := make([][2]float64, 0, len(hole))
+			for _, p := range hole {
+				ring = append(ring, [2]float64{p.Lat, p.Lng})
+			}
+			loops = append(loops, ring)
+		}
+		out = append(out, loops)
 	}
-	return loops
+	return out
+}
+
+// ZoneBoundaryGeoJSON converts a zone's H3 cell ids into the ordered rings of its largest
+// polygon: [loop][latitude, longitude], outer ring first then any holes (H3 orders polygons by
+// decreasing outer loop area). It is the single-polygon view of ZoneBoundaryMultiPolygon, kept
+// for the rider map and the resolver wire shape; an empty or fully invalid cell list returns
+// nil — never a fabricated polygon.
+func ZoneBoundaryGeoJSON(h3Cells []string) [][][2]float64 {
+	polys := ZoneBoundaryMultiPolygon(h3Cells)
+	if len(polys) == 0 {
+		return nil
+	}
+	return polys[0]
+}
+
+// MultiPolygonBounds returns the lat/lng bounding box of a zone multipolygon, used to filter
+// the admin console to the operator's viewport. An empty multipolygon yields ok=false.
+func MultiPolygonBounds(mp [][][][2]float64) (minLat, maxLat, minLng, maxLng float64, ok bool) {
+	first := true
+	for _, polygon := range mp {
+		for _, loop := range polygon {
+			for _, p := range loop {
+				lat, lng := p[0], p[1]
+				if first {
+					minLat, maxLat, minLng, maxLng = lat, lat, lng, lng
+					first = false
+					continue
+				}
+				minLat = math.Min(minLat, lat)
+				maxLat = math.Max(maxLat, lat)
+				minLng = math.Min(minLng, lng)
+				maxLng = math.Max(maxLng, lng)
+			}
+		}
+	}
+	if first {
+		return 0, 0, 0, 0, false
+	}
+	return minLat, maxLat, minLng, maxLng, true
 }
 
 // IsInZoneWithBuffer checks exact H3 resolution-7 membership in the assigned zone cells and,

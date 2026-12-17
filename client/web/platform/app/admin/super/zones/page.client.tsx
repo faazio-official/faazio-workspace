@@ -91,6 +91,10 @@ export default function ZonesPage() {
   const [overlay, setOverlay] = useState<"status" | "demand" | "cash">("status");
   const [tab, setTab] = useState("overview");
   const [boundaryDraft, setBoundaryDraft] = useState("");
+  const [paintOn, setPaintOn] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [zoom, setZoom] = useState(10);
+  const [draftAreaKm2, setDraftAreaKm2] = useState<number | null>(null);
   const [splitCells, setSplitCells] = useState<string[]>([]);
   const [splitName, setSplitName] = useState("");
   const [mergeTarget, setMergeTarget] = useState("");
@@ -164,6 +168,66 @@ export default function ZonesPage() {
     setMergeTarget("");
     setRollbackVersion(String(Math.max(1, selected.boundaryVersion - 1)));
   }, [selected]);
+
+  // The draft boundary is one list, whether it was typed, pasted or painted on the map: the
+  // textarea, the painted hexes on the map and the cell count all read this same draft.
+  const draftCells = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          boundaryDraft
+            .split(/[\s,]+/)
+            .map((c) => c.trim())
+            .filter(Boolean),
+        ),
+      ),
+    [boundaryDraft],
+  );
+
+  const liveZoom = Math.round(zoom);
+  // Painting is on for the Map Area tab once the map shows resolution-7 hexes (z10+) or the
+  // operator flips the Paint on map toggle.
+  const paintActive = tab === "area" && (paintOn || liveZoom >= 10);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (draftCells.length === 0) {
+      setDraftAreaKm2(0);
+    } else {
+      void import("h3-js")
+        .then((h3) => {
+          if (cancelled) return;
+          let km2 = 0;
+          for (const cell of draftCells) {
+            if (h3.isValidCell(cell)) km2 += h3.cellArea(cell, "km2");
+          }
+          setDraftAreaKm2(km2);
+        })
+        .catch(() => {
+          if (!cancelled) setDraftAreaKm2(null);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [draftCells]);
+
+  const togglePaintCell = useCallback((cell: string) => {
+    setBoundaryDraft((prev) => {
+      const current = Array.from(
+        new Set(
+          prev
+            .split(/[\s,]+/)
+            .map((c) => c.trim())
+            .filter(Boolean),
+        ),
+      );
+      const next = current.includes(cell)
+        ? current.filter((c) => c !== cell)
+        : [...current, cell];
+      return next.join("\n");
+    });
+  }, []);
 
   const totals = useMemo(
     () => ({
@@ -335,7 +399,9 @@ export default function ZonesPage() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
         <SectionCard
           title="Map"
-          description={`${visible.length} zones · z10 outer polygons · drag to pan`}
+          description={`${visible.length} zones · z${liveZoom} · ${
+            liveZoom < 9 ? "overview" : liveZoom <= 10 ? "zone borders" : "paint hexes"
+          } · drag to pan`}
           bodyClassName="p-0"
         >
           <DataShell loading={loading} error={error} isEmpty={visible.length === 0} empty={
@@ -354,6 +420,11 @@ export default function ZonesPage() {
                   selectedZoneId={selected?.zoneId ?? selectedId}
                   overlay={overlay}
                   onSelect={setSelectedId}
+                  onZoomChange={setZoom}
+                  paintMode={paintActive}
+                  paintResolution={selected?.resolution ?? 7}
+                  draftCells={draftCells}
+                  onToggleCell={togglePaintCell}
                 />
               ) : (
                 <>
@@ -433,12 +504,12 @@ export default function ZonesPage() {
               bodyClassName="p-0"
             >
               <Tabs value={tab} onValueChange={setTab} className="p-3">
-                <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
-                  <TabsTrigger value="overview">Overview</TabsTrigger>
-                  <TabsTrigger value="riders">Riders &amp; Cash</TabsTrigger>
-                  <TabsTrigger value="fees">Fees &amp; Surge</TabsTrigger>
-                  <TabsTrigger value="area">Map Area</TabsTrigger>
-                  <TabsTrigger value="health">Health &amp; History</TabsTrigger>
+                <TabsList className="grid h-auto w-full grid-cols-5 gap-1">
+                  <TabsTrigger value="overview" className="px-2 text-[12px]">Overview</TabsTrigger>
+                  <TabsTrigger value="riders" className="px-2 text-[12px]">Riders &amp; Cash</TabsTrigger>
+                  <TabsTrigger value="fees" className="px-2 text-[12px]">Fees &amp; Surge</TabsTrigger>
+                  <TabsTrigger value="area" className="px-2 text-[12px]">Map Area</TabsTrigger>
+                  <TabsTrigger value="health" className="px-2 text-[12px]">Health &amp; History</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="overview" className="mt-3 space-y-3">
@@ -482,18 +553,24 @@ export default function ZonesPage() {
                     />
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(
-                          () => setZoneStatus(selected.zoneId, { status: "LIVE" }),
-                          "Zone went live",
-                        )
-                      }
-                    >
-                      Go Live
-                    </Button>
+                    {selected.status === "LIVE" ? (
+                      <span className="inline-flex items-center rounded-md border border-border px-2.5 py-1.5 text-[12px] text-muted-foreground">
+                        Live since v{selected.boundaryVersion}
+                      </span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={busy || selected.h3CellCount === 0}
+                        onClick={() =>
+                          void run(
+                            () => setZoneStatus(selected.zoneId, { status: "LIVE" }),
+                            "Zone went live",
+                          )
+                        }
+                      >
+                        Go Live
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
@@ -521,6 +598,11 @@ export default function ZonesPage() {
                       Archive
                     </Button>
                   </div>
+                  {selected.status !== "LIVE" && selected.h3CellCount === 0 ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      Paint at least 1 cell first — a zone with no H3 cell cannot go live.
+                    </p>
+                  ) : null}
                 </TabsContent>
 
                 <TabsContent value="riders" className="mt-3 space-y-3">
@@ -620,31 +702,60 @@ export default function ZonesPage() {
 
                 <TabsContent value="area" className="mt-3 space-y-3">
                   <p className="text-[12px] text-muted-foreground">
-                    Grid size: Standard ~5 km² · Dense ~0.7 km² (H3 Res 7/8)
+                    Grid size: Standard ~5 km² · Dense ~0.7 km² (H3 Res {selected.resolution}). Zoom
+                    the map to z10+ and click hexes to add or remove cells, or paste cell IDs.
                   </p>
-                  <div className="space-y-1">
-                    <Label htmlFor="boundary-cells">H3 cells</Label>
-                    <Textarea
-                      id="boundary-cells"
-                      value={boundaryDraft}
-                      onChange={(e) => setBoundaryDraft(e.target.value)}
-                      rows={5}
-                      className="font-mono text-[11px]"
+                  <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+                    <span className="text-[12px]">Paint on map</span>
+                    <Switch
+                      checked={paintOn}
+                      onCheckedChange={setPaintOn}
+                      aria-label="Paint on map switch"
                     />
                   </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Stat label="Draft cells" value={formatNumber(draftCells.length)} />
+                    <Stat
+                      label="Draft area"
+                      value={draftAreaKm2 === null ? "—" : `${draftAreaKm2.toFixed(1)} km²`}
+                    />
+                  </div>
+                  {paintOn && liveZoom < 10 ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      Zoom in to z10 to paint — hexes are too coarse at z{liveZoom}.
+                    </p>
+                  ) : null}
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] font-medium">Paste cell IDs</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setPasteOpen((v) => !v)}
+                    >
+                      {pasteOpen ? "Hide cell IDs" : "Paste cell IDs"}
+                    </Button>
+                  </div>
+                  {pasteOpen ? (
+                    <div className="space-y-1">
+                      <Label htmlFor="boundary-cells">H3 cells</Label>
+                      <Textarea
+                        id="boundary-cells"
+                        value={boundaryDraft}
+                        onChange={(e) => setBoundaryDraft(e.target.value)}
+                        rows={5}
+                        className="font-mono text-[11px]"
+                      />
+                    </div>
+                  ) : null}
                   <div className="flex flex-wrap gap-2">
                     <Button
                       size="sm"
                       disabled={busy}
                       onClick={() => {
-                        const cells = boundaryDraft
-                          .split(/[\s,]+/)
-                          .map((c) => c.trim())
-                          .filter(Boolean);
                         void run(
                           () =>
                             updateZoneBoundary(selected.zoneId, {
-                              cells,
+                              cells: draftCells,
                               expectedVersion: selected.boundaryVersion,
                               reason: "Boundary edit",
                             }),
@@ -662,10 +773,7 @@ export default function ZonesPage() {
                         void run(
                           () =>
                             updateZoneBoundary(selected.zoneId, {
-                              cells: boundaryDraft
-                                .split(/[\s,]+/)
-                                .map((c) => c.trim())
-                                .filter(Boolean),
+                              cells: draftCells,
                               expectedVersion: selected.boundaryVersion,
                               allowDisconnected: true,
                               reason: "Disconnected boundary accepted",

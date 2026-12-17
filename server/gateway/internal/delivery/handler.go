@@ -66,7 +66,7 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
 		g.Get("/delivery/me", h.me)
-		// Real H3 resolution-7 zone border for the rider map (admins.district_master.h3_cells,
+		// Real H3 resolution-7 zone border for the rider map (delivery.zone_h3_cells,
 		// 1-ring hysteresis buffer) — replaces a client-drawn synthetic hexagon.
 		g.Get("/delivery/me/zone-boundary", h.zoneBoundary)
 		// Live GPS -> delivery.zones (0245): the exact H3 cell match, or the nearest real DB

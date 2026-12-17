@@ -34,7 +34,10 @@ export interface AdminZone {
   areaSqKm?: number;
   h3Cells: string[];
   h3CellCount: number;
+  /** Outer ring of the largest polygon as [lat, lng] pairs (kept for older payloads). */
   polygon?: [number, number][];
+  /** Full multipolygon as [polygon][loop][lat, lng] — inner holes and islands included. */
+  multiPolygon?: [number, number][][][];
   liveOrders: number;
   freeRiders: number;
   createdAt: string;
@@ -69,6 +72,8 @@ export function listZones(query: {
   districtCode?: string;
   stateCode?: string;
   vertical?: string;
+  /** minLng,minLat,maxLng,maxLat — keeps only the zones whose H3 geometry overlaps the view. */
+  bbox?: string;
 } = {}) {
   return remote.get<ZoneListResponse>("/admin/zones", { query });
 }

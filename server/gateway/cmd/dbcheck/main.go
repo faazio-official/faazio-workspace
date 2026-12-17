@@ -122,6 +122,9 @@ func main() {
 		{"0241 face anchor hnsw index", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and indexname='delivery_boys_face_anchor_hnsw' and indexdef like '%USING hnsw%' and indexdef like '%face_embedding_anchor%'`, "true"},
 		{"0241 face KYC tables", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name in ('rider_face_embeddings','face_challenges','face_verification_logs')`, "3"},
 		{"0241 one template per rider pose", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and tablename='rider_face_embeddings' and indexdef like '%UNIQUE%(rider_id, pose)%'`, "true"},
+		// 0247: a zone with no H3 cell is DRAFT, never a fake LIVE. 0246's backfill had stamped
+		// every active-district zone LIVE, which the gateway's Go-Live guard cannot produce.
+		{"0247 no LIVE zone without an H3 cell", `select (count(*)=0)::text from delivery.zones z where z.status in ('LIVE','SOFT_LAUNCH') and not exists (select 1 from delivery.zone_h3_cells c where c.zone_id = z.zone_id)`, "true"},
 	}
 	for _, p := range probes {
 		var got string

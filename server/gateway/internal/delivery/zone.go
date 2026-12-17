@@ -10,8 +10,9 @@ import (
 )
 
 // zoneBoundary handles GET /delivery/me/zone-boundary. It returns the rider's assigned zone as
-// real H3 resolution-7 cells (admins.district_master.h3_cells) plus the ordered polygon outer
-// ring (h3.CellsToMultiPolygon) the rider map draws, and whether the latest heartbeat sits in
+// real H3 resolution-7 cells (delivery.zone_h3_cells — the single boundary store, never the
+// stale admins.district_master.h3_cells copy) plus the ordered polygon outer ring
+// (h3.CellsToMultiPolygon) the rider map draws, and whether the latest heartbeat sits in
 // the zone or its 1-ring GridDisk hysteresis buffer. With no stored cells, the cell containing
 // the rider's latest heartbeat is the zone, so the polygon is always a real H3 cell outline
 // (never a fabricated polygon and never an error the rider map cannot draw).

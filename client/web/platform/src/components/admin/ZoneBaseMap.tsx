@@ -1,13 +1,16 @@
 "use client";
 // MapLibre base map for the Super Admin zones console. Loads the India vector basemap from a
 // Cloudflare R2 `.pmtiles` archive over HTTP range requests (no Google Maps, no tile server), then
-// draws the live H3 zone polygons and missed-demand hotspots on top.
+// draws the live H3 zone polygons, the missed-demand hotspots and — in the Map Area tab — an
+// interactive H3 paint layer (h3-js latLngToCell + cellToBoundary) the operator clicks to add or
+// remove a hex from the draft boundary before saving it.
 import { useEffect, useRef, useState } from "react";
 import type {
   ExpressionSpecification,
   GeoJSONSource,
   Map as MaplibreMap,
   MapLayerMouseEvent,
+  MapMouseEvent,
   StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -27,6 +30,10 @@ const ZONE_PAUSED = "#38bdf8";
 const ZONE_ARCHIVED = "#f87171";
 const SELECTED_LINE = "#22d3ee";
 const HOTSPOT_FILL = "#f59e0b";
+const HEX_DRAFT = "#10b981";
+const HEX_HOVER = "#64748b";
+/** Paint hexes only make sense once a resolution-7 cell is smaller than the viewport. */
+export const PAINT_MIN_ZOOM = 10;
 
 const STATUS_MATCH: unknown[] = [
   "match",
@@ -41,6 +48,8 @@ const STATUS_MATCH: unknown[] = [
   ZONE_ARCHIVED,
   ZONE_DRAFT,
 ];
+
+const HEX_STATE_MATCH: unknown[] = ["match", ["get", "state"], "draft", HEX_DRAFT, HEX_HOVER];
 
 let protocolRegistered = false;
 
@@ -64,14 +73,31 @@ function zoneLineColor(selectedZoneId: string | null): ExpressionSpecification {
   ] as unknown as ExpressionSpecification;
 }
 
+// A stored zone ring is [lat, lng]; MapLibre wants [lng, lat], closed.
+function toMapRing(loop: [number, number][]): [number, number][] {
+  const ring = loop.map(([lat, lng]) => [lng, lat] as [number, number]);
+  if (ring.length > 0) ring.push(ring[0]!);
+  return ring;
+}
+
 function zoneFeatureCollection(zones: AdminZone[]) {
   return {
     type: "FeatureCollection" as const,
     features: zones.flatMap((z) => {
-      const poly = z.polygon;
-      if (!poly || poly.length < 3) return [];
-      const ring = poly.map(([lat, lng]) => [lng, lat] as [number, number]);
-      ring.push(ring[0]!);
+      // Prefer the full multipolygon (holes + disjoint islands); fall back to the single outer
+      // ring older payloads carry.
+      const polygons: [number, number][][][] = z.multiPolygon?.length
+        ? z.multiPolygon
+            .map((loops) => loops.map(toMapRing).filter((ring) => ring.length >= 4))
+            .filter((loops) => loops.length > 0)
+        : z.polygon && z.polygon.length >= 3
+          ? [[toMapRing(z.polygon)]]
+          : [];
+      if (polygons.length === 0) return [];
+      const geometry =
+        polygons.length === 1
+          ? { type: "Polygon" as const, coordinates: polygons[0]! }
+          : { type: "MultiPolygon" as const, coordinates: polygons };
       return [
         {
           type: "Feature" as const,
@@ -82,7 +108,7 @@ function zoneFeatureCollection(zones: AdminZone[]) {
             liveOrders: z.liveOrders,
             freeRiders: z.freeRiders,
           },
-          geometry: { type: "Polygon" as const, coordinates: [ring] },
+          geometry,
         },
       ];
     }),
@@ -102,6 +128,19 @@ function hotspotFeatureCollection(hotspots: UnservedHotspot[]) {
 
 const EMPTY_FC = { type: "FeatureCollection" as const, features: [] };
 
+// A painted hex: `state` is "draft" (added, emerald outline) or "hover" (neighbour preview,
+// dim grey) — the paint expression colours both from that property.
+function hexFeature(cell: string, ring: [number, number][], state: "draft" | "hover") {
+  if (ring.length < 4) return [];
+  return [
+    {
+      type: "Feature" as const,
+      properties: { h3Cell: cell, state },
+      geometry: { type: "Polygon" as const, coordinates: [ring] },
+    },
+  ];
+}
+
 interface ZoneBaseMapProps {
   pmtilesUrl: string;
   boundaryGeojsonUrl?: string;
@@ -110,6 +149,19 @@ interface ZoneBaseMapProps {
   selectedZoneId: string | null;
   overlay: "status" | "demand" | "cash";
   onSelect: (zoneId: string) => void;
+  /** The live MapLibre zoom level, so the console header describes what is actually drawn. */
+  onZoomChange?: (zoom: number) => void;
+  /**
+   * Paint mode: the hex layer is visible and a map click adds/removes the H3 cell under the
+   * cursor from the draft boundary. The console turns it on for the Map Area tab at z10+ or
+   * when the operator flips the "Paint on map" toggle.
+   */
+  paintMode?: boolean;
+  /** H3 resolution painted (the selected zone's resolution, 7 or 8). */
+  paintResolution?: number;
+  /** The draft H3 cells added so far — emerald outline; the hovered neighbour is grey. */
+  draftCells?: string[];
+  onToggleCell?: (cell: string) => void;
 }
 
 export function ZoneBaseMap({
@@ -120,11 +172,27 @@ export function ZoneBaseMap({
   selectedZoneId,
   overlay,
   onSelect,
+  onZoomChange,
+  paintMode = false,
+  paintResolution = 7,
+  draftCells,
+  onToggleCell,
 }: ZoneBaseMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MaplibreMap | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
+  const onToggleCellRef = useRef(onToggleCell);
+  onToggleCellRef.current = onToggleCell;
+  const paintModeRef = useRef(paintMode);
+  paintModeRef.current = paintMode;
+  const paintResolutionRef = useRef(paintResolution);
+  paintResolutionRef.current = paintResolution;
+  const draftCellsRef = useRef<string[]>(draftCells ?? []);
+  draftCellsRef.current = draftCells ?? [];
+  const syncPaintRef = useRef<() => void>(() => {});
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState<string>("");
   const [boundaryWarning, setBoundaryWarning] = useState<string | null>(null);
@@ -138,9 +206,11 @@ export function ZoneBaseMap({
 
     (async () => {
       try {
-        const [maplibre, pmtiles] = await Promise.all([
+        // h3-js is only needed for the paint layer; a load failure leaves the map readable.
+        const [maplibre, pmtiles, h3] = await Promise.all([
           import("maplibre-gl"),
           import("pmtiles"),
+          import("h3-js").catch(() => null),
         ]);
         if (cancelled || !containerRef.current) return;
 
@@ -250,6 +320,36 @@ export function ZoneBaseMap({
         mapRef.current = instance;
         instance.addControl(new maplibre.NavigationControl({ showCompass: false }), "top-right");
 
+        // The hex under the cursor in paint mode, so its neighbour outline can be previewed.
+        let hoverCell: string | null = null;
+
+        const hexRing = (cell: string): [number, number][] => {
+          if (!h3) return [];
+          // cellToBoundary is [lat, lng]; MapLibre wants [lng, lat] in a closed ring.
+          const ring = h3.cellToBoundary(cell).map(([lat, lng]) => [lng, lat] as [number, number]);
+          if (ring.length > 0) ring.push(ring[0]!);
+          return ring;
+        };
+
+        const syncPaint = () => {
+          if (cancelled || !map) return;
+          const source = map.getSource("zones-hex-draft") as GeoJSONSource | undefined;
+          if (!source) return;
+          const features = [
+            ...draftCellsRef.current.flatMap((cell) => hexFeature(cell, hexRing(cell), "draft")),
+            ...(paintModeRef.current && hoverCell && !draftCellsRef.current.includes(hoverCell)
+              ? hexFeature(hoverCell, hexRing(hoverCell), "hover")
+              : []),
+          ];
+          source.setData({ type: "FeatureCollection" as const, features });
+          const visible =
+            paintModeRef.current && map.getZoom() >= PAINT_MIN_ZOOM ? "visible" : "none";
+          for (const id of ["zones-hex-draft-fill", "zones-hex-draft-line"]) {
+            if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visible);
+          }
+        };
+        syncPaintRef.current = syncPaint;
+
         instance.on("load", () => {
           if (cancelled) return;
           instance.addSource("zones", { type: "geojson", data: EMPTY_FC });
@@ -289,17 +389,61 @@ export function ZoneBaseMap({
               "circle-stroke-width": 1,
             },
           });
-          instance.on("click", "zones-fill", (e: MapLayerMouseEvent) => {
+
+          // Interactive H3 paint layer. Hidden until the Map Area tab is painting, so the view
+          // mode keeps the clean zone borders.
+          instance.addSource("zones-hex-draft", { type: "geojson", data: EMPTY_FC });
+          instance.addLayer({
+            id: "zones-hex-draft-fill",
+            type: "fill",
+            source: "zones-hex-draft",
+            layout: { visibility: "none" },
+            paint: {
+              "fill-color": HEX_STATE_MATCH as unknown as ExpressionSpecification,
+              "fill-opacity": [
+                "match",
+                ["get", "state"],
+                "draft",
+                0.28,
+                0.16,
+              ] as unknown as ExpressionSpecification,
+            },
+          });
+          instance.addLayer({
+            id: "zones-hex-draft-line",
+            type: "line",
+            source: "zones-hex-draft",
+            layout: { visibility: "none" },
+            paint: {
+              "line-color": HEX_STATE_MATCH as unknown as ExpressionSpecification,
+              "line-width": [
+                "match",
+                ["get", "state"],
+                "draft",
+                2,
+                1,
+              ] as unknown as ExpressionSpecification,
+            },
+          });
+
+          // View mode: clicking a zone's fill or its border selects the zone. Paint mode owns the
+          // click instead (the same click toggles the hex under the cursor).
+          const selectZone = (e: MapLayerMouseEvent) => {
+            if (paintModeRef.current) return;
             const id = e.features?.[0]?.properties?.["zoneId"];
             if (typeof id === "string") onSelectRef.current(id);
-          });
+          };
+          instance.on("click", "zones-fill", selectZone);
+          instance.on("click", "zones-line", selectZone);
           instance.on("mouseenter", "zones-fill", () => {
-            instance.getCanvas().style.cursor = "pointer";
+            if (!paintModeRef.current) instance.getCanvas().style.cursor = "pointer";
           });
           instance.on("mouseleave", "zones-fill", () => {
-            instance.getCanvas().style.cursor = "";
+            if (!paintModeRef.current) instance.getCanvas().style.cursor = "";
           });
+
           if (!metadataFailed && !fatalError) setStatus("ready");
+          onZoomChangeRef.current?.(instance.getZoom());
 
           if (boundaryGeojsonUrl) {
             fetch(boundaryGeojsonUrl)
@@ -324,6 +468,37 @@ export function ZoneBaseMap({
                 }
               });
           }
+        });
+
+        // The console header follows the live zoom, so it never claims a zoom the map isn't at.
+        instance.on("zoom", () => {
+          onZoomChangeRef.current?.(instance.getZoom());
+        });
+
+        instance.on("click", (e: MapMouseEvent) => {
+          if (!paintModeRef.current || !h3 || !map) return;
+          if (map.getZoom() < PAINT_MIN_ZOOM) return;
+          const cell = h3.latLngToCell(e.lngLat.lat, e.lngLat.lng, paintResolutionRef.current);
+          if (cell) onToggleCellRef.current?.(cell);
+        });
+
+        instance.on("mousemove", (e: MapMouseEvent) => {
+          if (!paintModeRef.current || !h3 || !map) return;
+          if (map.getZoom() < PAINT_MIN_ZOOM) return;
+          const cell = h3.latLngToCell(e.lngLat.lat, e.lngLat.lng, paintResolutionRef.current);
+          if (cell === hoverCell) return;
+          hoverCell = cell;
+          map.getCanvas().style.cursor = "crosshair";
+          syncPaint();
+        });
+
+        instance.on("mouseout", () => {
+          if (!paintModeRef.current) return;
+          if (hoverCell !== null) {
+            hoverCell = null;
+            syncPaint();
+          }
+          if (map) map.getCanvas().style.cursor = "";
         });
 
         instance.on("error", (e) => {
@@ -353,6 +528,7 @@ export function ZoneBaseMap({
 
     return () => {
       cancelled = true;
+      syncPaintRef.current = () => {};
       map?.remove();
       mapRef.current = null;
     };
@@ -391,6 +567,13 @@ export function ZoneBaseMap({
     }
   }, [selectedZoneId, overlay, status]);
 
+  // Paint state flows into the already-built map: toggling paint mode, adding/removing a hex or
+  // changing the resolution re-renders the draft hex source immediately.
+  useEffect(() => {
+    if (status !== "ready") return;
+    syncPaintRef.current();
+  }, [paintMode, draftCells, paintResolution, status]);
+
   return (
     <div className="relative h-[520px] w-full">
       <div ref={containerRef} className="h-full w-full" />
@@ -401,7 +584,8 @@ export function ZoneBaseMap({
       ) : null}
       {status === "error" ? (
         <div className="absolute inset-0 flex items-center justify-center bg-[#080d1a] px-6 text-center text-[12px] text-amber-300">
-          Base map unavailable ({message}). Check NEXT_PUBLIC_INDIA_PMTILES_URL and the R2 bucket CORS/range access.
+          Base map unavailable ({message}). Check NEXT_PUBLIC_INDIA_PMTILES_URL and the R2 bucket
+          CORS/range access.
         </div>
       ) : null}
       {boundaryWarning && status !== "error" ? (

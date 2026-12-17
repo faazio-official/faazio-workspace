@@ -1,6 +1,10 @@
 package geo
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/uber/h3-go/v4"
+)
 
 func TestGeoCellIsStableAndLocal(t *testing.T) {
 	// Hyderabad: same fix must always resolve to the same H3 zone cell.
@@ -70,6 +74,50 @@ func TestZoneBoundaryFromRealCells(t *testing.T) {
 	}
 	if got := ZoneBoundaryGeoJSON([]string{"not-a-cell"}); got != nil {
 		t.Fatalf("invalid zone cells produced a polygon: %v", got)
+	}
+}
+
+// TestZoneBoundaryMultiPolygonKeepsHolesAndIslands pins that the admin console gets the full
+// multipolygon: a ring of cells around an unpainted centre keeps its inner hole, and a
+// disjoint cluster stays a second polygon instead of being dropped.
+func TestZoneBoundaryMultiPolygonKeepsHolesAndIslands(t *testing.T) {
+	center := GeoCell(17.3850, 78.4867)
+	var c h3.Cell
+	if err := c.UnmarshalText([]byte(center)); err != nil {
+		t.Fatalf("parse cell %q: %v", center, err)
+	}
+	disk, err := h3.GridDisk(c, 1)
+	if err != nil {
+		t.Fatalf("GridDisk: %v", err)
+	}
+	donut := make([]string, 0, len(disk))
+	for _, cell := range disk {
+		if cell != c {
+			donut = append(donut, cell.String())
+		}
+	}
+	mp := ZoneBoundaryMultiPolygon(donut)
+	if len(mp) != 1 {
+		t.Fatalf("donut multipolygon has %d polygons, want 1", len(mp))
+	}
+	if len(mp[0]) != 2 {
+		t.Fatalf("donut polygon has %d loops, want outer ring + inner hole", len(mp[0]))
+	}
+	if got := ZoneBoundaryGeoJSON(donut); len(got) != 2 {
+		t.Fatalf("single-polygon view has %d loops, want 2", len(got))
+	}
+
+	island := ZoneBoundaryMultiPolygon([]string{center, GeoCell(13.0827, 80.2707)})
+	if len(island) != 2 {
+		t.Fatalf("two disjoint cells produced %d polygons, want 2 islands", len(island))
+	}
+
+	minLat, maxLat, minLng, maxLng, ok := MultiPolygonBounds(island)
+	if !ok || minLat >= maxLat || minLng >= maxLng {
+		t.Fatalf("island bounds = %v..%v, %v..%v ok=%v", minLat, maxLat, minLng, maxLng, ok)
+	}
+	if _, _, _, _, ok := MultiPolygonBounds(nil); ok {
+		t.Fatal("an empty multipolygon must report ok=false")
 	}
 }
 

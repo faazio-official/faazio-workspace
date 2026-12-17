@@ -1,8 +1,11 @@
 package delivery
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/faazio/server/gateway/internal/geo"
 	"github.com/uber/h3-go/v4"
 )
 
@@ -57,6 +60,76 @@ func TestZoneCentroidAndArea(t *testing.T) {
 	}
 	if _, _, area8, ok := zoneCentroidArea([]string{cell}, 8); !ok || area8 < 0.7 || area8 > 0.8 {
 		t.Fatalf("res-8 area = %f, want about 0.737", area8)
+	}
+}
+
+// TestApplyZoneGeometryKeepsEveryPolygon pins the admin console wire shape: a zone keeps its
+// backward-compatible outer ring in `polygon` and the full multipolygon (holes and islands) in
+// `multiPolygon`; a zone with no cells emits neither.
+func TestApplyZoneGeometryKeepsEveryPolygon(t *testing.T) {
+	near := testCell(t, 9.9252, 78.1198)
+	far := testCell(t, 13.0827, 80.2707)
+	z := AdminZone{ZoneID: "PY1", H3Cells: []string{near, far}}
+	applyZoneGeometry(&z)
+	if len(z.Polygon) < 3 {
+		t.Fatalf("outer ring has %d vertices, want at least 3", len(z.Polygon))
+	}
+	if len(z.MultiPolygon) != 2 {
+		t.Fatalf("multiPolygon has %d polygons, want 2 disjoint islands", len(z.MultiPolygon))
+	}
+	raw, err := json.Marshal(z)
+	if err != nil {
+		t.Fatalf("marshal zone: %v", err)
+	}
+	if !strings.Contains(string(raw), `"polygon"`) || !strings.Contains(string(raw), `"multiPolygon"`) {
+		t.Fatalf("zone JSON is missing polygon/multiPolygon: %s", raw)
+	}
+
+	empty := AdminZone{ZoneID: "TNC"}
+	applyZoneGeometry(&empty)
+	if empty.Polygon != nil || empty.MultiPolygon != nil {
+		t.Fatalf("a 0-cell zone invented geometry: %+v", empty)
+	}
+}
+
+// TestZoneBBoxFilterAndParse pins the optional ?bbox=minLng,minLat,maxLng,maxLat viewport
+// filter: a zone overlaps the box when its real H3 geometry does, a 0-cell zone falls back to
+// its district centroid, and a malformed bbox is rejected rather than ignored.
+func TestZoneBBoxFilterAndParse(t *testing.T) {
+	cell := testCell(t, 9.9252, 78.1198)
+	z := AdminZone{ZoneID: "PY1", H3Cells: []string{cell}}
+	mp := geo.ZoneBoundaryMultiPolygon(z.H3Cells)
+	if !zoneIntersectsBBox(&z, mp, []float64{77, 9, 80, 12}) {
+		t.Fatal("a zone around Karaikal must intersect the Karaikal viewport")
+	}
+	if zoneIntersectsBBox(&z, mp, []float64{68, 6, 72, 10}) {
+		t.Fatal("a Karaikal zone must not intersect a Gujarat viewport")
+	}
+
+	lat, lng := 9.9, 78.1
+	noCells := AdminZone{ZoneID: "TNC", Latitude: &lat, Longitude: &lng}
+	if !zoneIntersectsBBox(&noCells, nil, []float64{77, 9, 80, 12}) {
+		t.Fatal("a 0-cell zone must fall back to its district centroid")
+	}
+	if zoneIntersectsBBox(&noCells, nil, []float64{68, 6, 72, 8}) {
+		t.Fatal("a 0-cell zone outside the viewport must be filtered out")
+	}
+
+	if bbox, ok := parseZoneBBox(""); !ok || bbox != nil {
+		t.Fatalf("empty bbox = %v,%v want nil,true", bbox, ok)
+	}
+	if _, ok := parseZoneBBox("77,9,80"); ok {
+		t.Fatal("a 3-number bbox must be rejected")
+	}
+	if _, ok := parseZoneBBox("80,9,77,12"); ok {
+		t.Fatal("an inverted bbox must be rejected")
+	}
+	if _, ok := parseZoneBBox("77,9,east,12"); ok {
+		t.Fatal("a non-numeric bbox must be rejected")
+	}
+	bbox, ok := parseZoneBBox(" 77,9,80,12 ")
+	if !ok || len(bbox) != 4 || bbox[0] != 77 || bbox[1] != 9 || bbox[2] != 80 || bbox[3] != 12 {
+		t.Fatalf("bbox = %v,%v want [77 9 80 12],true", bbox, ok)
 	}
 }
 

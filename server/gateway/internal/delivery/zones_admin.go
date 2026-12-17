@@ -54,7 +54,9 @@ type AdminZone struct {
 	H3Cells                []string        `json:"h3Cells"`
 	H3CellCount            int             `json:"h3CellCount"`
 	/** Outer ring as [lat,lng] pairs — the map draws this without a second API call. */
-	Polygon                [][2]float64    `json:"polygon,omitempty"`
+	Polygon [][2]float64 `json:"polygon,omitempty"`
+	/** Full multipolygon as [polygon][loop][lat,lng] — inner holes and islands kept. */
+	MultiPolygon [][][][2]float64 `json:"multiPolygon,omitempty"`
 	LiveOrders             int             `json:"liveOrders"`
 	FreeRiders             int             `json:"freeRiders"`
 	CreatedAt              string          `json:"createdAt"`
@@ -76,6 +78,8 @@ type ZoneAgg struct {
 	LiveOrders   int    `json:"liveOrders"`
 }
 
+// adminZoneScope reads the district/state filter. A Super Admin sees every district and
+// narrows with ?districtCode=&stateCode=; a District Admin is pinned to their own scope.
 func (h *Handler) adminZoneScope(r *http.Request) (district, state string, all bool) {
 	if auth.Role(r.Context()) == auth.RoleSuperAdmin {
 		return strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("districtCode"))),
@@ -84,8 +88,34 @@ func (h *Handler) adminZoneScope(r *http.Request) (district, state string, all b
 	return auth.DistrictCode(r.Context()), auth.StateCode(r.Context()), false
 }
 
+// parseZoneBBox parses the optional ?bbox=minLng,minLat,maxLng,maxLat viewport filter. An
+// empty value means "no filter" (nil); a malformed value is an error, never silently ignored.
+func parseZoneBBox(raw string) ([]float64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, true
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) != 4 {
+		return nil, false
+	}
+	out := make([]float64, 0, 4)
+	for _, p := range parts {
+		v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+		if err != nil || math.IsNaN(v) {
+			return nil, false
+		}
+		out = append(out, v)
+	}
+	if out[0] > out[2] || out[1] > out[3] {
+		return nil, false
+	}
+	return out, true
+}
+
 // adminZones handles GET /admin/zones. The response is zoom-adaptive: z4–z8 returns district
 // aggregates, z9–z11 returns zones with their outer polygon rings, z11+ returns raw H3 cells.
+// ?bbox=minLng,minLat,maxLng,maxLat narrows the list to the zones overlapping the viewport.
 func (h *Handler) adminZones(w http.ResponseWriter, r *http.Request) {
 	district, state, all := h.adminZoneScope(r)
 	zoom, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("zoom")))
@@ -96,7 +126,12 @@ func (h *Handler) adminZones(w http.ResponseWriter, r *http.Request) {
 	if all && auth.Role(r.Context()) != auth.RoleSuperAdmin {
 		district, state = auth.DistrictCode(r.Context()), auth.StateCode(r.Context())
 	}
-	zones, err := h.repo.AdminZones(r.Context(), district, state, zoom)
+	bbox, ok := parseZoneBBox(r.URL.Query().Get("bbox"))
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "bbox must be minLng,minLat,maxLng,maxLat")
+		return
+	}
+	zones, err := h.repo.AdminZones(r.Context(), district, state, zoom, bbox)
 	if err != nil {
 		h.writeErr(w, err)
 		return
@@ -711,6 +746,37 @@ func zoneCentroidArea(cells []string, resolution int) (lat, lng, area float64, o
 	return sumLat / float64(count), sumLng / float64(count), math.Round(float64(len(cells))*areaPerCell*100) / 100, true
 }
 
+// applyZoneGeometry fills the zone's Polygon (the largest polygon's outer ring, kept for the
+// existing wire contract) and its MultiPolygon (every polygon ring, inner holes and disjoint
+// islands included) from the zone's H3 cells. A zone with no cells keeps both omitted, never
+// an invented shape.
+func applyZoneGeometry(z *AdminZone) {
+	mp := geo.ZoneBoundaryMultiPolygon(z.H3Cells)
+	if len(mp) == 0 {
+		return
+	}
+	z.MultiPolygon = mp
+	if len(mp[0]) > 0 {
+		z.Polygon = mp[0][0]
+	}
+}
+
+// zoneIntersectsBBox reports whether a zone's real H3 multipolygon overlaps the requested
+// bbox [minLng, minLat, maxLng, maxLat]. A zone with no cells falls back to its district
+// centroid; a zone with neither is kept rather than silently dropped from the console.
+func zoneIntersectsBBox(z *AdminZone, mp [][][][2]float64, bbox []float64) bool {
+	minLatZ, maxLatZ, minLngZ, maxLngZ, ok := geo.MultiPolygonBounds(mp)
+	if !ok {
+		if z.Latitude == nil || z.Longitude == nil {
+			return true
+		}
+		minLatZ, maxLatZ = *z.Latitude, *z.Latitude
+		minLngZ, maxLngZ = *z.Longitude, *z.Longitude
+	}
+	return maxLatZ >= bbox[1] && minLatZ <= bbox[3] &&
+		maxLngZ >= bbox[0] && minLngZ <= bbox[2]
+}
+
 // ------------------------------------------------------------------ repo methods
 
 const zoneColumns = `z.zone_id, z.zone_code, z.zone_name, z.district_code, dm.district_name,
@@ -780,7 +846,11 @@ func (r *Repo) loadZoneCells(ctx context.Context, zoneID string, fallback []stri
 	return out
 }
 
-func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int) ([]AdminZone, error) {
+// AdminZones lists the zones in scope. bbox, when non-nil ([minLng, minLat, maxLng, maxLat]),
+// keeps only the zones whose real H3 geometry overlaps the operator's viewport, so panning a
+// large console stays fast. The zone geometry is computed once per zone and reused for both
+// the filter and the response.
+func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int, bbox []float64) ([]AdminZone, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
@@ -807,17 +877,18 @@ func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int)
 		if len(z.H3Cells) == 0 {
 			z.H3Cells = r.loadZoneArray(ctx, z.ZoneID)
 		}
+		mp := geo.ZoneBoundaryMultiPolygon(z.H3Cells)
+		if len(bbox) == 4 && !zoneIntersectsBBox(&z, mp, bbox) {
+			continue
+		}
 		z.H3CellCount = len(z.H3Cells)
 		if zoom <= 8 {
 			z.H3Cells = nil
-		} else if zoom >= 12 {
-			// raw cells are already the payload.
-		} else {
-			// z9–z11: keep cells; the client draws the outer polygon from them.
 		}
-		if zoom >= 9 {
-			if loops := geo.ZoneBoundaryGeoJSON(z.H3Cells); len(loops) > 0 {
-				z.Polygon = loops[0]
+		if zoom >= 9 && len(mp) > 0 {
+			z.MultiPolygon = mp
+			if len(mp[0]) > 0 {
+				z.Polygon = mp[0][0]
 			}
 		}
 		if z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID); z.LiveOrders < 0 {
@@ -856,9 +927,7 @@ func (r *Repo) AdminZoneByID(ctx context.Context, zoneID string) (AdminZone, err
 		z.H3Cells = r.loadZoneArray(ctx, z.ZoneID)
 	}
 	z.H3CellCount = len(z.H3Cells)
-	if loops := geo.ZoneBoundaryGeoJSON(z.H3Cells); len(loops) > 0 {
-		z.Polygon = loops[0]
-	}
+	applyZoneGeometry(&z)
 	z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID)
 	z.FreeRiders = r.zoneFreeRiders(ctx, z.ZoneID)
 	return z, nil
