@@ -10,6 +10,18 @@ const env = {
   privacyUrl: process.env["NEXT_PUBLIC_PRIVACY_URL"]?.trim() ?? "",
 };
 
+/** Firebase Web project for phone OTP + Cloud Messaging web push (see .env.example). */
+const firebase = {
+  apiKey: process.env["NEXT_PUBLIC_FIREBASE_API_KEY"] ?? "",
+  authDomain: process.env["NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN"] ?? "",
+  projectId: process.env["NEXT_PUBLIC_FIREBASE_PROJECT_ID"] ?? "",
+  appId: process.env["NEXT_PUBLIC_FIREBASE_APP_ID"] ?? "",
+  /** Cloud Messaging Web Push certificate key (Firebase Console → Cloud Messaging → Web Push). */
+  vapidKey: process.env["NEXT_PUBLIC_FIREBASE_VAPID_KEY"] ?? "",
+  /** Optional — reCAPTCHA Enterprise site key (only when Enterprise is enabled on the project). */
+  recaptchaSiteKey: process.env["NEXT_PUBLIC_FIREBASE_RECAPTCHA_SITE_KEY"] ?? "",
+} as const;
+
 /** Landing-page legal pages, used when the matching NEXT_PUBLIC_* URL is not set. */
 const DEFAULT_TERMS_URL = "https://faazio.com/terms";
 const DEFAULT_PRIVACY_URL = "https://faazio.com/privacy";
@@ -29,6 +41,8 @@ export const config = {
   termsUrl: env.termsUrl || DEFAULT_TERMS_URL,
   /** Privacy Policy URL, defaulting to the landing page when unset. */
   privacyUrl: env.privacyUrl || DEFAULT_PRIVACY_URL,
+  /** Firebase Web project (phone OTP + web push). */
+  firebase,
 } as const;
 
 /** True when the portal is wired to the live gateway. */

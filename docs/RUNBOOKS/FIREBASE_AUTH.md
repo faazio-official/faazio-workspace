@@ -143,7 +143,12 @@ The **seller partner app** does not use Firebase Auth (the portal owns its sessi
 the native Firebase app for FCM on Android: register `com.faazio.sellerpartner`, store its
 `google-services.json` as the `GOOGLE_SERVICES_SELLER_JSON` CI secret, and grant the notification
 permission. The FCM token is injected into the portal WebView, which registers it via
-`POST /api/gateway/notifications/register`. (The seller app has no iOS release, so no iOS plist is
+`POST /api/gateway/notifications/register` tagged `platform: "android_shell"` (migration `0244`). The portal asks for the OS permission only from the alert banner/header click (never on mount), keeps
+a 3-state Active/Off/Blocked control, and opens the Android App notification settings / browser
+site-permission guide when the OS previously denied it; returning from Settings re-checks and syncs
+the token automatically. Browser consoles register the FCM Web token as `platform: "web"` using
+`NEXT_PUBLIC_FIREBASE_VAPID_KEY` (Firebase Console → Cloud Messaging → Web Push certificates) and
+the portal-served `/firebase-messaging-sw.js`. (The seller app has no iOS release, so no iOS plist is
 needed.)
 
 The **customer app** uses the same Firebase project for FCM. `services/customerPush.ts` requests

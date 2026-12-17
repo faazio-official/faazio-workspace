@@ -30,9 +30,14 @@ escalation owns that case.
    district; `SUPER_ADMIN` sees every district.
 2. The bell shows an amber banner with up to five alerts, each linking to
    `/admin/super/orders?order=<customerOrderId>`.
-3. Each new alert raises one browser notification (permission requested on first render) and starts
-   an 8 s chime loop. Browser audio needs a user gesture, so the chime only sounds after the admin
-   has clicked once in the page.
+3. Each new alert raises one browser notification (permission is only asked from the header's
+   alert control click — never on mount, and a blocked permission opens the browser-specific unblock
+   dialog instead of a dead-end label) and starts an 8 s chime loop. Browser audio needs a user
+   gesture, so the chime only sounds after the admin has clicked once in the page. The top strip also
+   shows **Turn on Order & Review Alerts** (default) or **Unblock Alerts** (denied) with a 24-hour
+   dismiss cooldown; the header control keeps an always-visible Active / Off / Blocked dot. A live
+   Permissions API + focus/visibility listener clears the banner and registers the FCM token the
+   moment an existing admin flips the permission back to Allow, without a reload.
 4. **Acknowledge** (check button) posts `POST /admin/alerts/{alertId}/ack`, stamping `acked_at` /
    `acked_by` and dropping the row from the open feed. A failed ack keeps the row on the server and
    it returns on the next poll.

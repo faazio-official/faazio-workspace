@@ -2125,6 +2125,12 @@ func (h *Handler) notifyStatus(ctx context.Context, sellerID, status, reason str
 		return
 	}
 	data := map[string]any{"status": status, "sellerId": sellerID}
+	switch status {
+	case "ACTIVE":
+		data["url"] = "/seller/orders"
+	case "REJECTED", "SUSPENDED":
+		data["url"] = "/seller/stores"
+	}
 	// The applicant's own auth identity gets the durable inbox row.
 	if userID, err := h.repo.UserID(ctx, sellerID); err == nil && userID != "" {
 		_ = h.notifier.Enqueue(ctx, userID, "SELLER_"+status, title, body, data)
@@ -3573,6 +3579,7 @@ func (h *Handler) requestDocument(w http.ResponseWriter, r *http.Request) {
 		"docType":   docType,
 		"requestId": created.RequestID,
 		"sellerId":  s.SellerID,
+		"url":       "/seller/setup",
 	}
 	delivery := "queued_unclaimed"
 	userID, uerr := h.repo.UserID(r.Context(), s.SellerID)

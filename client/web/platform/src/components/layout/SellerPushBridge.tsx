@@ -1,40 +1,27 @@
 "use client";
-import { useEffect, useState } from "react";
-import { remote } from "@/lib/api/http";
-import { remoteConfigured } from "@/lib/config";
+import { useEffect } from "react";
 import { useSession } from "@/lib/hooks/useSession";
-
-declare global {
-  interface Window {
-    /** Injected by the native seller WebView shell after FCM registration. */
-    __faazioPushToken?: string;
-    __faazioPushPlatform?: "android" | "ios" | "web";
-  }
-}
+import { registerShellPushDevice } from "@/lib/notifications/alertManager";
 
 /**
- * Bridges the native seller app's FCM token into the portal session. The native shell owns
- * Firebase (the WebView cannot receive FCM); the portal registers the token through the
- * authenticated same-origin gateway proxy, so no native portal token is ever needed.
+ * Bridges the native Android seller shell's FCM token into the portal session. The native shell owns
+ * Firebase (the WebView cannot receive FCM) and injects `window.__faazioPushToken`; this component
+ * registers that token through the authenticated same-origin gateway proxy tagged
+ * `platform: "android_shell"`. Permission checks/asks live in `useAlertPermissionStore` through the
+ * `window.FaazioShell` bridge, so a signed-in shell only registers once the seller granted alerts.
  */
 export function SellerPushBridge() {
   const session = useSession();
-  const [token, setToken] = useState<string | null>(null);
 
   useEffect(() => {
-    const read = () => setToken(window.__faazioPushToken ?? null);
-    read();
-    window.addEventListener("faazio-push-token", read);
-    return () => window.removeEventListener("faazio-push-token", read);
-  }, []);
-
-  useEffect(() => {
-    if (!session || !token || !remoteConfigured()) return;
-    const platform = window.__faazioPushPlatform ?? "android";
-    void remote
-      .post("/notifications/register", { token, platform })
-      .catch(() => undefined);
-  }, [session, token]);
+    if (!session) return;
+    const register = () => {
+      void registerShellPushDevice();
+    };
+    register();
+    window.addEventListener("faazio-push-token", register);
+    return () => window.removeEventListener("faazio-push-token", register);
+  }, [session]);
 
   return null;
 }

@@ -21,6 +21,7 @@ class MainApplication : Application(), ReactApplication {
           // Packages that cannot be autolinked yet can be added manually here.
           add(FaazioGeocoderPackage())
           add(IncomingCallPackage())
+          add(NotificationSettingsPackage())
           add(SplashPackage())
           // The preview flavor is the rider app with an in-memory gateway: it needs the same
           // background-tracking/call modules as the live rider build.

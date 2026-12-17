@@ -2049,6 +2049,7 @@ func (h *Handler) notifyDishSubmitted(r *http.Request, m SellerMenu) {
 			"storeId":  m.VenueID,
 			"status":   m.Status,
 			"deepLink": "/admin/super/menus?dishId=" + m.DishID,
+			"url":      "/admin/super/menus?dishId=" + m.DishID,
 		})
 }
 
@@ -2086,6 +2087,7 @@ func (h *Handler) notifyDishModeration(r *http.Request, m SellerMenu, status, re
 			"venueId":  m.VenueID,
 			"status":   status,
 			"deepLink": "/seller/menus",
+			"url":      "/seller/menus",
 		}); err != nil {
 		// The status write already persisted, so this stays a warning — but a silent failure here
 		// means the seller never learns about the review decision.

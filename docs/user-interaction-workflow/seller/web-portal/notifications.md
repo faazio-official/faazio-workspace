@@ -35,6 +35,29 @@ save persists the correction through `PUT /seller/products/{id}`, which also enq
 `PRODUCT_RESUBMITTED` to every super admin (a create enqueues `PRODUCT_SUBMITTED`), so the review
 inbox matches the queue without polling.
 
+## Alert permission + FCM recovery
+
+`src/lib/notifications/alertManager.ts` owns the 3-state permission (`default` / `denied` /
+`granted`), the on-demand FCM Web SDK token (`getToken` + `/firebase-messaging-sw.js` served with
+the project config in its registration query string), and the live recovery listeners:
+
+- **`default`:** no prompt on mount; the top strip shows **Turn on Order & Review Alerts** and the
+  header bell/dropdown shows **Alerts off**. Clicking calls `Notification.requestPermission()`
+  strictly inside the handler, then registers the web FCM token (`platform: "web"`).
+- **`denied`:** the top strip shows **Unblock Alerts**, opening a dialog with the exact
+  Chrome/Edge/Brave/Safari/Firefox two-step instructions and **Check Again**. A `Permissions` API
+  `change` listener plus window `focus` / `visibilitychange` re-check flips the banner off and
+  registers the FCM token automatically when the admin allows the site — no reload.
+- **`granted`:** silently ensures `/firebase-messaging-sw.js`, re-registers the token on sign-in and
+  periodically, shows foreground FCM pushes as an in-app toast + chime, and lets the service worker
+  show background pushes and click-route `data.deepLink` / `data.url` / `data.orderId`. The header
+  bell keeps a compact Active / Off / Blocked dot at all times.
+- **Android Seller WebView shell:** `window.FaazioShell` (injected by `SellerWebViewScreen`) is
+  detected before `window.Notification`; check/ask/settings/token delegate to the native
+  `readNotificationPermission` / `requestOrOpenNotificationSettings` / `getFcmToken` bridge, and the
+  native FCM token registers as `platform: "android_shell"`. Returning from Android App notification
+  settings re-checks the permission and syncs the token on `AppState → active`.
+
 ## Super admin review inbox
 
 `/admin/super/notifications` reads the same `GET /notifications` feed for the signed-in admin

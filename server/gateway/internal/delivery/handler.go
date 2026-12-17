@@ -1161,7 +1161,11 @@ func (h *Handler) notifySellerSLARisk(ctx context.Context, storeID, customerOrde
 	_ = h.notifier.EnqueueSeller(ctx, []string{storeID}, "SELLER_SLA_BREACH",
 		"Delivery SLA at risk",
 		fmt.Sprintf("A delivery for order %s is projected to take about %d minutes.", customerOrderID, minutes),
-		map[string]any{"orderId": customerOrderID})
+		map[string]any{
+			"orderId": customerOrderID,
+			"kind":    "SELLER_SLA_BREACH",
+			"url":     "/seller/orders/" + customerOrderID,
+		})
 }
 
 // notifyCustomerOTP enqueues the handover OTP to the customer's durable notification inbox so the

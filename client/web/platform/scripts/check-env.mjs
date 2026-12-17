@@ -98,6 +98,19 @@ if (!hasLocal && /^https:\/\//.test(gateway) && !strict) {
     "No .env.local — copy .env.example to .env.local and use http://localhost:8080 for local dev; keep https://api.faazio.com for prod preview only (and redeploy after changing it).",
   );
 }
+// Web push is optional (the browser Notification API still carries in-app alerts), but a
+// configured Firebase project without a Web Push certificate key can never register an FCM web
+// token. Warn instead of blocking: the portal keeps loading, the banner still explains the toggle.
+const firebaseConfigured = Boolean(
+  (env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "").trim() &&
+    (env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "").trim() &&
+    (env.NEXT_PUBLIC_FIREBASE_APP_ID ?? "").trim(),
+);
+if (firebaseConfigured && !(env.NEXT_PUBLIC_FIREBASE_VAPID_KEY ?? "").trim()) {
+  warnings.push(
+    "NEXT_PUBLIC_FIREBASE_VAPID_KEY is unset — browser/portal FCM token registration is disabled. Create a Web Push certificate in Firebase Console → Cloud Messaging and add its public key to the portal build.",
+  );
+}
 
 if (blockers.length > 0 || warnings.length > 0) {
   console.error(`[portal env] ${blockers.length > 0 ? (strict ? "BUILD BLOCKED" : "error") : "warning"}:`);

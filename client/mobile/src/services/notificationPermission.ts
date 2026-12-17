@@ -1,4 +1,4 @@
-import { Linking, PermissionsAndroid, Platform } from 'react-native';
+import { Linking, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import {
   AuthorizationStatus,
   getMessaging,
@@ -37,9 +37,18 @@ function hasAndroidRuntimePermission(): boolean {
 export async function readNotificationPermission(): Promise<NotificationPermissionState> {
   try {
     if (hasAndroidRuntimePermission()) {
-      return (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS))
-        ? 'granted'
-        : 'undetermined';
+      const granted = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+      );
+      if (!granted) return 'undetermined';
+    }
+    if (Platform.OS === 'android') {
+      const bridge = notificationSettingsBridge();
+      if (bridge?.areNotificationsEnabled) {
+        const enabled = await bridge.areNotificationsEnabled().catch(() => true);
+        if (!enabled) return 'denied';
+      }
+      if (hasAndroidRuntimePermission()) return 'granted';
     }
     const status = await hasPermission(getMessaging());
     if (isGranted(status)) return 'granted';
@@ -66,9 +75,24 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
+interface NotificationSettingsBridge {
+  openNotificationSettings?: () => Promise<boolean>;
+  areNotificationsEnabled?: () => Promise<boolean>;
+}
+
+function notificationSettingsBridge(): NotificationSettingsBridge | undefined {
+  if (Platform.OS !== 'android') return undefined;
+  return NativeModules.NotificationSettingsModule as NotificationSettingsBridge | undefined;
+}
+
 /** This app's OS notification settings — the only way back from a denial. */
 export async function openNotificationSettings(): Promise<void> {
   try {
+    const bridge = notificationSettingsBridge();
+    if (bridge?.openNotificationSettings) {
+      await bridge.openNotificationSettings();
+      return;
+    }
     await Linking.openSettings();
   } catch {
     // No settings surface on this device; the in-app inbox still carries every alert.

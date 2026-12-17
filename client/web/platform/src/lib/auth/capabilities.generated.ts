@@ -150,6 +150,13 @@ export const CAPABILITIES = [
     "risk": "normal"
   },
   {
+    "key": "customers.read",
+    "label": "View customers",
+    "description": "View the customer directory in scope.",
+    "scope": "district",
+    "risk": "normal"
+  },
+  {
     "key": "delivery.read",
     "label": "View delivery",
     "description": "View rider dispatch and delivery operations.",
@@ -535,6 +542,7 @@ export const ROLE_BASELINE = {
     "coverage.manage",
     "orders.read",
     "orders.manage",
+    "customers.read",
     "delivery.read",
     "delivery.dispatch",
     "riders.read",
@@ -595,6 +603,7 @@ export const ROLE_BASELINE = {
     "coverage.read",
     "orders.read",
     "orders.manage",
+    "customers.read",
     "delivery.read",
     "delivery.dispatch",
     "riders.read",
@@ -633,6 +642,7 @@ export const ROLE_BASELINE = {
   ],
   "DISTRICT_ADMIN": [
     "orders.read",
+    "customers.read",
     "delivery.read",
     "delivery.dispatch",
     "riders.read",
@@ -657,6 +667,7 @@ export const ROLE_BASELINE = {
   "DISTRICT_SUB_ADMIN": [],
   "JILLA_ADMIN": [
     "orders.read",
+    "customers.read",
     "delivery.read",
     "delivery.dispatch",
     "riders.read",
@@ -684,6 +695,7 @@ export const ROLE_BASELINE = {
   "JILLA_SUB_ADMIN": [],
   "ZONAL_ADMIN": [
     "orders.read",
+    "customers.read",
     "delivery.read",
     "riders.read",
     "sellers.read",

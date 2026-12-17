@@ -632,7 +632,11 @@ func (h *Handler) notifySellerNewOrder(r *http.Request, order Order) {
 	}
 	_ = h.notifier.EnqueueSeller(r.Context(), order.VendorStoreIDs, "SELLER_ORDER_NEW",
 		"New order", "Order "+order.OrderNumber+" is waiting for your decision.",
-		map[string]any{"orderId": order.ID, "kind": "SELLER_ORDER_NEW"})
+		map[string]any{
+			"orderId": order.ID,
+			"kind":    "SELLER_ORDER_NEW",
+			"url":     "/seller/orders/" + order.ID,
+		})
 }
 
 // validateCoupon is the authoritative coupon preview: it rules a code valid/invalid for the given

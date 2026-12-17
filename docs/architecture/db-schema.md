@@ -1773,6 +1773,13 @@ ALTER TABLE notifications.push_tokens DROP CONSTRAINT push_tokens_pkey;
 ALTER TABLE notifications.push_tokens ADD CONSTRAINT push_tokens_pkey PRIMARY KEY (user_id, token_kind);
 CREATE INDEX push_tokens_token_idx ON notifications.push_tokens (token);
 
+-- 0244: the seller Android/iOS WebView shell registers its native FCM token through the portal
+-- proxy tagged `android_shell` (or `ios_shell`), so the platform check accepts both shell labels
+-- alongside the browser/web token platforms.
+ALTER TABLE notifications.push_tokens DROP CONSTRAINT IF EXISTS push_tokens_platform_check;
+ALTER TABLE notifications.push_tokens ADD CONSTRAINT push_tokens_platform_check
+  CHECK (platform IN ('ios','android','web','android_shell','ios_shell'));
+
 -- W24b: admin moderation is a HIDDEN flag (never a hard DELETE; vendor_summary is trigger-owned).
 ALTER TABLE reviews.vendor_reviews ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false;
 ```

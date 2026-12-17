@@ -18,7 +18,7 @@ import type { WebViewNavigation, WebViewProps } from 'react-native-webview';
 import { WEB_PORTAL_URL } from '@/lib/config';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import { OfflinePage } from '@/components/shared/OfflinePage';
-import { getSellerPushToken, startSellerOrderAlarm, startSellerPush, stopSellerOrderAlarm } from '@/services/sellerPush';
+import { getSellerPushToken, loadSellerPushTokenIfGranted, readSellerNotificationStatus, requestOrOpenSellerNotificationSettings, startSellerOrderAlarm, startSellerPush, stopSellerOrderAlarm } from '@/services/sellerPush';
 import { buildDeviceMeta, deviceContextScript, loadDeviceId, type DeviceMeta } from '@/features/seller-partner/deviceMeta';
 import { SELLER_LAST_VENDOR_KEY } from '@/features/seller-onboarding/sellerDraft';
 import { ms, vs } from '@/utils/responsive';
@@ -137,6 +137,38 @@ const AUTH_RESOLVED_EVENT = 'faazio:auth-resolved';
 // that first paint flashes the login page; instead we wait for the seller route and fall back after
 // this bound so a genuinely signed-out seller is not pinned on the splash.
 const PORTAL_AUTH_RESOLVE_TIMEOUT_MS = 5000;
+
+// The portal's notification manager detects this shell first and delegates every permission
+// check / ask / token read here instead of touching the WebView's unsupported `window.Notification`.
+// Requests are request/response over the existing postMessage bridge: the native side answers with
+// a `faazio-shell-response` CustomEvent carrying the same requestId.
+const SHELL_BRIDGE_SCRIPT = `(function(){
+  var pending={},seq=0;
+  function call(type,payload){
+    return new Promise(function(resolve){
+      var requestId='shell-'+(++seq)+'-'+Date.now();
+      pending[requestId]=resolve;
+      try{
+        window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({type:type,requestId:requestId},payload||{})));
+      }catch(e){ delete pending[requestId]; resolve(null); return; }
+      setTimeout(function(){ if(pending[requestId]){ delete pending[requestId]; resolve(null); } },10000);
+    });
+  }
+  window.addEventListener('faazio-shell-response',function(event){
+    var detail=event&&event.detail; if(!detail||!detail.requestId) return;
+    var resolve=pending[detail.requestId]; if(!resolve) return;
+    delete pending[detail.requestId]; resolve(detail.value);
+  });
+  window.FaazioShell={
+    isSellerShell:function(){ return true; },
+    getNotificationStatus:function(){ return call('faazio:shell-notification-status',{}); },
+    requestOrOpenNotificationSettings:function(){ return call('faazio:shell-notification-request',{}); },
+    getFcmToken:function(){
+      if(window.__faazioPushToken) return Promise.resolve(window.__faazioPushToken);
+      return call('faazio:shell-fcm-token',{});
+    }
+  };
+})();`;
 
 function portalOrigin(): { protocol: string; host: string } | null {
   if (!portalBase) return null;
@@ -278,7 +310,7 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
       `window.__faazio=Object.assign({},window.__faazio,{app:'seller',platform:${
         Platform.OS === 'ios' ? "'ios'" : "'android'"
       },webview:true${vendor}});true;`;
-    return deviceMeta ? identity + deviceContextScript(deviceMeta) : identity;
+    return SHELL_BRIDGE_SCRIPT + identity + (deviceMeta ? deviceContextScript(deviceMeta) : '');
   }, [vendorId, deviceMeta]);
 
   const inject = useCallback((script: string) => {
@@ -298,8 +330,20 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
       if (!token) return;
       inject(
         `window.__faazioPushToken=${JSON.stringify(token)};` +
-          `window.__faazioPushPlatform=${JSON.stringify(Platform.OS === 'ios' ? 'ios' : 'android')};` +
+          `window.__faazioPushPlatform=${JSON.stringify(Platform.OS === 'ios' ? 'ios' : 'android_shell')};` +
           "window.dispatchEvent(new Event('faazio-push-token'));",
+      );
+    },
+    [inject],
+  );
+
+  const injectShellResponse = useCallback(
+    (requestId: string, value: unknown) => {
+      if (!requestId) return;
+      inject(
+        `window.dispatchEvent(new CustomEvent('faazio-shell-response',{detail:{requestId:${JSON.stringify(
+          requestId,
+        )},value:${JSON.stringify(value ?? null)}}}));`,
       );
     },
     [inject],
@@ -341,8 +385,27 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         else startSellerOrderAlarm();
         return;
       }
-      if (message['type'] !== 'faazio:permission') return;
       const requestId = typeof message['requestId'] === 'string' ? message['requestId'] : '';
+      if (message['type'] === 'faazio:shell-notification-status') {
+        void readSellerNotificationStatus().then((status) => injectShellResponse(requestId, status));
+        return;
+      }
+      if (message['type'] === 'faazio:shell-notification-request') {
+        void requestOrOpenSellerNotificationSettings().then((status) => {
+          injectShellResponse(requestId, status);
+          if (status === 'granted') {
+            void loadSellerPushTokenIfGranted().then((token) => {
+              if (token) injectToken(token);
+            });
+          }
+        });
+        return;
+      }
+      if (message['type'] === 'faazio:shell-fcm-token') {
+        void loadSellerPushTokenIfGranted().then((token) => injectShellResponse(requestId, token));
+        return;
+      }
+      if (message['type'] !== 'faazio:permission') return;
       const kind = message['kind'];
       if (!requestId || !isPermissionKind(kind)) return;
       void requestNativePermission(requestId, kind)
@@ -367,12 +430,11 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
           );
         });
     },
-    [announceAuthResolved, inject],
+    [announceAuthResolved, inject, injectShellResponse, injectToken],
   );
 
   const openOrder = useCallback(
-    (orderId: string | null, storeId?: string | null) => {
-      if (!orderId) return;
+    (orderId: string | null, storeId?: string | null, url?: string | null) => {
       // When the push carries the order's vendor, remember it natively AND set the portal's vendor
       // context before landing (window.__faazio.vendorId) so the console opens scoped to the shop.
       if (storeId) {
@@ -380,7 +442,27 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         AsyncStorage.setItem(LAST_VENDOR_KEY, storeId).catch(() => undefined);
         inject(`window.__faazio=Object.assign({},window.__faazio,{vendorId:${JSON.stringify(storeId)}});true;`);
       }
-      const target = `${portalBase}/seller/orders/${encodeURIComponent(orderId)}`;
+      // The gateway notification payload may carry a direct portal deep link (data.url/deepLink).
+      // Only same-portal URLs route in the WebView; a foreign link opens externally.
+      let target = '';
+      const raw = (url ?? '').trim();
+      if (raw) {
+        if (raw.startsWith('/')) {
+          target = `${portalBase}${raw}`;
+        } else if (/^https?:\/\//i.test(raw)) {
+          if (isPortalUrl(raw)) target = raw;
+          else {
+            openExternal(raw);
+            return;
+          }
+        } else {
+          target = `${portalBase}/${raw.replace(/^\/+/, '')}`;
+        }
+      }
+      if (!target) {
+        if (!orderId) return;
+        target = `${portalBase}/seller/orders/${encodeURIComponent(orderId)}`;
+      }
       if (webviewRef.current && loaded.current) {
         inject(`window.location.assign(${JSON.stringify(target)});`);
       } else {
@@ -442,12 +524,29 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
   // A React Native WebView often never fires `visibilitychange` when the phone app is backgrounded,
   // so the portal would keep serving data from before the phone slept. Nudge its freshness bus on
   // every return to the foreground (the portal exposes `window.__faazioResume` in Providers).
+  // Returning from Android App notification settings: re-check the permission and, when it is now
+  // granted, inject the FCM token so the portal registers this device without a reload. The
+  // `faazio-shell-resume` event tells the portal's alert manager to re-read its 3-state UI.
+  const resyncShellNotificationState = useCallback(() => {
+    inject("window.dispatchEvent(new Event('faazio-shell-resume'));");
+    void readSellerNotificationStatus().then((status) => {
+      if (status === 'granted') {
+        void loadSellerPushTokenIfGranted().then((token) => {
+          if (token) injectToken(token);
+        });
+      }
+    });
+  }, [inject, injectToken]);
+
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') inject('window.__faazioResume && window.__faazioResume();');
+      if (state === 'active') {
+        inject('window.__faazioResume && window.__faazioResume();');
+        resyncShellNotificationState();
+      }
     });
     return () => subscription.remove();
-  }, [inject]);
+  }, [inject, resyncShellNotificationState]);
 
   const onNavigationChange = useCallback(
     (nav: WebViewNavigation) => {

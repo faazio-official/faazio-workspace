@@ -4,6 +4,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AdminAlertBell } from "@/components/admin/AdminAlertBell";
 import { DesktopAlertsToggle } from "@/components/admin/DesktopAlertsToggle";
+import { AlertPermissionBanner } from "@/components/notifications/AlertPermissionBanner";
+import { AlertStatusDot } from "@/components/notifications/AlertStatusDot";
+import { NotificationPushBridge } from "@/components/notifications/NotificationPushBridge";
 import {
   ArrowLeft,
   Bell,
@@ -120,6 +123,7 @@ export function AdminShell({
       }
     >
       <div className="flex min-h-screen bg-background lg:h-screen lg:overflow-hidden">
+        <NotificationPushBridge scope="admin" />
         <aside
           className={cn(
             "hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex",
@@ -243,6 +247,7 @@ export function AdminShell({
                 }
               >
                 <Bell className="size-4" />
+                <AlertStatusDot />
                 {unreadAlerts > 0 ? (
                   <span className="num absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-4 text-destructive-foreground">
                     {unreadAlerts > 99 ? "99+" : unreadAlerts}
@@ -277,6 +282,7 @@ export function AdminShell({
             </div>
           </header>
           <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 lg:min-h-0 lg:overflow-y-auto lg:px-6">
+            <AlertPermissionBanner className="mx-0" />
             <AdminAlertBell />
             {deniedItem ? (
               <NoAccess

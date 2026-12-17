@@ -14,6 +14,7 @@ import {
   writeAwaited,
 } from "@/lib/api/http";
 import { clearLiveCache } from "@/lib/api/live";
+import { resetAlertRegistration } from "@/lib/notifications/alertManager";
 import { mutate as mutateSWRCache } from "swr";
 import { toast } from "sonner";
 import {
@@ -334,6 +335,7 @@ export async function signOut(): Promise<SignOutResult> {
   // Drop this device's push token first: otherwise the next seller login on the same phone
   // would inherit the previous session's order notifications.
   await remote.delete("/notifications/register").catch(() => undefined);
+  resetAlertRegistration();
   const nextSlot = await logoutPortal();
   cancelProactiveRefresh();
   // Both caches are scoped to the account that just left.
@@ -370,6 +372,7 @@ export async function signOut(): Promise<SignOutResult> {
 /** Sign out every saved account and forget the saved cards. */
 export async function signOutAll(): Promise<void> {
   await remote.delete("/notifications/register").catch(() => undefined);
+  resetAlertRegistration();
   await logoutPortal({ all: true });
   cancelProactiveRefresh();
   await dropLiveData();

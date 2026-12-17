@@ -1,69 +1,54 @@
 "use client";
-// Console header control for browser notifications. The permission prompt fires only from this
-// button's own click; once the user has blocked the site the control turns into a status hint
-// pointing at the address-bar site controls, because a second `requestPermission()` cannot reopen
-// a denied prompt.
-import { useEffect, useState } from "react";
-import { BellOff, BellRing } from "lucide-react";
+// Always-available alert status/control for the console header. It never prompts on mount: a
+// "default" click asks through the manager's click-only handler, a "denied" click reopens the
+// browser/Android unblock instructions, and a granted click re-checks the permission. The compact
+// dot keeps Active / Off / Blocked visible in the header at all times.
+import { useState } from "react";
+import { Bell, BellOff, BellRing } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  desktopAlertState,
-  requestDesktopAlerts,
-  type DesktopAlertState,
-} from "@/lib/notifications/desktopAlerts";
+import { AlertUnblockDialog } from "@/components/notifications/AlertUnblockDialog";
+import { useAlertPermissionStore } from "@/lib/notifications/alertStore";
+import { cn } from "@/lib/utils";
 
-/** Renders nothing once alerts are available (or the browser has no such API). */
 export function DesktopAlertsToggle() {
-  // Read after mount: the browser's answer is unknown during SSR, so the first paint must not
-  // guess at it and hydration stays identical on both sides.
-  const [state, setState] = useState<DesktopAlertState | null>(null);
-  const [hintOpen, setHintOpen] = useState(false);
+  const status = useAlertPermissionStore((s) => s.status);
+  const busy = useAlertPermissionStore((s) => s.busy);
+  const enable = useAlertPermissionStore((s) => s.enable);
+  const checkAgain = useAlertPermissionStore((s) => s.checkAgain);
+  const [open, setOpen] = useState(false);
 
-  useEffect(() => setState(desktopAlertState()), []);
+  if (status === null || status === "unsupported") return null;
 
-  if (state === null || state === "unsupported" || state === "granted") return null;
-
-  if (state === "denied") {
-    return (
-      <Tooltip open={hintOpen} onOpenChange={setHintOpen}>
-        <TooltipTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-2 text-muted-foreground"
-            aria-label="Desktop alerts are blocked — how to re-enable them"
-            onClick={() => setHintOpen(true)}
-          >
-            <BellOff className="size-4" aria-hidden />
-            <span className="hidden text-[12px] sm:inline">Alerts blocked</span>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" align="end" className="max-w-xs">
-          Desktop alerts are blocked for this site. Click the site icon in your browser&apos;s address
-          bar, then allow notifications. Asking again from here cannot reopen the prompt.
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
+  const active = status === "granted";
+  const blocked = status === "denied";
+  const label = active ? "Alerts active" : blocked ? "Alerts blocked" : "Alerts off";
+  const Icon = active ? BellRing : blocked ? BellOff : Bell;
+  const dot = active ? "bg-success" : blocked ? "bg-destructive" : "bg-warning";
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="gap-2 text-muted-foreground"
-          aria-label="Enable desktop alerts"
-          onClick={() => void requestDesktopAlerts().then(setState)}
-        >
-          <BellRing className="size-4" aria-hidden />
-          <span className="hidden text-[12px] sm:inline">Enable desktop alerts</span>
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="end" className="max-w-xs">
-        Ring this console when an order needs attention, even in a background tab.
-      </TooltipContent>
-    </Tooltip>
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="gap-2 text-muted-foreground"
+        aria-label={label}
+        disabled={busy}
+        onClick={() => {
+          if (status === "default") void enable();
+          else if (status === "denied") setOpen(true);
+          else void checkAgain();
+        }}
+      >
+        <span className="relative inline-flex">
+          <Icon className="size-4" aria-hidden />
+          <span
+            className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full border border-card", dot)}
+            aria-hidden
+          />
+        </span>
+        <span className="hidden text-[12px] sm:inline">{label}</span>
+      </Button>
+      <AlertUnblockDialog open={open} onOpenChange={setOpen} />
+    </>
   );
 }
