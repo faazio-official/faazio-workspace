@@ -117,7 +117,7 @@ func slotView(date string, hour int, bookings int, mine bool, s PayoutSettings) 
 
 // validateSlotSelection rejects a slot outside the 3-day window, a non-grid hour, or a past hour of
 // today. It is pure so the rule is unit-tested without a database.
-func validateSlotSelection(now time.Time, refs []slotRef) error {
+func validateSlotSelection(now time.Time, lunchBreakHour int16, refs []slotRef) error {
 	if len(refs) == 0 {
 		return fmt.Errorf("%w: select at least one hourly slot", ErrInvalidSlot)
 	}
@@ -134,6 +134,9 @@ func validateSlotSelection(now time.Time, refs []slotRef) error {
 		}
 		if ref.Hour < slotFirstHour || ref.Hour > slotLastHour {
 			return fmt.Errorf("%w: slot hour %d is outside 06:00–23:00", ErrInvalidSlot, ref.Hour)
+		}
+		if int16(ref.Hour) == lunchBreakHour {
+			return fmt.Errorf("%w: slot hour %02d:00 is the lunch break", ErrInvalidSlot, ref.Hour)
 		}
 		if ref.Date == todayStr && ref.Hour <= nowIST.Hour() {
 			return fmt.Errorf("%w: %s has already started", ErrInvalidSlot, ref.Date)
@@ -193,6 +196,9 @@ func (r *Repo) SlotAvailability(ctx context.Context, riderID string, now time.Ti
 			if date == nowIST.Format("2006-01-02") && hour <= nowIST.Hour() {
 				continue // remaining hours of today only
 			}
+			if int16(hour) == settings.LunchBreakHour {
+				continue // lunch break: not bookable
+			}
 			key := fmt.Sprintf("%s#%d", date, hour)
 			out = append(out, slotView(date, hour, booked[key], mine[key], settings))
 		}
@@ -207,14 +213,14 @@ func (r *Repo) BookSlots(ctx context.Context, riderID string, refs []slotRef, no
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	if err := validateSlotSelection(now, refs); err != nil {
-		return nil, err
-	}
 	settings, err := r.PayoutSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	settings = settings.withSlotDefaults()
+	if err := validateSlotSelection(now, settings.LunchBreakHour, refs); err != nil {
+		return nil, err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, err

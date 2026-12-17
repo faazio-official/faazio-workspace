@@ -111,11 +111,12 @@ func TestValidateSlotSelection(t *testing.T) {
 		{"before the grid opens", []slotRef{{Date: tomorrow, Hour: 5}}, true},
 		{"after the grid closes", []slotRef{{Date: tomorrow, Hour: 23}}, true},
 		{"duplicate hour", []slotRef{{Date: tomorrow, Hour: 8}, {Date: tomorrow, Hour: 8}}, true},
+		{"lunch break hour", []slotRef{{Date: tomorrow, Hour: 13}}, true},
 		{"more than 24 hours", append([]slotRef{{Date: today, Hour: 12}}, repeatSlots(tomorrow, 24)...), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateSlotSelection(now, tc.refs)
+			err := validateSlotSelection(now, 13, tc.refs)
 			if tc.wantErr && err == nil {
 				t.Fatal("expected an error")
 			}

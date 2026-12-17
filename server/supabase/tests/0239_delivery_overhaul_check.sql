@@ -353,4 +353,53 @@ begin
   end loop;
 end $$;
 
+-- --------------------------------------------------------------------------- 6. 0240 lunch-break + override penalty
+do $$
+declare
+  n int;
+  d text;
+begin
+  -- payout_settings columns exist with the expected defaults (13:00 IST lunch hour, −₹100 = 10000 paisa).
+  select count(*) into n from information_schema.columns
+   where table_schema = 'delivery' and table_name = 'payout_settings'
+     and column_name in ('lunch_break_hour', 'override_penalty_paisa');
+  if n <> 2 then
+    raise exception 'delivery.payout_settings missing 0240 columns: found % of 2', n;
+  end if;
+  select column_default into d from information_schema.columns
+   where table_schema = 'delivery' and table_name = 'payout_settings' and column_name = 'lunch_break_hour';
+  if d not like '%13%' then
+    raise exception 'payout_settings.lunch_break_hour default drifted: %', coalesce(d, '<none>');
+  end if;
+  select column_default into d from information_schema.columns
+   where table_schema = 'delivery' and table_name = 'payout_settings' and column_name = 'override_penalty_paisa';
+  if d not like '%10000%' then
+    raise exception 'payout_settings.override_penalty_paisa default drifted: %', coalesce(d, '<none>');
+  end if;
+
+  -- rider_penalties exists and rejects zero / negative paisa.
+  if to_regclass('delivery.rider_penalties') is null then
+    raise exception 'delivery.rider_penalties table is missing';
+  end if;
+  begin
+    insert into delivery.rider_penalties (penalty_id, rider_id, reason, paisa)
+    values ('neg-zero-test', 'r-penalty-test', 'OVERRIDE_ABUSE', 0);
+    raise exception 'rider_penalties accepted paisa = 0';
+  exception when check_violation then null;
+  end;
+  begin
+    insert into delivery.rider_penalties (penalty_id, rider_id, reason, paisa)
+    values ('neg-paisa-test', 'r-penalty-test', 'OVERRIDE_ABUSE', -10000);
+    raise exception 'rider_penalties accepted negative paisa';
+  exception when check_violation then null;
+  end;
+
+  -- lunch_break_hour bound check (0..23).
+  begin
+    update delivery.payout_settings set lunch_break_hour = 24 where id = 1;
+    raise exception 'payout_settings accepted lunch_break_hour = 24';
+  exception when check_violation then null;
+  end;
+end $$;
+
 rollback;

@@ -414,6 +414,21 @@ func (r *Repo) ApplyBlackmark(ctx context.Context, in BlackmarkInput) (Blackmark
 		"he-"+shortID(), in.RiderID, -delta, in.Reason, bm.BlackmarkID, in.ActorID); err != nil {
 		return Blackmark{}, Rider{}, err
 	}
+	if in.Reason == BlackmarkOverrideAbuse {
+		settings, err := readPayoutSettings(ctx, tx)
+		if err != nil {
+			return Blackmark{}, Rider{}, err
+		}
+		settings = settings.withSlotDefaults()
+		if _, err := tx.Exec(ctx, `
+			insert into delivery.rider_penalties
+			  (penalty_id, rider_id, blackmark_id, order_id, reason, paisa, created_by)
+			values ($1,$2,$3,$4,$5,$6,$7)`,
+			"pen-"+shortID(), in.RiderID, bm.BlackmarkID, bm.OrderID, in.Reason,
+			settings.OverridePenaltyPaisa, in.ActorID); err != nil {
+			return Blackmark{}, Rider{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Blackmark{}, Rider{}, err
 	}

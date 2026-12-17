@@ -19,6 +19,10 @@ type PayoutSettings struct {
 	SlotHourlyMinPaisa int64   `json:"slotHourlyMinPaisa"`
 	SlotHourlyMaxPaisa int64   `json:"slotHourlyMaxPaisa"`
 	SlotPeakHours      []int16 `json:"slotPeakHours"`
+	// Lunch-break hour riders cannot book (0240), and the pay penalty paisa recorded against a rider
+	// for a MANUAL-fare override abuse blackmark.
+	LunchBreakHour      int16 `json:"lunchBreakHour"`
+	OverridePenaltyPaisa int64 `json:"overridePenaltyPaisa"`
 }
 
 // DefaultPayoutSettings is the fallback rate card (₹30 for the first 3 km, ₹7/km after, +₹20 night).
@@ -28,6 +32,7 @@ func DefaultPayoutSettings() PayoutSettings {
 		NightSurgePaisa: 2000, WeatherSurgePaisa: 2500, FestivalSurgePaisa: 1500,
 		SlotCapacity: 20, SlotHourlyMinPaisa: 8000, SlotHourlyMaxPaisa: 13000,
 		SlotPeakHours: []int16{11, 12, 13, 18, 19, 20, 21},
+		LunchBreakHour: 13, OverridePenaltyPaisa: 10000,
 	}
 }
 
@@ -46,6 +51,12 @@ func (s PayoutSettings) withSlotDefaults() PayoutSettings {
 	}
 	if len(s.SlotPeakHours) == 0 {
 		s.SlotPeakHours = d.SlotPeakHours
+	}
+	if s.LunchBreakHour <= 0 {
+		s.LunchBreakHour = d.LunchBreakHour
+	}
+	if s.OverridePenaltyPaisa <= 0 {
+		s.OverridePenaltyPaisa = d.OverridePenaltyPaisa
 	}
 	return s
 }

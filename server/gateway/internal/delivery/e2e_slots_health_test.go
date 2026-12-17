@@ -285,6 +285,96 @@ func TestE2ESlotGridMidnightWraparoundLabel(t *testing.T) {
 	}
 }
 
+// TestE2ELunchBreakSlotRejectedAndHidden guards the lunch-break rule: the configured lunch hour
+// (payout_settings.lunch_break_hour, default 13:00–14:00 IST) is never offered in the grid and a
+// booking request for it is rejected with 400.
+func TestE2ELunchBreakSlotRejectedAndHidden(t *testing.T) {
+	srv, pool := newE2EServer(t)
+	rider := seedRider(t, pool, "lunch")
+
+	var lunchHour int16
+	if err := pool.QueryRow(t.Context(),
+		`select lunch_break_hour from delivery.payout_settings where id = 1`).Scan(&lunchHour); err != nil {
+		t.Fatalf("read lunch_break_hour: %v", err)
+	}
+
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	tomorrow := time.Now().In(ist).AddDate(0, 0, 1).Format("2006-01-02")
+
+	// Grid: the lunch hour is omitted for every booked day.
+	code, body := e2eReq(t, srv, "GET", "/delivery/slots", rider.phone, "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("grid: got %d: %s", code, body)
+	}
+	grid := decode[SlotGridResponse](t, body)
+	for _, s := range grid.Slots {
+		if s.Hour == int(lunchHour) {
+			t.Fatalf("grid offers lunch-break hour %d: %+v", lunchHour, s)
+		}
+	}
+
+	// Booking the lunch hour is rejected.
+	code, body = e2eReq(t, srv, "POST", "/delivery/slots/book", rider.phone, "", map[string]any{
+		"slots": []map[string]any{{"date": tomorrow, "hour": lunchHour}},
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("lunch-break booking: got %d want 400: %s", code, body)
+	}
+	if !strings.Contains(string(body), "lunch break") {
+		t.Fatalf("lunch-break booking error does not name the lunch break: %s", body)
+	}
+
+	var count int
+	if err := pool.QueryRow(t.Context(), `
+		select count(*) from delivery.rider_slot_bookings
+		 where rider_id = $1 and slot_hour = $2 and status = 'BOOKED'`,
+		rider.riderID, lunchHour).Scan(&count); err != nil {
+		t.Fatalf("count lunch-hour bookings: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("lunch-hour bookings persisted: got %d want 0", count)
+	}
+}
+
+// TestE2EOverrideAbuseRecords100RupeePenalty guards the −₹100 manual-override penalty: an admin
+// OVERRIDE_ABUSE blackmark records a 10000-paisa OPEN penalty against the rider using the
+// rate-card value, alongside the health drop.
+func TestE2EOverrideAbuseRecords100RupeePenalty(t *testing.T) {
+	srv, pool := newE2EServer(t)
+	rider := seedRider(t, pool, "override")
+
+	var penaltyPaisa int
+	if err := pool.QueryRow(t.Context(),
+		`select override_penalty_paisa from delivery.payout_settings where id = 1`).Scan(&penaltyPaisa); err != nil {
+		t.Fatalf("read override_penalty_paisa: %v", err)
+	}
+	if penaltyPaisa != 10000 {
+		t.Fatalf("override_penalty_paisa default: got %d want 10000", penaltyPaisa)
+	}
+
+	code, body := e2eReq(t, srv, "POST", "/admin/delivery/blackmarks", "", "DISTRICT_ADMIN", map[string]any{
+		"riderId": rider.riderID, "reason": "OVERRIDE_ABUSE", "note": "e2e",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("OVERRIDE_ABUSE blackmark: got %d want 201: %s", code, body)
+	}
+
+	var paisa int
+	var reason, status, blackmarkID string
+	if err := pool.QueryRow(t.Context(), `
+		select paisa, reason, status, blackmark_id from delivery.rider_penalties
+		 where rider_id = $1 and reason = 'OVERRIDE_ABUSE'`,
+		rider.riderID).Scan(&paisa, &reason, &status, &blackmarkID); err != nil {
+		t.Fatalf("read rider penalty: %v", err)
+	}
+	if paisa != 10000 {
+		t.Fatalf("override penalty: got %d paisa want 10000 (−₹100)", paisa)
+	}
+	if status != "OPEN" || !strings.HasPrefix(blackmarkID, "bm-") {
+		t.Fatalf("override penalty row: status=%q blackmark=%q", status, blackmarkID)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // B. Health / block / restrict — blackmark cascade and admin controls
 // ---------------------------------------------------------------------------
