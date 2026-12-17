@@ -164,3 +164,42 @@ Headline findings, all 🟡 open (need a design decision first):
   only via `PATCH /admin/hierarchy/admins/{id}` — no UI control exists.
 - Two password policies (8 vs 12 chars), no State/Jilla/Zone scope pickers, no vertical scope for
   delegated roles, and `/admin/hierarchy/*` writes are missing from the cache-invalidation table.
+---
+
+## DELIVERY APP — forensic audit (A1–E22, input to the rider backlog)
+
+Read-only inspection of the delivery-partner surfaces (face/anti-fraud, shift slots, order
+lifecycle, calls, payments/pocket, feedback, Super Admin consoles) across `client/mobile`,
+`client/web/platform`, `server/gateway` and `server/supabase/migrations`, every requirement marked
+LIVE / PARTIAL / MISSING / SLOP with file:line citations:
+[docs/architecture/delivery-forensics.md](docs/architecture/delivery-forensics.md).
+Headline findings (full citations in the audit):
+
+- Face gate is LIVE (on-device MobileFaceNet, 0203 columns, `/delivery/face/*`) and re-runs on
+  offer accept, but there is **no penalty path** (no incentive cut, no 1-day block) — 🟡 MISSING.
+- Online/Offline is a manual toggle only; slots never flip availability, no slot-based auto
+  on/off, no ₹100 override cut — 🟡 MISSING.
+- Slot booking is LIVE (`/delivery/slots`, 06–23 IST, 3-day grid) but has **no 12 hr/day cap and
+  no 2–6 PM lunch break**; the More screen's "Gigs / Shifts" + "Offers & Incentives" cards render
+  from the preview-only `previewBridge()` and are dead in production — 🟡 SLOP.
+- Health score / blackmarks / reject-limit blocking are entirely MISSING; dispatch filters only
+  `ACTIVE + is_available + current_load < max_capacity`.
+- Vehicle caps are `BICYCLE 1 · TWO_WHEELER 2 · FOUR_WHEELER 5` (`models.go:24-29`) — the 2/3/4
+  target is not met.
+- Late-night: no bookable late-night slot, no extra customer fee, no 75/25 split; only the flat
+  ₹20 rider night surge (23:00–03:00 IST).
+- Calling is LIVE and masked (100ms VOIP + Exotel PSTN, `delivery.calls`) but only while the job
+  is ACCEPTED; the cockpit trip screen still dials raw `tel:` on `stop.phone` (`OrderDetailsScreen.tsx:170-176`) — 🟡 inconsistent.
+- COD: the platform single UPI QR (`/app-config/delivery-upi-qr`) is what riders show; no rider
+  QR photo upload exists; `codCollectedPaisa` merges CASH + COD_UPI into one in-hand figure.
+- No Zone-Head deposit flow, no wallet anomaly audit, no rider referral (the More "Refer & Earn"
+  modal is a bare Share sheet), no incentive slabs (6/7→₹80, 12→₹130) — all 🟡 MISSING.
+- Rider→customer feedback and any rider ratings *list* screen are MISSING (average number only).
+- `/admin/super/orders` has no Daily/Weekly/Monthly filter and the detail page lacks rider photo
+  / onboard date; Super Admin has **no finance/tax/settlements/invoices pages** (only
+  `gst-rates`). The taxmath ₹1,000 food-order math yields seller net ₹789 (₹790 pre-TDS), not
+  the ₹764 target — reconcile before any console build.
+- AI-slop register: MoreScreen (preview-mock sections, 3 stacked modals, duplicate tiles),
+  FeedScreen (Performance block repeats the KPI grid; client-constant bonus slabs), dead legacy
+  `RouteScreen`/`AcceptRejectScreen` flow (803+342 lines), two competing design systems
+  (COCKPIT tokens vs DP primitives), ~2 400 lines of preview mock tooling in `src/`.

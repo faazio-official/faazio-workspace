@@ -263,7 +263,10 @@ func NewRouter(d Deps) http.Handler {
 	// English→Tamil spelling for the seller portal's live name_ta field.
 	translit.NewHandler(d.Cache).Register(r)
 	directory.NewHandler(directoryRepo, d.Cache, adminsRepo, mediaRepo).
-		WithReadiness(sellersRepo).Register(r)
+		WithReadiness(sellersRepo).
+		// Dish review loop (0240): a submission lands in the Super Admin inbox, an admin decision
+		// tells the owning seller why. Same notifier the catalog and sellers contexts use.
+		WithNotifier(notificationsRepo).Register(r)
 	cartstock.NewHandler(cartRepo, d.Cache).Register(r)
 	favourites.NewHandler(favouritesRepo, d.Cache).Register(r)
 	rewards.NewHandler(rewardsRepo, d.Cache, adminsRepo).Register(r)

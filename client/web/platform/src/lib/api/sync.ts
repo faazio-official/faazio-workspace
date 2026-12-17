@@ -12,6 +12,7 @@ import {
   fetchSellerStores,
   fetchSubUsers,
   mapAdminOrderRow,
+  mapMenuItemRow,
   type SellerConsoleRow,
 } from "@/lib/api";
 import { usePortalStore } from "@/lib/api/store";
@@ -24,7 +25,6 @@ import type {
   CouponRecord,
   FestivalCampaign,
   LedgerEntry,
-  MenuItemRecord,
   OrderRecord,
   OrderStatus,
   PayoutRecord,
@@ -611,41 +611,9 @@ export async function hydrateFromGateway(): Promise<boolean> {
     touched = true;
   }
   if (hasSlice(menus)) {
-    patch["menus"] = menus.map(
-      (m): MenuItemRecord => ({
-        venueId: str(m["venueId"]),
-        dishId: str(m["dishId"]),
-        name: str(m["name"]),
-        ...(m["nameTa"] ? { nameTa: str(m["nameTa"]) } : {}),
-        ...(m["descriptionTa"] ? { descriptionTa: str(m["descriptionTa"]) } : {}),
-        ...(m["description"] ? { description: str(m["description"]) } : {}),
-        ...(m["sectionId"] ? { sectionId: str(m["sectionId"]) } : {}),
-        ...(m["subCategoryId"] ? { subCategoryId: str(m["subCategoryId"]) } : {}),
-        ...(m["sectionName"] ? { sectionName: str(m["sectionName"]) } : {}),
-        ...(m["subCategoryName"] ? { subCategoryName: str(m["subCategoryName"]) } : {}),
-        ...(m["dietaryType"] ? { dietaryType: str(m["dietaryType"]) as MenuItemRecord["dietaryType"] } : {}),
-        pricePaisa: toPaisa(num(m["price"])),
-        mrpPaisa: m["mrp"] == null ? undefined : toPaisa(num(m["mrp"])),
-        isVeg: typeof m["isVeg"] === "boolean" ? m["isVeg"] : undefined,
-        cuisine: m["cuisine"] ? str(m["cuisine"]) : undefined,
-        rating: m["rating"] == null ? undefined : num(m["rating"]),
-        ...(m["imageKey"] ? { imageKey: str(m["imageKey"]) } : {}),
-        ...(Array.isArray(m["attributeOptionIds"])
-          ? { attributeOptionIds: (m["attributeOptionIds"] as unknown[]).map((v) => str(v)) }
-          : {}),
-        ...(Array.isArray(m["availabilitySlots"])
-          ? {
-              availabilitySlots: (m["availabilitySlots"] as Record<string, unknown>[]).map((s) => ({
-                start: str(s["start"]),
-                end: str(s["end"]),
-              })),
-            }
-          : {}),
-        ...(typeof m["timingOnlyMode"] === "boolean" ? { timingOnlyMode: m["timingOnlyMode"] } : {}),
-        sellerId: m["sellerId"] ? str(m["sellerId"]) : undefined,
-        status: str(m["status"], "DRAFT") as MenuItemRecord["status"],
-      }),
-    );
+    // One dish row shape for the seller board and the Super Admin queue: mapMenuItemRow owns the
+    // rupees → paisa conversion and the review trail (0240).
+    patch["menus"] = menus.map((m) => mapMenuItemRow(m as Raw));
     touched = true;
   }
   if (hasSlice(orders)) {

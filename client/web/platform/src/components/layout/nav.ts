@@ -36,6 +36,7 @@ import {
   Tags,
   Ticket,
   TrendingUp,
+  UtensilsCrossed,
   Gift,
   Truck,
   UserCog,
@@ -159,6 +160,8 @@ export const SUPER_ADMIN_NAV: NavItem[] = [
   { label: "Delivery partners", to: "/admin/super/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },
   { label: "Rider controls", to: "/admin/super/delivery/controls", icon: ShieldCheck, group: "Supply", capability: "riders.read" },
   { label: "Products", to: "/admin/super/products", icon: Package, group: "Supply", capability: "catalog.read" },
+  // Food dishes are `directory.menus` rows, not catalog products, so they have their own queue (0240).
+  { label: "Food Dish Queue", to: "/admin/super/menus", icon: UtensilsCrossed, group: "Supply", capability: "catalog.read" },
   { label: "GST rates", to: "/admin/super/gst-rates", icon: Tags, group: "Supply", capability: "tax.read" },
   { label: "Order pricing", to: "/admin/super/pricing", icon: Receipt, group: "Supply", capability: "pricing.read" },
   { label: "Categories", to: "/admin/super/categories", icon: Tags, group: "Supply", capability: "catalog.read" },

@@ -21,6 +21,7 @@ import type {
   BankAccount,
   CustomerRecord,
   FeeChangeRequest,
+  MenuItemRecord,
   NotificationPreferences,
   OrderRecord,
   OrderStatus,
@@ -1855,6 +1856,39 @@ export function useSellerDrafts(enabled = true): LiveRead<SellerDraftRecord[]> {
   return useLiveJson<SellerDraftRecord[]>(
     enabled && remoteConfigured() ? "/seller-drafts" : null,
   );
+}
+
+/**
+ * Super Admin Food dish review queue (`GET /admin/menus/queue?status=&storeId=&q=`). Every dish is
+ * read newest submission first, and the scope is resolved server-side: a super admin sees every
+ * store, a district admin only their own sellers. Polled live so a dish a seller just submitted
+ * lands without a manual reload. `status: null` reads every status (the ALL tab); omitting the
+ * filter key pauses the read entirely.
+ */
+export function useAdminMenuQueue(
+  filter: { status?: string | null | undefined; storeId?: string | undefined; q?: string | undefined } = {},
+): LiveRead<MenuItemRecord[]> {
+  const query = new URLSearchParams();
+  if (filter.status) query.set("status", filter.status);
+  if (filter.storeId) query.set("storeId", filter.storeId);
+  if (filter.q?.trim()) query.set("q", filter.q.trim());
+  const qs = query.toString();
+  const path =
+    filter.status === undefined ? null : `/admin/menus/queue${qs ? `?${qs}` : ""}`;
+  const { data: raw, error, loading, refreshing, refresh } = useLiveJson<Record<string, unknown>[]>(
+    remoteConfigured() ? path : null,
+    { intervalMs: 15_000, idleIntervalMs: 45_000 },
+  );
+  const data = useMemo(
+    () => (raw ? raw.map((row) => api.mapMenuItemRow(row)) : undefined),
+    [raw],
+  );
+  // Revalidate with the mapped rows so a refresh returns what the board renders, not the wire shape.
+  const refreshMenus = useCallback(
+    () => refresh().then((rows) => rows?.map((row) => api.mapMenuItemRow(row))),
+    [refresh],
+  );
+  return { data, error, loading, refreshing, refresh: refreshMenus };
 }
 
 /** The signed-in seller's payout cadence (sellers.sellers.payout_cycle, migration 0150). */
