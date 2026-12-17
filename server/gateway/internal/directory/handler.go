@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"sort"
@@ -55,6 +56,9 @@ type Handler struct {
 	cache *cache.Cache
 	audit contracts.AuditWriter
 	media contracts.MediaReader
+	// notifier tells the seller portal about a dish moderation decision and puts a submission in
+	// the Super Admin's review inbox. Optional: a nil notifier leaves every write untouched.
+	notifier contracts.Notifier
 	// readiness computes the seller's "Set up your shop" state (0232). When set, a seller whose shop
 	// is not set up cannot create or edit a dish.
 	readiness contracts.SellerReadinessReader
@@ -64,6 +68,13 @@ type Handler struct {
 // registry row so store/menu edits can store the object key without importing the media context.
 func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, media contracts.MediaReader) *Handler {
 	return &Handler{repo: repo, cache: c, audit: audit, media: media}
+}
+
+// WithNotifier wires the notifications repo the dish review loop fans out to: a submission lands in
+// every active Super Admin's inbox, and an admin decision tells the owning seller why.
+func (h *Handler) WithNotifier(n contracts.Notifier) *Handler {
+	h.notifier = n
+	return h
 }
 
 // WithReadiness wires the seller setup-readiness reader the menu write gate consults.
@@ -136,6 +147,13 @@ func (h *Handler) Register(r chi.Router) {
 		g.Group(func(a chi.Router) {
 			a.Use(auth.RequireRole(auth.RoleSuperAdmin))
 			a.Patch("/admin/items/menu/{venueId}/{dishId}/override", h.adminMenuOverride)
+		})
+		// The Food dish review queue (0240). A dish cannot go live without a Super Admin decision,
+		// so this is the read the moderator's queue opens on; a district admin is scoped to their own
+		// sellers, a super admin sees every store.
+		g.Group(func(a chi.Router) {
+			a.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
+			a.Get("/admin/menus/queue", h.adminMenuQueue)
 		})
 		g.Get("/seller/menu-sections", h.storeSections)
 		g.Post("/seller/menu-sections", h.saveStoreSection)
@@ -1791,6 +1809,7 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 	status := ""
 	var body struct {
 		Status  string `json:"status"`
+		Reason  string `json:"reason"`
 		InStock *bool  `json:"inStock"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
@@ -1806,6 +1825,19 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "status or inStock is required")
 		return
 	}
+	// A refusal, a pull or a change request is only actionable if the seller is told what to fix,
+	// so the note is part of the decision (the same rule catalog.products applies).
+	reason := strings.TrimSpace(body.Reason)
+	if needsReviewReason(status) {
+		if reason == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "a reason is required for this status")
+			return
+		}
+		if len([]rune(reason)) > 500 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "reason must be at most 500 characters")
+			return
+		}
+	}
 	venueID := chi.URLParam(r, "venueId")
 	sellerID, all, ok, err := h.menuOwner(r, venueID, chi.URLParam(r, "dishId"))
 	if err != nil {
@@ -1816,7 +1848,7 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
 		return
 	}
-	m, found, err := h.repo.SetMenuStatus(r.Context(), venueID, chi.URLParam(r, "dishId"), sellerID, status, all, body.InStock)
+	m, found, err := h.repo.SetMenuStatus(r.Context(), venueID, chi.URLParam(r, "dishId"), sellerID, status, reason, all, body.InStock)
 	if err != nil {
 		// A dish can only be published on a live, approved FOOD shop (0201/0205): the portal shows the
 		// shop's state instead of retrying a transition the gateway will keep refusing.
@@ -1835,6 +1867,12 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 	h.cache.Del(r.Context(), cache.Menu(venueID))
 	if status != "" {
 		h.log(r, "directory.menus", "MENU_"+status, venueID+":"+m.DishID)
+		if status == "PENDING_REVIEW" {
+			// A seller's own submission queues for a Super Admin decision.
+			h.notifyDishSubmitted(r, m)
+		} else {
+			h.notifyDishModeration(r, m, status, reason)
+		}
 	} else if body.InStock != nil {
 		action := "MENU_IN_STOCK_ON"
 		if !*body.InStock {
@@ -1843,6 +1881,39 @@ func (h *Handler) setMenuStatus(w http.ResponseWriter, r *http.Request) {
 		h.log(r, "directory.menus", action, venueID+":"+m.DishID)
 	}
 	httpx.JSON(w, http.StatusOK, m)
+}
+
+// adminMenuQueue serves GET /admin/menus/queue?status=&storeId=&q=: the Food dish review queue,
+// newest submission first. status "" (or ALL) reads every status; storeId narrows to one shop and q
+// is a dish name / store name / dish id substring. A Super Admin sees every store, a district admin
+// only their own district — the scope is resolved server-side, never from the query string.
+func (h *Handler) adminMenuQueue(w http.ResponseWriter, r *http.Request) {
+	status := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("status")))
+	if status == "ALL" {
+		status = ""
+	}
+	if status != "" && !allowedMenuStatus(status, true) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "unknown status")
+		return
+	}
+	if !auth.IsAdmin(r.Context()) {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
+		return
+	}
+	_, district, ok := managementScope(r)
+	if !ok {
+		httpx.Fail(w, http.StatusForbidden, "forbidden", "no menu scope on this account")
+		return
+	}
+	storeID := strings.TrimSpace(r.URL.Query().Get("storeId"))
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit := httpx.LimitParamAtLeast(r, 100, 200, 1)
+	items, err := h.repo.AdminMenuQueue(r.Context(), status, storeID, query, district, limit)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, items)
 }
 
 func (h *Handler) deleteMenu(w http.ResponseWriter, r *http.Request) {
@@ -1917,24 +1988,110 @@ func (h *Handler) menuOwner(r *http.Request, venueID, dishID string) (sellerID s
 	return owner, false, owner == scopedSeller, nil
 }
 
-// allowedMenuStatus gates who may write which dish status. A restaurant owner self-serves their own
-// menu — including publishing (ACTIVE) and pulling (DELISTED) — because a menu is the seller's own
-// live, day-to-day content (specials, availability) and its placement is already constrained to a
-// superadmin leaf sub-category. Admins keep the moderation transitions (REJECTED) and can write any
-// status. This deliberately differs from catalog.products, where a new listing queues for review.
+// allowedMenuStatus gates who may write which dish status. A dish follows the same rule as a
+// catalog.products listing: it cannot go live without a Super Admin decision. A seller may park a
+// dish as DRAFT, send it into the queue (PENDING_REVIEW) or pull their own dish off the menu
+// (DELISTED) — never ACTIVE. Admins keep every moderation transition plus the pull.
 func allowedMenuStatus(status string, admin bool) bool {
 	if admin {
 		switch status {
-		case "ACTIVE", "REJECTED", "DELISTED":
+		case "ACTIVE", "REJECTED", "CHANGES_REQUESTED", "DELISTED":
 			return true
 		}
 		return false
 	}
 	switch status {
-	case "ACTIVE", "DRAFT", "PENDING_REVIEW", "DELISTED":
+	case "DRAFT", "PENDING_REVIEW", "DELISTED":
 		return true
 	}
 	return false
+}
+
+// needsReviewReason reports whether a decision must carry the admin's note. A seller is told why
+// their dish was refused, pulled or asked to change, so the reason is part of the decision and not
+// an optional comment.
+func needsReviewReason(status string) bool {
+	switch status {
+	case "REJECTED", "CHANGES_REQUESTED", "DELISTED":
+		return true
+	}
+	return false
+}
+
+// adminAudience is the slice of the notifications repo the directory handler needs to fan a dish
+// submission out to every active Super Admin. It is asserted off the injected Notifier so the
+// handler keeps working with a test double that only implements the base interface.
+type adminAudience interface {
+	ActiveSuperAdminIDs(ctx context.Context) ([]string, error)
+}
+
+// notifyDishSubmitted puts one PENDING inbox row per active Super Admin when a seller submits a
+// dish for review. Best effort: a failure here must never fail the seller's write, and the deep
+// link opens the dish in the Super Admin Food queue.
+func (h *Handler) notifyDishSubmitted(r *http.Request, m SellerMenu) {
+	if h.notifier == nil {
+		return
+	}
+	aud, ok := h.notifier.(adminAudience)
+	if !ok {
+		return
+	}
+	ids, err := aud.ActiveSuperAdminIDs(r.Context())
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	_ = h.notifier.EnqueueManyInbox(r.Context(), ids, "DISH_SUBMITTED",
+		"New dish submitted: "+m.Name,
+		"Open the Food dish queue to approve it or request changes.",
+		map[string]any{
+			"dishId":   m.DishID,
+			"venueId":  m.VenueID,
+			"storeId":  m.VenueID,
+			"status":   m.Status,
+			"deepLink": "/admin/super/menus?dishId=" + m.DishID,
+		})
+}
+
+// notifyDishModeration tells the owning seller about an admin decision on their dish. It is
+// best-effort: a notification failure must never fail the status write that already persisted.
+// Only admin moderation transitions notify — the seller's own draft, submit and pull do not.
+func (h *Handler) notifyDishModeration(r *http.Request, m SellerMenu, status, reason string) {
+	if h.notifier == nil || m.VenueID == "" {
+		return
+	}
+	var kind, title, body string
+	switch status {
+	case "ACTIVE":
+		kind = "DISH_APPROVED"
+		title = "Dish approved"
+		body = m.Name + " is now live on your menu."
+	case "REJECTED":
+		kind = "DISH_REJECTED"
+		title = "Dish rejected"
+		body = m.Name + " was rejected: " + reason
+	case "CHANGES_REQUESTED":
+		kind = "DISH_CHANGES_REQUESTED"
+		title = "Changes requested on " + m.Name
+		body = m.Name + " needs changes: " + reason
+	case "DELISTED":
+		kind = "DISH_DELISTED"
+		title = "Dish delisted"
+		body = m.Name + " was taken off the menu: " + reason
+	default:
+		return
+	}
+	if err := h.notifier.EnqueueSeller(r.Context(), []string{m.VenueID}, kind, title, body,
+		map[string]any{
+			"dishId":   m.DishID,
+			"venueId":  m.VenueID,
+			"status":   status,
+			"deepLink": "/seller/menus",
+		}); err != nil {
+		// The status write already persisted, so this stays a warning — but a silent failure here
+		// means the seller never learns about the review decision.
+		slog.WarnContext(r.Context(), "directory: seller dish moderation notification failed",
+			"dishId", m.DishID, "venueId", m.VenueID, "kind", kind, "error", err)
+	}
 }
 
 func (h *Handler) log(r *http.Request, entity, action, entityID string) {

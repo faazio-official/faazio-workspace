@@ -1,8 +1,9 @@
 "use client";
 // Seller menu builder. A restaurant owner builds a dish under a leaf sub-category of the superadmin
 // taxonomy (a parent category is a section header, never selectable), uploads a photo instead of
-// pasting a URL, and chooses an explicit Publish vs Save-as-Draft intent. The venue and dish ids are
-// never typed: the shop comes from the active scope and the gateway derives the dish id.
+// pasting a URL, and chooses Submit-for-Review vs Save-as-Draft — the seller never publishes: a dish
+// goes live only on a Super Admin decision. The venue and dish ids are never typed: the shop comes
+// from the active scope and the gateway derives the dish id.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -72,7 +73,17 @@ import {
 import { cn } from "@/lib/utils";
 import type { AddonRecord, MenuAddonRecord, MenuItemRecord, ProductStatus } from "@/data/types";
 
-const STATUSES: (ProductStatus | "ALL")[] = ["ALL", "DRAFT", "PENDING_REVIEW", "ACTIVE", "DELISTED"];
+// CHANGES_REQUESTED and REJECTED are the two returned states a seller has to act on, so both stay
+// filterable beside the working states (0240 — a returned dish is a queue of work, not noise).
+const STATUSES: (ProductStatus | "ALL")[] = [
+  "ALL",
+  "DRAFT",
+  "PENDING_REVIEW",
+  "CHANGES_REQUESTED",
+  "ACTIVE",
+  "REJECTED",
+  "DELISTED",
+];
 
 const STATUS_PILL: Record<ProductStatus, string> = {
   DRAFT: "bg-muted text-muted-foreground",
@@ -81,6 +92,16 @@ const STATUS_PILL: Record<ProductStatus, string> = {
   CHANGES_REQUESTED: "bg-warning-soft text-warning",
   REJECTED: "bg-brand-soft text-brand",
   DELISTED: "bg-muted text-muted-foreground",
+};
+
+/** The board's plain-language status, so a seller reads "In Review" and not "PENDING REVIEW". */
+const STATUS_LABEL: Record<ProductStatus, string> = {
+  DRAFT: "Draft",
+  PENDING_REVIEW: "In Review",
+  ACTIVE: "Live",
+  CHANGES_REQUESTED: "Changes Requested",
+  REJECTED: "Rejected",
+  DELISTED: "Delisted",
 };
 
 const DIETARY: { value: "VEG" | "NON_VEG" | "EGG"; label: string; dot: string }[] = [
@@ -754,7 +775,7 @@ function SellerMenus() {
     }));
   }
 
-  async function save(intent: "ACTIVE" | "DRAFT") {
+  async function save(intent: "PENDING_REVIEW" | "DRAFT") {
     if (!isFood) return;
     if (!storeId) {
       toast.error("Pick a shop before adding a dish.");
@@ -831,19 +852,20 @@ function SellerMenus() {
     setBusy(true);
     try {
       const saved = await upsertMenu(dto);
-      // The gateway creates every dish as DRAFT; an explicit Publish follows immediately. A dish can
-      // only go ACTIVE on a live, approved FOOD shop (0201/0205), so a shop still in review — or one
-      // an admin has suspended — leaves the dish saved as a draft and the seller is told why instead
-      // of seeing a bare failure after the write already succeeded.
-      if (intent === "ACTIVE" && saved.status !== "ACTIVE") {
+      // The gateway creates every dish as DRAFT, and a dish can only go live on an admin's
+      // decision (0240 — the seller role is refused ACTIVE), so Submit for review follows the
+      // save with a PENDING_REVIEW transition. A shop that is not live yet leaves the dish saved
+      // as a draft and the seller is told why instead of seeing a bare failure after the write
+      // already succeeded.
+      if (intent === "PENDING_REVIEW" && saved.status !== "PENDING_REVIEW") {
         try {
-          await setMenuStatus(storeId, saved.dishId, "ACTIVE");
-        } catch (publishError) {
+          await setMenuStatus(storeId, saved.dishId, "PENDING_REVIEW");
+        } catch (submitError) {
           toast.error(`${saved.name} is saved as a draft`, {
             description:
-              publishError instanceof Error && publishError.message
-                ? publishError.message
-                : "The shop must be live and approved before a dish can be published.",
+              submitError instanceof Error && submitError.message
+                ? submitError.message
+                : "Could not send the dish for review — try again.",
           });
           setOpen(false);
           return;
@@ -865,8 +887,8 @@ function SellerMenus() {
       toast.success(
         editing
           ? `${saved.name} updated`
-          : intent === "ACTIVE"
-            ? `${saved.name} published`
+          : intent === "PENDING_REVIEW"
+            ? `${saved.name} sent for review`
             : `${saved.name} saved as draft`,
       );
       setOpen(false);
@@ -914,13 +936,22 @@ function SellerMenus() {
 
   async function toggleAvailability(m: MenuItemRecord, next: boolean) {
     try {
-      await setMenuStatus(m.venueId, m.dishId, next ? "ACTIVE" : "DELISTED");
-      if (next) {
-        toast.success(`${m.name} is visible on your menu`);
-      } else {
+      // Switching a dish back on is a submission, not a publication: the seller role is refused
+      // ACTIVE (0240), so the dish goes into the Super Admin queue and the seller is told which
+      // state it is in. Pulling it (DELISTED) is the seller's own call and is immediate.
+      await setMenuStatus(m.venueId, m.dishId, next ? "PENDING_REVIEW" : "DELISTED");
+      if (!next) {
         toast.success(`${m.name} hidden from your menu`, {
           description:
             "A hidden dish is removed from the customer menu, search and your restaurant page. It is not a stock state.",
+        });
+      } else if (m.status === "CHANGES_REQUESTED" || m.status === "REJECTED") {
+        toast.success(`${m.name} sent for review`, {
+          description: "A super admin re-checks a returned dish before it goes live.",
+        });
+      } else {
+        toast.success(`${m.name} submitted for review`, {
+          description: "It goes live on your menu once a super admin approves it.",
         });
       }
     } catch {
@@ -1295,9 +1326,20 @@ function SellerMenus() {
                                       STATUS_PILL[m.status],
                                     )}
                                   >
-                                    {m.status.replace(/_/g, " ")}
+                                    {STATUS_LABEL[m.status] ?? m.status.replace(/_/g, " ")}
                                   </span>
                                 </div>
+                                {/* The admin's note is the whole answer to "why is this dish not
+                                    live?", so a returned dish carries it on the row itself. */}
+                                {m.reviewReason &&
+                                (m.status === "CHANGES_REQUESTED" || m.status === "REJECTED") ? (
+                                  <p
+                                    title={m.reviewReason}
+                                    className="mt-1.5 rounded-lg bg-warning-soft px-2 py-1.5 text-[11px] font-medium text-warning"
+                                  >
+                                    {m.reviewReason}
+                                  </p>
+                                ) : null}
                                 {/* Sub-category + up to 3 resolved specs + the paid extras count,
                                     so the board says what the dish is and what it costs extra. */}
                                 <div className="mt-1.5 flex flex-wrap items-center gap-1">
@@ -1339,14 +1381,20 @@ function SellerMenus() {
                                 </div>
                                 {/* Visibility is publication: Hidden (DELISTED) leaves the menu
                                     entirely — a different decision from stock. */}
+                                {/* Listed / Hidden is publication, not stock — and switching it on
+                                    submits the dish for review instead of publishing it (0240). */}
                                 <div className="flex items-center gap-1.5">
                                   <Toggle
                                     label={`${m.name} visible`}
-                                    checked={m.status === "ACTIVE"}
+                                    checked={m.status === "ACTIVE" || m.status === "PENDING_REVIEW"}
                                     onChange={(v) => void toggleAvailability(m, v)}
                                   />
                                   <span className="text-[11px] font-medium text-muted-foreground">
-                                    {m.status === "ACTIVE" ? "Visible" : "Hidden"}
+                                    {m.status === "ACTIVE"
+                                      ? "Live"
+                                      : m.status === "PENDING_REVIEW"
+                                        ? "In review"
+                                        : "Hidden"}
                                   </span>
                                 </div>
                               </div>
@@ -1460,10 +1508,10 @@ function SellerMenus() {
             </button>
             <button
               disabled={busy}
-              onClick={() => void save("ACTIVE")}
+              onClick={() => void save("PENDING_REVIEW")}
               className="flex-[1.4] rounded-xl bg-foreground px-3 py-3 text-sm font-semibold text-background disabled:opacity-50"
             >
-              {busy ? "Saving…" : "Publish Dish"}
+              {busy ? "Saving…" : "Submit for Review"}
             </button>
           </div>
         }

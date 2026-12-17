@@ -1170,6 +1170,8 @@ export interface MenuItemRecord {
   rating?: number | undefined;
   /** Image key stored in media service (e.g., "r2:abc123"). */
   imageKey?: string | undefined;
+  /** The dish photo as an absolute media URL (read-only; the gateway resolves the key). */
+  imageUrl?: string | undefined;
   /** Section (parent category) identifier. */
   sectionId?: string | undefined;
   /** Leaf sub-category identifier. */
@@ -1195,6 +1197,14 @@ export interface MenuItemRecord {
   /** The seller's In stock / Out of stock toggle for this dish. */
   inStock?: boolean | undefined;
   sellerId?: string | undefined;
+  /** The admin's note on the last decision; cleared by an approval or a resubmission (0240). */
+  reviewReason?: string | undefined;
+  /** When the dish entered PENDING_REVIEW — the review queue's ordering column (0240). */
+  submittedAt?: string | undefined;
+  /** When an admin last approved the dish (0191). */
+  approvedAt?: string | undefined;
+  /** The shop the dish belongs to (read-only, for the review queue row). */
+  storeName?: string | undefined;
   status: ProductStatus;
 }
 

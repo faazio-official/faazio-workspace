@@ -19,6 +19,9 @@ const PRODUCT_KINDS = new Set([
   "PRODUCT_APPROVED",
   "PRODUCT_REJECTED",
   "PRODUCT_CHANGES_REQUESTED",
+  // A Food dish is a `directory.menus` row, not a catalog product (0240): its submission lands in
+  // the Food dish queue instead of the products board.
+  "DISH_SUBMITTED",
 ]);
 
 const KIND_LABEL: Record<string, string> = {
@@ -27,9 +30,10 @@ const KIND_LABEL: Record<string, string> = {
   PRODUCT_APPROVED: "Approved",
   PRODUCT_REJECTED: "Rejected",
   PRODUCT_CHANGES_REQUESTED: "Changes requested",
+  DISH_SUBMITTED: "New dish",
 };
 
-/** Deep link from the row payload, else the review queue filtered by the product id. */
+/** Deep link from the row payload, else the review queue the kind belongs to. */
 function reviewHref(n: PortalNotification): string | null {
   const link = n.data?.["deepLink"];
   if (typeof link === "string" && link.startsWith("/")) return link;
@@ -37,6 +41,11 @@ function reviewHref(n: PortalNotification): string | null {
   if (typeof productId === "string" && productId) {
     return `/admin/super/products?productId=${encodeURIComponent(productId)}`;
   }
+  const dishId = n.data?.["dishId"];
+  if (typeof dishId === "string" && dishId) {
+    return `/admin/super/menus?dishId=${encodeURIComponent(dishId)}`;
+  }
+  if (n.kind === "DISH_SUBMITTED") return "/admin/super/menus";
   return PRODUCT_KINDS.has(n.kind) ? "/admin/super/products" : null;
 }
 

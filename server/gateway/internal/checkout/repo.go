@@ -1443,7 +1443,8 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 		       coalesce(m.in_stock, true)
 		  from directory.menus m
 		  left join directory.stores st on st.id = m.venue_id
-		 where m.dish_id = any($1) and m.status = 'ACTIVE'::product_status`, missing)
+		 where m.dish_id = any($1) and m.status = 'ACTIVE'::product_status
+		   and not m.admin_locked_disabled`, missing)
 	if err != nil {
 		return nil, err
 	}

@@ -110,6 +110,18 @@ function ListingQueue() {
         description="Approved listings become visible in the consumer app immediately."
       />
 
+      {/* Item approval pipeline audit (read-only reference: schema, seller writes, customer reads, queues) */}
+      <div className="flex justify-end">
+        <a
+          href="/docs/item-approval-pipeline-forensics.md"
+          target="_blank"
+          rel="noreferrer"
+          className="rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold text-info hover:bg-muted"
+        >
+          Architecture report
+        </a>
+      </div>
+
       <SectionCard bodyClassName="p-0">
         <DataShell
           loading={loading}

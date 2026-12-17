@@ -5535,6 +5535,61 @@ export async function fetchCustomers(filter: CustomersFilter = {}): Promise<Cust
 
 /* ---------------------------------- menus -------------------------------- */
 
+/**
+ * Maps a `directory.menus` gateway row (`SellerMenu`: money in whole rupees, server-owned status and
+ * review trail) onto the portal's MenuItemRecord (paisa). The `/seller/menus` hydration and the
+ * Super Admin Food dish queue read the same projection, so they map it the same way.
+ */
+export function mapMenuItemRow(raw: Raw): MenuItemRecord {
+  const price = Number(raw["price"] ?? 0) || 0;
+  const mrp = raw["mrp"] == null ? undefined : Number(raw["mrp"]) || 0;
+  return {
+    venueId: toStr(raw["venueId"]),
+    dishId: toStr(raw["dishId"]),
+    name: toStr(raw["name"]),
+    ...(optStr(raw["nameTa"]) ? { nameTa: toStr(raw["nameTa"]) } : {}),
+    ...(optStr(raw["descriptionTa"]) ? { descriptionTa: toStr(raw["descriptionTa"]) } : {}),
+    ...(optStr(raw["description"]) ? { description: toStr(raw["description"]) } : {}),
+    ...(optStr(raw["sectionId"]) ? { sectionId: toStr(raw["sectionId"]) } : {}),
+    ...(optStr(raw["subCategoryId"]) ? { subCategoryId: toStr(raw["subCategoryId"]) } : {}),
+    ...(optStr(raw["sectionName"]) ? { sectionName: toStr(raw["sectionName"]) } : {}),
+    ...(optStr(raw["subCategoryName"]) ? { subCategoryName: toStr(raw["subCategoryName"]) } : {}),
+    ...(optStr(raw["storeSectionId"]) ? { storeSectionId: toStr(raw["storeSectionId"]) } : {}),
+    ...(optStr(raw["storeSectionName"]) ? { storeSectionName: toStr(raw["storeSectionName"]) } : {}),
+    ...(optStr(raw["dietaryType"])
+      ? { dietaryType: toStr(raw["dietaryType"]) as MenuItemRecord["dietaryType"] }
+      : {}),
+    pricePaisa: Math.round(price * 100),
+    ...(mrp != null ? { mrpPaisa: Math.round(mrp * 100) } : {}),
+    ...(typeof raw["isVeg"] === "boolean" ? { isVeg: raw["isVeg"] } : {}),
+    ...(optStr(raw["cuisine"]) ? { cuisine: toStr(raw["cuisine"]) } : {}),
+    ...(raw["rating"] == null ? {} : { rating: Number(raw["rating"]) || 0 }),
+    ...(optStr(raw["imageKey"]) ? { imageKey: toStr(raw["imageKey"]) } : {}),
+    ...(optStr(raw["image"]) ? { imageUrl: toStr(raw["image"]) } : {}),
+    ...(Array.isArray(raw["attributeOptionIds"])
+      ? { attributeOptionIds: (raw["attributeOptionIds"] as unknown[]).map((v) => toStr(v)) }
+      : {}),
+    ...(typeof raw["inStock"] === "boolean" ? { inStock: raw["inStock"] } : {}),
+    ...(Array.isArray(raw["availabilitySlots"])
+      ? {
+          availabilitySlots: (raw["availabilitySlots"] as Raw[]).map((s) => ({
+            start: toStr(s["start"]),
+            end: toStr(s["end"]),
+          })),
+        }
+      : {}),
+    ...(typeof raw["timingOnlyMode"] === "boolean" ? { timingOnlyMode: raw["timingOnlyMode"] } : {}),
+    ...(optStr(raw["sellerId"]) ? { sellerId: toStr(raw["sellerId"]) } : {}),
+    ...(optStr(raw["storeName"]) ? { storeName: toStr(raw["storeName"]) } : {}),
+    // The review trail (0240): the admin's note, when the dish was submitted and when it was
+    // approved. The dish board shows the note beside the Changes requested / Rejected pill.
+    ...(optStr(raw["reviewReason"]) ? { reviewReason: toStr(raw["reviewReason"]) } : {}),
+    ...(optStr(raw["submittedAt"]) ? { submittedAt: toStr(raw["submittedAt"]) } : {}),
+    ...(optStr(raw["approvedAt"]) ? { approvedAt: toStr(raw["approvedAt"]) } : {}),
+    status: (optStr(raw["status"]) ?? "DRAFT").toUpperCase() as ProductStatus,
+  };
+}
+
 export function listMenus(
   filter: {
     sellerId?: string | undefined;
@@ -5617,8 +5672,12 @@ export interface MenuDto {
   imageFile?: File | undefined;
   /** Pixel size of that cropped square (the locked 1:1 contract sent to the media registry). */
   imageSize?: { width: number; height: number } | undefined;
-  /** Explicit publish intent: ACTIVE publishes the dish, DRAFT saves it unpublished. */
-  status?: Extract<ProductStatus, "ACTIVE" | "DRAFT"> | undefined;
+  /**
+   * The seller's intent for the dish. `PENDING_REVIEW` submits it for a Super Admin decision
+   * (a dish can never be published by the seller — `PUT …/status` refuses ACTIVE for a seller
+   * role), and `DRAFT` keeps it off every customer surface.
+   */
+  status?: Extract<ProductStatus, "PENDING_REVIEW" | "DRAFT"> | undefined;
   sellerId?: string | undefined;
   /**
    * Optional facet tags (superadmin-defined attribute options) applied to the dish, e.g. Patty:
@@ -5863,16 +5922,30 @@ export async function setMenuStatus(
   venueId: string,
   dishId: string,
   status: ProductStatus,
+  reason?: string,
 ): Promise<void> {
   const before = state().menus.find((m) => m.venueId === venueId && m.dishId === dishId);
+  const note = reason?.trim() ?? "";
   state().set((s) => ({
     menus: s.menus.map((m) =>
-      m.venueId === venueId && m.dishId === dishId ? { ...m, status } : m,
+      m.venueId === venueId && m.dishId === dishId
+        ? {
+            ...m,
+            status,
+            // The note travels with the decision: an approval or a resubmission clears it, a
+            // refusal / change request keeps the admin's reason on the row (0240).
+            reviewReason: status === "ACTIVE" || status === "PENDING_REVIEW" ? undefined : note || undefined,
+          }
+        : m,
     ),
   }));
   try {
     if (remoteConfigured()) {
-      await writeAwaited("put", `/seller/menus/${encodeURIComponent(venueId)}/${encodeURIComponent(dishId)}/status`, { status });
+      await writeAwaited(
+        "put",
+        `/seller/menus/${encodeURIComponent(venueId)}/${encodeURIComponent(dishId)}/status`,
+        note ? { status, reason: note } : { status },
+      );
     }
   } catch (err) {
     if (before) {
@@ -5882,7 +5955,12 @@ export async function setMenuStatus(
     }
     throw err;
   }
-  audit({ action: `MENU_${status}`, entity: "directory.menus", entityId: `${venueId}:${dishId}`, after: { status } });
+  audit({
+    action: `MENU_${status}`,
+    entity: "directory.menus",
+    entityId: `${venueId}:${dishId}`,
+    after: note ? { status, reason: note } : { status },
+  });
 }
 
 export async function setMenuInStock(venueId: string, dishId: string, inStock: boolean): Promise<void> {
