@@ -923,13 +923,13 @@ func (r *Repo) CreateZone(ctx context.Context, req zoneCreateRequest) (AdminZone
 		   spillover_enabled, spillover_wait_seconds, vertical_food_live,
 		   vertical_mart_live, vertical_pharma_live, soft_launch_phones)
 		select $1, $2, $3, $4, $5, $6, false, $7, $8, 1,
-		       case when $9 <> '' then t.pricing_override_json else null end,
-		       case when $9 <> '' then t.spillover_enabled else false end,
-		       case when $9 <> '' then t.spillover_wait_seconds else 90 end,
-		       case when $9 <> '' then t.vertical_food_live else true end,
-		       case when $9 <> '' then t.vertical_mart_live else true end,
-		       case when $9 <> '' then t.vertical_pharma_live else true end,
-		       case when $9 <> '' then t.soft_launch_phones else '{}'::text[] end
+		       case when $9 <> '' and t.zone_id is not null then t.pricing_override_json else null end,
+		       case when $9 <> '' and t.zone_id is not null then t.spillover_enabled else false end,
+		       case when $9 <> '' and t.zone_id is not null then t.spillover_wait_seconds else 90 end,
+		       case when $9 <> '' and t.zone_id is not null then t.vertical_food_live else true end,
+		       case when $9 <> '' and t.zone_id is not null then t.vertical_mart_live else true end,
+		       case when $9 <> '' and t.zone_id is not null then t.vertical_pharma_live else true end,
+		       case when $9 <> '' and t.zone_id is not null then t.soft_launch_phones else '{}'::text[] end
 		  from (select 1) one
 		  left join delivery.zones t on t.zone_id = $9
 		 limit 1`,
