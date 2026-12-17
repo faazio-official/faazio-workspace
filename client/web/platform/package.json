@@ -8,9 +8,9 @@
   },
   "scripts": {
     "dev": "next dev",
-    "predev": "node scripts/check-env.mjs",
+    "predev": "node scripts/check-env.mjs && node scripts/copy-maplibre-worker.mjs",
     "build": "next build",
-    "prebuild": "node scripts/check-env.mjs --strict",
+    "prebuild": "node scripts/check-env.mjs --strict && node scripts/copy-maplibre-worker.mjs",
     "start": "next start",
     "lint": "eslint .",
     "check:theme": "node scripts/check-theme.mjs",

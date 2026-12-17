@@ -11,6 +11,7 @@ import type {
   StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { MAPLIBRE_WORKER_URL } from "@/lib/maplibreWorkerUrl";
 import type { AdminZone, UnservedHotspot } from "@/lib/api/zones";
 
 const MAP_BG = "#080d1a";
@@ -142,6 +143,10 @@ export function ZoneBaseMap({
           import("pmtiles"),
         ]);
         if (cancelled || !containerRef.current) return;
+
+        // MapLibre's default worker URL resolves next to its bundled chunk, which Next never serves
+        // (the request gets the HTML 404 page). Point it at the copy in public/maplibre/ instead.
+        maplibre.setWorkerUrl(MAPLIBRE_WORKER_URL);
 
         if (!protocolRegistered) {
           const protocol = new pmtiles.Protocol();
