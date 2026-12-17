@@ -7,6 +7,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { ChevronDown, Copy, Eye, KeyRound, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -590,8 +591,9 @@ function CredentialsPage() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="setup" />
       <PageHeader
-        title="Portal credentials"
+        title="Logins & Keys"
         actions={
           <div className="flex items-center gap-2">
             <span className="num text-[12px] text-muted-foreground">
@@ -696,23 +698,27 @@ function CredentialsPage() {
           empty={
             filtersActive || query.trim() ? (
               <EmptyState
+                icon={Eye}
                 title="No matching credentials"
-                description="Try a different search, state or district, or clear the filters."
+                description="Change the search or filters."
               />
             ) : tab === "TRASH" ? (
               <EmptyState
+                icon={Trash2}
                 title="Nothing deleted"
-                description="A deleted login sits here for 7 days so a mistake can be undone."
+                description="Restorable for 7 days."
               />
             ) : tab === "SELLERS" ? (
               <EmptyState
+                icon={KeyRound}
                 title="Every seller has a login"
-                description="Approving a seller application mints their login — it appears here."
+                description="Minted when an application is approved."
               />
             ) : (
               <EmptyState
+                icon={KeyRound}
                 title="No admin logins"
-                description="Create a district-admin login to give that district console access."
+                description="Create a district-admin login."
               />
             )
           }
@@ -919,12 +925,12 @@ function CredentialsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Reset password for {resetting?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Their current password and every active session stop working immediately.
+              Current password and every session stop working.
               {resetting?.role === "SUPER_ADMIN"
-                ? " The new password is active right away — a super admin is never asked to change it."
+                ? " Active right away."
                 : resetForceChange
-                  ? " They must change the temporary password on next sign-in."
-                  : " The new password is active right away — no forced change."}
+                  ? " They must change it on next sign-in."
+                  : " Active right away — no forced change."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5 py-2">
@@ -981,8 +987,7 @@ function CredentialsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Their login stops working immediately and every session is revoked. The credential moves
-              to Trash and can be restored for 7 days — after that it is removed for good.
+              Login stops now and every session is revoked. Restorable for 7 days.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5 py-2">
@@ -1097,9 +1102,9 @@ function ViewPasswordDialog({
                   <Copy className="size-4" /> Copy
                 </Button>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                Stored encrypted. Every password set, changed or reset in the portal is archived for
-                this view.
+              <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <KeyRound className="size-3.5 shrink-0" aria-hidden />
+                Encrypted at rest. Every password is archived for this view.
               </p>
             </>
           )}

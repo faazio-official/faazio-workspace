@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { DataShell } from "@/components/patterns/DataState";
 import { formatINR, formatNumber } from "@/lib/format";
 import { useDistricts, usePortalLoading, useVelocity } from "@/lib/api/hooks";
@@ -33,10 +34,9 @@ function VelocityPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Vertical velocity"
-        description="What is moving — Mart, Food and Pharma volume with the top categories inside each."
-      />
+      <SuperHubTabs hub="insights" />
+
+      <PageHeader title="Speed" description="Order volume by vertical." />
       <div className="flex flex-wrap items-end gap-2 rounded-[10px] border border-border bg-card px-3 py-2.5">
         <label className="flex flex-col gap-1">
           <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">District</span>

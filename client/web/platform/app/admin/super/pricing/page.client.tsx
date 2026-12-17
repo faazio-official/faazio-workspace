@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bike, Loader2, RotateCcw, Save, Store } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -197,15 +198,16 @@ export default function OrderPricingPage() {
 
   return (
     <>
+      <SuperHubTabs hub="fees" className="mb-6" />
       <header className="mb-7 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 border-b border-border pb-5">
         <div className="max-w-[64ch]">
           <p className="mb-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
             Rate sheet
           </p>
-          <h1 className="font-display text-[30px] leading-[1.12] text-foreground">Order pricing</h1>
-          <p className="mt-2 text-[13px] leading-6 text-muted-foreground">
-            Every number on the customer&rsquo;s bill, in one place. The delivery card here is the same one the
-            live customer quote charges, so the preview and the checkout can never disagree.
+          <h1 className="font-display text-[30px] leading-[1.12] text-foreground">Order Fees</h1>
+          <p className="mt-2 flex items-center gap-1.5 text-[13px] leading-6 text-muted-foreground">
+            <Store className="size-3.5 shrink-0" aria-hidden />
+            Every number on the customer&rsquo;s bill.
           </p>
         </div>
         <div className="flex items-center gap-2 pb-1">
@@ -241,9 +243,6 @@ export default function OrderPricingPage() {
             <>
               <div className="px-5 py-5">
                 <h2 className="font-display text-[16px] text-foreground">Menu markup</h2>
-                <p className="mt-1 max-w-[58ch] text-[12px] leading-5 text-muted-foreground">
-                  What Faazio adds over the restaurant&apos;s own menu price. The customer sees both lines.
-                </p>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <NumberField
                     id="menu-markup"
@@ -258,9 +257,6 @@ export default function OrderPricingPage() {
 
               <div className="px-5 py-5">
                 <h2 className="font-display text-[16px] text-foreground">GST &amp; other charges</h2>
-                <p className="mt-1 max-w-[58ch] text-[12px] leading-5 text-muted-foreground">
-                  Charged on the Faazio menu price. A delivered order and a self pickup order pay different shares.
-                </p>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <NumberField
                     id="delivery-charge"
@@ -283,9 +279,6 @@ export default function OrderPricingPage() {
 
               <div className="px-5 py-5">
                 <h2 className="font-display text-[16px] text-foreground">Delivery card</h2>
-                <p className="mt-1 max-w-[58ch] text-[12px] leading-5 text-muted-foreground">
-                  Shared with the live customer quote: the base fee covers the first distance, then every extra km is added.
-                </p>
                 <div className="mt-4 grid gap-4 sm:grid-cols-3">
                   <NumberField
                     id="base-distance"
@@ -316,9 +309,6 @@ export default function OrderPricingPage() {
 
               <div className="px-5 py-5">
                 <h2 className="font-display text-[16px] text-foreground">Surge &amp; offers</h2>
-                <p className="mt-1 max-w-[58ch] text-[12px] leading-5 text-muted-foreground">
-                  A rain surge is added to delivered orders only; the festival offer is taken off every order.
-                </p>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2">
                   <NumberField
                     id="rain-surge"
@@ -504,9 +494,6 @@ export default function OrderPricingPage() {
               </div>
             </div>
           </div>
-          <p className="mx-auto mt-3 max-w-[340px] text-center text-[11px] leading-4 text-muted-foreground">
-            This is the bill a customer reads before paying. Self pickup drops the delivery card and the rain surge.
-          </p>
         </aside>
       </div>
     </>

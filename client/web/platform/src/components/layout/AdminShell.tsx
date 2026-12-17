@@ -19,9 +19,11 @@ import {
 import {
   activeNavHref,
   DISTRICT_ADMIN_NAV,
+  navGuard,
   normalizeNavPath,
   SUPER_ADMIN_NAV,
-} from "@/components/layout/nav";import { MobileNavDrawer } from "@/components/layout/MobileNavDrawer";
+} from "@/components/layout/nav";
+import { MobileNavDrawer } from "@/components/layout/MobileNavDrawer";
 import { SidebarNavGroupLabel, SidebarNavLink } from "@/components/layout/SidebarNavLink";
 import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -80,9 +82,10 @@ export function AdminShell({
   );
   const groups = useMemo(() => Array.from(new Set(nav.map((i) => i.group))), [nav]);
   const current = activeNavHref(pathname, nav);
-  const guardHref = activeNavHref(pathname, fullNav);
-  const guardItem = guardHref ? (fullNav.find((i) => normalizeNavPath(i.to) === guardHref) ?? null) : null;
-  const deniedItem = guardItem && !nav.includes(guardItem) ? guardItem : null;
+  // A hub tab keeps its own capability, so a deep link to a route this grant does not cover
+  // (e.g. Rider Payouts without `deliveryPayouts.read`) still renders the no-access state.
+  const route = navGuard(pathname, fullNav);
+  const deniedItem = route && route.capability && !can(session, route.capability) ? route : null;
   const closeMobileNav = useCallback(() => setMobileNav(false), []);
 
   useEffect(() => {

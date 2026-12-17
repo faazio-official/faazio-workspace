@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { KpiStrip } from "@/components/patterns/KpiCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import {
@@ -46,10 +47,9 @@ export function RiderTipsPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Rider tips"
-        description="Customer tips collected on completed deliveries, per order and per rider."
-      />
+      <SuperHubTabs hub="payouts" />
+
+      <PageHeader title="Rider Tips" description="Customer tips, per order and rider." />
 
       <KpiStrip
         items={[

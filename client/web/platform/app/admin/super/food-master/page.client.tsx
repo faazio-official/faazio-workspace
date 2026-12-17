@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -116,10 +117,8 @@ export default function FoodMasterPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Food master data"
-        description="Reference data for the FOOD catalogue: cuisine taxonomy, store rules and sample dish templates."
-      />
+      <SuperHubTabs hub="categories" />
+      <PageHeader title="Food List" description="Cuisine taxonomy, store rules, sample dishes." />
 
       <div className="flex flex-wrap items-center gap-1.5">
         {TABS.map((t) => (

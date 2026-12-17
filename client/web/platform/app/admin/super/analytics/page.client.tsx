@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { KpiStrip } from "@/components/patterns/KpiCard";
@@ -74,9 +75,11 @@ function SuperAnalytics() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="insights" />
+
       <PageHeader
         title="Global analytics"
-        description="Platform GMV, orders and category mix across every district."
+        description="GMV, orders and category mix, all districts."
         actions={
           <div className="flex items-center gap-1.5">
             {PERIODS.map((option) => (

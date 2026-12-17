@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -101,10 +102,9 @@ function PlatformUsers() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Users"
-        description="Platform-wide customer directory, newest sign-ups first — filter by state and district, and find any customer by phone, customer id or pincode. Read-only."
-      />
+      <SuperHubTabs hub="customers" />
+
+      <PageHeader title="Customers" description="Read-only customer directory." />
 
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">

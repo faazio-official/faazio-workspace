@@ -2,6 +2,7 @@
 import { Fragment, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Badge } from "@/components/ui/badge";
@@ -83,10 +84,9 @@ function SellWithUsDrafts() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Sell with us drafts"
-        description="Half-filled applications mirrored from the app as the applicant types — every answer and every attachment they captured. Rows clear on submit; signed-out visitors never mirror a row, and draft image bytes never leave the phone."
-      />
+      <SuperHubTabs hub="sellers" />
+
+      <PageHeader title="New Drafts" description="Half-filled applications, cleared on submit." />
 
       <SectionCard
         title={rows.length === 1 ? "1 half-filled application" : `${rows.length} half-filled applications`}

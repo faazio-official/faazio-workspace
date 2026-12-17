@@ -113,7 +113,10 @@ export function AdminAlertBell() {
       <ul className="space-y-1">
         {alerts.slice(0, 5).map((alert) => (
           <li key={alert.alertId} className="flex items-start justify-between gap-2">
-            <Link className="underline-offset-2 hover:underline" href={`/admin/super/orders?order=${alert.customerOrderId}`}>
+            <Link
+              className="underline-offset-2 hover:underline"
+              href={`/admin/super/orders/${encodeURIComponent(alert.customerOrderId)}`}
+            >
               {TITLES[alert.kind] ?? alert.kind}
               <span className="text-muted-foreground"> · {alert.customerOrderId.slice(0, 8)}</span>
             </Link>

@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ChevronRight } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -510,10 +511,9 @@ function SuperProducts() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Global catalog"
-        description="Review submissions, keep pack prices honest and moderate every seller listing from one queue."
-      />
+      <SuperHubTabs hub="items" />
+
+      <PageHeader title="Items to Review" description="Approve, price and moderate every listing." />
 
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border p-3">

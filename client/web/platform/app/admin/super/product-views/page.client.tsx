@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -48,9 +49,10 @@ export default function ProductViewsPage() {
 
   return (
     <div className="space-y-5">
+      <SuperHubTabs hub="insights" />
       <PageHeader
         title="Product visits"
-        description="Daily visits counted from the customer app — one view per signed-in customer per product per IST day — and how many of those views became orders."
+        description="Daily visits, and how many became orders."
       />
 
       <div className="flex flex-wrap items-center gap-2">

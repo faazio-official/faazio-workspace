@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -65,9 +66,10 @@ export function DistrictCoveragePage() {
   const [stateFilter, setStateFilter] = useState("ALL");
   const states = useStates();
   const live = useAdminDistricts(stateFilter === "ALL" ? undefined : stateFilter);
-  const trash = useDeletedDistricts(stateFilter === "ALL" ? undefined : stateFilter);
-
   const [showTrash, setShowTrash] = useState(false);
+  // Only read the trash once the operator asks for it (the Deleted chip), instead of on page open.
+  const trash = useDeletedDistricts(stateFilter === "ALL" ? undefined : stateFilter, showTrash);
+
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -261,9 +263,11 @@ export function DistrictCoveragePage() {
 
   return (
     <div className="space-y-4">
+      <SuperHubTabs hub="setup" />
+
       <PageHeader
-        title="District coverage"
-        description="The authoritative district master. Sellers, district admins and payouts all point at these codes — deactivate a district to hide it from pickers, delete it only when nothing references it (restorable for 7 days, then purged)."
+        title="Zones"
+        description="District master — deactivate hides it from pickers, delete retires it for 7 days."
         actions={
           <div className="flex items-center gap-1.5">
             <ComponentHelp id="district-create" label="About creating a district" />
@@ -316,9 +320,7 @@ export function DistrictCoveragePage() {
             </Button>
           ) : (
             <span className="num ml-auto text-[12px] text-muted-foreground">
-              {showTrash
-                ? "Deleted districts are restorable for 7 days, then purged."
-                : `${rows.length} of ${items.length}`}
+              {showTrash ? "Restorable 7 days" : `${rows.length} of ${items.length}`}
             </span>
           )}
         </div>
@@ -329,15 +331,9 @@ export function DistrictCoveragePage() {
           isEmpty={rows.length === 0}
           empty={
             showTrash ? (
-              <EmptyState
-                title="Nothing deleted"
-                description="Deleted districts appear here for 7 days so a mistake can be undone."
-              />
+              <EmptyState title="Nothing deleted" description="Restorable for 7 days." />
             ) : (
-              <EmptyState
-                title="No districts"
-                description="Create a district to open coverage, or clear the search/filter."
-              />
+              <EmptyState title="No districts" description="Create one, or clear the search." />
             )
           }
         >
@@ -481,10 +477,7 @@ export function DistrictCoveragePage() {
         <SheetContent className="w-full overflow-y-auto sm:max-w-md">
           <SheetHeader>
             <SheetTitle>{editing ? `Edit ${editing.name}` : "New district"}</SheetTitle>
-            <SheetDescription>
-              The code is the stable key sellers and admins reference; it cannot change after
-              creation.
-            </SheetDescription>
+            <SheetDescription>Code is permanent.</SheetDescription>
           </SheetHeader>
           <div className="space-y-4 px-4 pb-6">
             <div className="space-y-1.5">

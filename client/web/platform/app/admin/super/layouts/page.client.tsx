@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { RotateCcw, Upload } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Button } from "@/components/ui/button";
@@ -110,10 +111,9 @@ export default function SduiLayoutsPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Layout history"
-        description="Every published version of a customer screen, what each district is pointed at, and a one-click rollback. Hero banners are authored on the App layout page."
-      />
+      <SuperHubTabs hub="app-look" />
+
+      <PageHeader title="Past Versions" description="Published versions and rollback." />
 
       <div className="flex flex-wrap items-center gap-2">
         {VERTICALS.map((v) => (

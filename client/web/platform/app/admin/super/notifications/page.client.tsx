@@ -66,7 +66,7 @@ function SuperNotifications() {
     <div className="space-y-4">
       <PageHeader
         title="Notifications"
-        description="Product submissions waiting on you, plus the delivery log for every notification the gateway sent."
+        description="Submissions waiting on you, plus the outbox log."
         actions={
           tab === "INBOX" ? (
             <button

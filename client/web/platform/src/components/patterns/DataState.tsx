@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { AlertTriangle, Inbox } from "lucide-react";
+import { AlertTriangle, Inbox, type LucideIcon } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 
@@ -18,15 +18,18 @@ export function EmptyState({
   title,
   description,
   action,
+  icon: Icon = Inbox,
 }: {
   title: string;
   description: string;
   action?: ReactNode | undefined;
+  /** Replaces the default inbox glyph so the empty slot reads at a glance. */
+  icon?: LucideIcon | undefined;
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
       <div className="flex size-10 items-center justify-center rounded-full bg-accent text-accent-foreground">
-        <Inbox className="size-5" />
+        <Icon className="size-5" aria-hidden />
       </div>
       <p className="text-[14px] font-medium text-foreground">{title}</p>
       <p className="max-w-sm text-[13px] text-muted-foreground">{description}</p>

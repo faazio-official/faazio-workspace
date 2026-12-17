@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AlertTriangle, KeyRound, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -324,10 +325,9 @@ function SuperSellers() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Sellers"
-        description="You can override any district admin decision; the override is logged."
-      />
+      <SuperHubTabs hub="sellers" />
+
+      <PageHeader title="All Sellers" description="Override any district admin decision." />
 
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">

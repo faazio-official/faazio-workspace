@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import {
   PhoneCanvas,
@@ -775,10 +776,9 @@ export default function SuperSduiStudio() {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="App layout"
-        description="Server-driven studio: order the native widgets, author the hero banner, publish once."
-      />
+      <SuperHubTabs hub="app-look" />
+
+      <PageHeader title="Home Layout" description="Order the native widgets and publish once." />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2">
