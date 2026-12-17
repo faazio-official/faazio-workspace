@@ -402,4 +402,15 @@ begin
   end;
 end $$;
 
+-- --------------------------------------------------------------------------- 7. seeded incentive rules (0241)
+do $$
+declare
+  n int;
+begin
+  select count(*) into n from delivery.incentive_rules where active and rule_id like 'rule-%';
+  if n < 3 then
+    raise exception 'seeded delivery.incentive_rules missing: found % active rule-%% rows, want >= 3', n;
+  end if;
+end $$;
+
 rollback;
