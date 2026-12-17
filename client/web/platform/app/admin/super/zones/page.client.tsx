@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { AlertTriangle, Layers, MapPin, Plus, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
+import { ZoneBaseMap } from "@/components/admin/ZoneBaseMap";
+import { config } from "@/lib/config";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
@@ -343,7 +345,19 @@ export default function ZonesPage() {
             />
           }>
             <div className="relative overflow-hidden bg-[#080d1a]">
-              <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} className="h-[520px] w-full">
+              {config.indiaPmtilesUrl ? (
+                <ZoneBaseMap
+                  pmtilesUrl={config.indiaPmtilesUrl}
+                  boundaryGeojsonUrl={config.indiaBoundaryGeojsonUrl}
+                  zones={visible}
+                  hotspots={hotspots}
+                  selectedZoneId={selected?.zoneId ?? selectedId}
+                  overlay={overlay}
+                  onSelect={setSelectedId}
+                />
+              ) : (
+                <>
+                  <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} className="h-[520px] w-full">
                 <defs>
                   <pattern id="zoneGrid" width="40" height="40" patternUnits="userSpaceOnUse">
                     <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" strokeWidth="1" />
@@ -378,7 +392,12 @@ export default function ZonesPage() {
                     </circle>
                   );
                 })}
-              </svg>
+                  </svg>
+                  <div className="absolute right-3 top-3 max-w-[240px] rounded-lg border border-slate-700 bg-slate-900/85 px-2.5 py-1.5 text-[11px] text-slate-400">
+                    Base map off — set NEXT_PUBLIC_INDIA_PMTILES_URL to load the India .pmtiles layer.
+                  </div>
+                </>
+              )}
               <div className="absolute left-3 top-3 flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300">
                 {(["status", "demand", "cash"] as const).map((mode) => (
                   <button

@@ -46,6 +46,10 @@ export const config = {
   termsUrl: env.termsUrl || DEFAULT_TERMS_URL,
   /** Privacy Policy URL, defaulting to the landing page when unset. */
   privacyUrl: env.privacyUrl || DEFAULT_PRIVACY_URL,
+  /** Cloudflare R2 byte-range vector tiles for the India base map (`.pmtiles`). Empty = grid fallback. */
+  indiaPmtilesUrl: env.indiaPmtilesUrl,
+  /** Optional India national/state boundary GeoJSON overlay. Empty = no overlay. */
+  indiaBoundaryGeojsonUrl: env.indiaBoundaryGeojsonUrl,
   /** Firebase Web project (phone OTP + web push). */
   firebase,
 } as const;
