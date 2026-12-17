@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: ms(14),
-    fontWeight: '700',
+    fontWeight: '600',
     color: foodTheme.textPrimary,
   },
   cuisine: {

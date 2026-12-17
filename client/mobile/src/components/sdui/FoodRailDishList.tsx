@@ -171,7 +171,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: vs(13),
-    fontWeight: '800',
+    fontWeight: '600',
     color: '#1E2022',
   },
   sub: {

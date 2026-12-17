@@ -482,7 +482,7 @@ const styles = StyleSheet.create({
   },
   editGroupText: {
     fontSize: ms(11),
-    fontWeight: '900',
+    fontWeight: '600',
     color: BLOOD_RED,
   },
   bellBtn: {
@@ -662,7 +662,7 @@ const styles = StyleSheet.create({
   filterPillText: {
     flexShrink: 1,
     fontSize: ms(11),
-    fontWeight: '700',
+    fontWeight: '600',
     color: BLOOD_TEXT,
   },
   filterPillTextActive: {

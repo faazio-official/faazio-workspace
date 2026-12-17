@@ -449,7 +449,7 @@ const styles = StyleSheet.create({
   disclaimerStoreName: {
     marginTop: vs(16),
     fontSize: ms(14),
-    fontWeight: '700',
+    fontWeight: '600',
     color: PHARMA_INK,
   },
   disclaimerAddress: {

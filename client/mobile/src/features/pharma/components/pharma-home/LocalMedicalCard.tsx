@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
     paddingVertical: vs(2),
   },
   closedBadgeText: { fontSize: ms(9), fontWeight: '700', color: '#FFFFFF', letterSpacing: 0.3 },
-  closedNote: { fontSize: ms(9), fontWeight: '600', color: '#8A8A8A', lineHeight: ms(12) },
+  closedNote: { fontSize: ms(11), fontWeight: '600', color: '#8A8A8A', lineHeight: ms(12) },
   textClosed: { color: '#8A8A8A' },
   distanceBadge: {
     position: 'absolute',
@@ -166,7 +166,7 @@ const styles = StyleSheet.create({
     gap: vs(5),
   },
   name: { fontSize: ms(14), fontWeight: '800', color: '#12312F' },
-  nameCompact: { fontSize: ms(10.5), lineHeight: ms(13) },
+  nameCompact: { fontSize: ms(11), lineHeight: ms(13) },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: hs(10) },
   ratingBadge: {
     flexDirection: 'row',

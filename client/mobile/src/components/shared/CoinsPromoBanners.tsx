@@ -163,12 +163,12 @@ const styles = StyleSheet.create({
   title: {
     color: parentRamp.onBase,
     fontSize: ms(15),
-    fontWeight: '700',
+    fontWeight: '600',
     letterSpacing: 0.2,
   },
   subtitle: {
     color: 'rgba(255,255,255,0.72)',
-    fontSize: ms(10.5),
+    fontSize: ms(11),
     fontWeight: '600',
     marginTop: vs(2),
   },

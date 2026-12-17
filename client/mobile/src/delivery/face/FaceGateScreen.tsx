@@ -648,7 +648,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COCKPIT.canvas, paddingTop: 56, paddingHorizontal: 20 },
   header: { marginBottom: 18 },
   eyebrow: { fontSize: 11, letterSpacing: 1.4, color: COCKPIT.inkMuted, fontWeight: '600' },
-  title: { fontSize: 26, fontWeight: '700', color: COCKPIT.ink, marginTop: 6 },
+  title: { fontSize: 26, fontWeight: '600', color: COCKPIT.ink, marginTop: 6 },
   subtitle: { fontSize: 14, color: COCKPIT.inkMuted, marginTop: 6, lineHeight: 20 },
   guideWrap: { gap: 14 },
   guideCard: {
@@ -660,7 +660,7 @@ const styles = StyleSheet.create({
   },
   guideCardDo: { borderColor: 'rgba(22,163,74,0.28)' },
   guideCardDont: { borderColor: 'rgba(220,38,38,0.22)' },
-  guideHeading: { fontSize: 12, fontWeight: '800', letterSpacing: 1.2 },
+  guideHeading: { fontSize: 12, fontWeight: '600', letterSpacing: 1.2 },
   guideRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   guideBullet: { width: 6, height: 6, borderRadius: 3, marginTop: 7 },
   guideText: { flex: 1, fontSize: 14, lineHeight: 20, color: COCKPIT.ink },
@@ -671,7 +671,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
   },
-  primaryCtaText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  primaryCtaText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
   previewLink: { alignItems: 'center', paddingVertical: 10 },
   previewLinkText: { color: COCKPIT.inkMuted, fontSize: 13, fontWeight: '600' },
   scanArea: { flex: 1, gap: 14 },
@@ -692,7 +692,7 @@ const styles = StyleSheet.create({
     padding: 28,
     gap: 8,
   },
-  cameraOfflineTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  cameraOfflineTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
   cameraOfflineBody: { color: 'rgba(255,255,255,0.72)', fontSize: 13, textAlign: 'center', lineHeight: 19 },
   secondaryCta: {
     marginTop: 10,
@@ -730,7 +730,7 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 18,
   },
-  simLabel: { fontSize: 10, letterSpacing: 1.2, fontWeight: '700', color: COCKPIT.inkMuted },
+  simLabel: { fontSize: 11, letterSpacing: 1.2, fontWeight: '600', color: COCKPIT.inkMuted },
   simRow: { flexDirection: 'row', gap: 8 },
   simButton: {
     flex: 1,
@@ -742,6 +742,6 @@ const styles = StyleSheet.create({
   },
   simButtonPrimary: { backgroundColor: COCKPIT.brand, borderColor: COCKPIT.brand },
   simButtonText: { color: COCKPIT.ink, fontSize: 13, fontWeight: '600' },
-  simButtonPrimaryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  simButtonPrimaryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
   simHint: { fontSize: 11, color: COCKPIT.inkMuted, lineHeight: 16 },
 });

@@ -233,7 +233,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: vs(4),
   },
-  groupName: { fontSize: ms(13), fontWeight: '700', color: foodTheme.textPrimary },
+  groupName: { fontSize: ms(13), fontWeight: '600', color: foodTheme.textPrimary },
   groupRule: { fontSize: ms(11), color: foodTheme.textMuted },
   row: {
     flexDirection: 'row',
@@ -281,5 +281,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   confirmDisabled: { opacity: 0.45 },
-  confirmText: { fontSize: ms(15), fontWeight: '700', color: foodTheme.white },
+  confirmText: { fontSize: ms(15), fontWeight: '600', color: foodTheme.white },
 });

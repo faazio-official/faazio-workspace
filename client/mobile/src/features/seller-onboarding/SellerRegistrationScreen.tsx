@@ -2694,7 +2694,7 @@ const styles = StyleSheet.create({
   conflictTitle: {
     flex: 1,
     fontSize: ms(14),
-    fontWeight: '800',
+    fontWeight: '600',
     color: neutral.ink,
   },
   conflictPill: {
@@ -2710,7 +2710,7 @@ const styles = StyleSheet.create({
   },
   conflictValue: {
     fontSize: ms(12),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.ink,
     flexShrink: 1,
   },
@@ -2722,8 +2722,8 @@ const styles = StyleSheet.create({
   },
   conflictBadge: {
     marginLeft: 'auto',
-    fontSize: ms(10),
-    fontWeight: '800',
+    fontSize: ms(11),
+    fontWeight: '600',
     letterSpacing: 0.4,
     textTransform: 'uppercase',
     color: semantic.warning,
@@ -2746,7 +2746,7 @@ const styles = StyleSheet.create({
   },
   conflictBtnText: {
     fontSize: ms(12),
-    fontWeight: '800',
+    fontWeight: '600',
     color: parentRamp.onBase,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
@@ -2761,12 +2761,12 @@ const styles = StyleSheet.create({
   },
   conflictSecondaryText: {
     fontSize: ms(12),
-    fontWeight: '700',
+    fontWeight: '600',
     color: parentRamp.base,
   },
   conflictHelper: {
     fontSize: ms(11),
-    fontWeight: '700',
+    fontWeight: '600',
     color: semantic.warning,
     marginTop: vs(6),
   },
@@ -2937,7 +2937,7 @@ const styles = StyleSheet.create({
     paddingVertical: vs(1),
     borderRadius: ms(9),
     overflow: 'hidden',
-    fontSize: ms(10),
+    fontSize: ms(11),
     fontWeight: '600',
     color: neutral.inkMuted,
     backgroundColor: neutral.card,
@@ -2966,7 +2966,7 @@ const styles = StyleSheet.create({
   workspaceEyebrow: {
     alignSelf: 'stretch',
     textAlign: 'center',
-    fontSize: ms(10),
+    fontSize: ms(11),
     fontWeight: '600',
     letterSpacing: 0.8,
     textTransform: 'uppercase',

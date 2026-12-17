@@ -349,7 +349,7 @@ const styles = StyleSheet.create({
   },
   menuSectionTitle: {
     fontSize: ms(15),
-    fontWeight: '800',
+    fontWeight: '600',
     color: foodTheme.textPrimary,
     letterSpacing: 0.2,
   },

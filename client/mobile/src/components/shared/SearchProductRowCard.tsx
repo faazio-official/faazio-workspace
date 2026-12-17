@@ -248,8 +248,8 @@ const styles = StyleSheet.create({
     paddingVertical: vs(1),
     borderRadius: ms(5),
     backgroundColor: 'rgba(17,24,39,0.08)',
-    fontSize: ms(10),
-    fontWeight: '700',
+    fontSize: ms(11),
+    fontWeight: '600',
     color: '#374151',
   },
   priceRow: {
@@ -267,7 +267,7 @@ const styles = StyleSheet.create({
     color: PRICE_COLOR,
   },
   originalPrice: {
-    fontSize: ms(10.5),
+    fontSize: ms(11),
     fontWeight: '400',
     color: TEXT_MUTED,
     textDecorationLine: 'line-through',

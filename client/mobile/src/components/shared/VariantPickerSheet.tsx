@@ -206,7 +206,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, marginRight: hs(8) },
   rowName: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   rowUnit: { marginTop: vs(1), fontSize: ms(11), color: neutral.inkMuted },
-  rowWindow: { marginTop: vs(2), fontSize: ms(10.5), fontWeight: '700', color: neutral.inkMuted },
+  rowWindow: { marginTop: vs(2), fontSize: ms(11), fontWeight: '600', color: neutral.inkMuted },
   rowPrices: { alignItems: 'flex-end', minWidth: ms(50) },
   rowPrice: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   rowStrike: {

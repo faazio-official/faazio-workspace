@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#15803D',
   },
-  dietBadgeText: { fontSize: ms(9), fontWeight: '700', color: '#15803D' },
+  dietBadgeText: { fontSize: ms(11), fontWeight: '600', color: '#15803D' },
   wrap: {
     marginBottom: vs(12),
     borderRadius: ms(14),

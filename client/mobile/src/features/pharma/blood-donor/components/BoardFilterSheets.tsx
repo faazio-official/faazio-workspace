@@ -200,7 +200,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  title: { fontSize: ms(18), fontWeight: '900', color: BLOOD_TEXT },
+  title: { fontSize: ms(18), fontWeight: '600', color: BLOOD_TEXT },
   subtitle: { fontSize: ms(12), color: BLOOD_TEXT_MUTED, marginTop: vs(4) },
   field: {
     width: '100%',
@@ -229,7 +229,7 @@ const styles = StyleSheet.create({
     borderBottomColor: BLOOD_BORDER,
   },
   clearRow: { borderBottomWidth: 0 },
-  rowText: { fontSize: ms(13), fontWeight: '700', color: BLOOD_TEXT },
+  rowText: { fontSize: ms(13), fontWeight: '600', color: BLOOD_TEXT },
   rowTextActive: { color: BLOOD_RED },
   stateRow: {
     flexDirection: 'row',

@@ -230,7 +230,7 @@ const friendsKPIs = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: neutral.card,
   },
-  value: { fontSize: ms(20), fontWeight: '700', color: neutral.ink },
+  value: { fontSize: ms(20), fontWeight: '600', color: neutral.ink },
   label: { fontSize: ms(11), color: neutral.inkMuted, marginTop: vs(2) },
 });
 
@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: GUTTER, gap: vs(14) },
   header: { flexDirection: 'row', alignItems: 'center', gap: hs(10), marginBottom: vs(4) },
   backButton: { padding: hs(4) },
-  headerTitle: { fontSize: ms(22), fontWeight: '700', color: neutral.ink },
+  headerTitle: { fontSize: ms(22), fontWeight: '600', color: neutral.ink },
   loader: { marginTop: vs(48) },
   error: { fontSize: ms(13), color: semantic.danger, textAlign: 'center', marginTop: vs(40) },
   hero: {
@@ -253,7 +253,7 @@ const styles = StyleSheet.create({
   heroArt: { position: 'absolute', top: vs(14), right: hs(18), opacity: 0.16 },
   heroLabel: { fontSize: ms(13), color: neutral.inkMuted },
   codeRow: { flexDirection: 'row', alignItems: 'center', gap: hs(8), marginTop: vs(6) },
-  code: { fontSize: ms(30), fontWeight: '800', letterSpacing: 2, color: parentRamp.base },
+  code: { fontSize: ms(30), fontWeight: '600', letterSpacing: 2, color: parentRamp.base },
   rulePill: {
     marginTop: vs(14),
     backgroundColor: semanticTint.success,
@@ -279,11 +279,11 @@ const styles = StyleSheet.create({
   statusPill: { borderRadius: 999, paddingHorizontal: hs(10), paddingVertical: vs(5) },
   statusPending: { backgroundColor: semanticTint.warning },
   statusRewarded: { backgroundColor: semanticTint.success },
-  statusText: { fontSize: ms(11), fontWeight: '700' },
+  statusText: { fontSize: ms(11), fontWeight: '600' },
   statusTextPending: { color: semantic.warning },
   statusTextRewarded: { color: semantic.success },
   applyCard: { backgroundColor: neutral.card, borderRadius: 16, padding: hs(16) },
-  applyTitle: { fontSize: ms(15), fontWeight: '700', color: neutral.ink, marginBottom: vs(10) },
+  applyTitle: { fontSize: ms(15), fontWeight: '600', color: neutral.ink, marginBottom: vs(10) },
   applyRow: { flexDirection: 'row', gap: hs(8) },
   applyInput: {
     flex: 1,
@@ -304,5 +304,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   applyButtonOff: { opacity: 0.5 },
-  applyButtonText: { color: parentRamp.onBase, fontWeight: '700', fontSize: ms(14) },
+  applyButtonText: { color: parentRamp.onBase, fontWeight: '600', fontSize: ms(14) },
 });

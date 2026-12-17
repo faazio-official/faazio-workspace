@@ -321,7 +321,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: ms(19),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.ink,
   },
 
@@ -342,7 +342,7 @@ const styles = StyleSheet.create({
   },
   heroLabel: {
     fontSize: ms(15),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.card,
   },
   heroValueRow: {
@@ -354,7 +354,7 @@ const styles = StyleSheet.create({
   heroValue: {
     fontSize: ms(42),
     lineHeight: ms(48),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.card,
     includeFontPadding: false,
   },
@@ -420,12 +420,12 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontSize: ms(18),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.ink,
   },
   sectionTitle: {
     fontSize: ms(17),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.ink,
   },
   viewAll: {
@@ -437,7 +437,7 @@ const styles = StyleSheet.create({
   },
   viewAllText: {
     fontSize: ms(13.5),
-    fontWeight: '700',
+    fontWeight: '600',
     color: parentRamp.base,
   },
   viewAllChevronOpen: {
@@ -491,7 +491,7 @@ const styles = StyleSheet.create({
     backgroundColor: parentRamp.tint,
   },
   referBody: { flex: 1 },
-  referTitle: { fontSize: ms(14), fontWeight: '700', color: neutral.ink },
+  referTitle: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
   referHint: { fontSize: ms(11), color: neutral.inkMuted, marginTop: vs(1) },
   noteRow: {
     flexDirection: 'row',
@@ -532,7 +532,7 @@ const styles = StyleSheet.create({
   },
   tileValue: {
     fontSize: ms(19),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.ink,
   },
 
@@ -546,7 +546,7 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: ms(15.5),
-    fontWeight: '700',
+    fontWeight: '600',
     color: neutral.ink,
     marginTop: vs(6),
   },
@@ -585,6 +585,6 @@ const styles = StyleSheet.create({
   },
   ledgerValue: {
     fontSize: ms(14),
-    fontWeight: '700',
+    fontWeight: '600',
   },
 });
