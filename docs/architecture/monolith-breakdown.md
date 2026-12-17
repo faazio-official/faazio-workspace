@@ -554,3 +554,12 @@ same context boundary as `PUT /seller/stores/{id}/availability`.
 
 Cache: no new key; menu writes keep invalidating `faazio:v1:directory:menu:{venueId}`. No extraction
 trigger (same directory context, Postgres).
+
+## Delivery enterprise controls (`0239`)
+
+Owned by `internal/delivery` (same context row above; no new package):
+
+- Rider endpoints: `PUT /delivery/me/upi-qr` (`SetRiderUPIQR`), `GET /delivery/incentives` (`getDeliveryIncentives` — active rules with live progress; returns `restricted: true` and no rules while `incentive_restricted_until > now()`), `GET /delivery/referrals` / `POST /delivery/referrals/apply` (`EnsureReferralCode`, `ApplyReferral`).
+- Admin endpoints: `GET|POST /admin/delivery/blackmarks`, `POST /admin/delivery/blackmarks/{blackmarkId}/revoke` (`ApplyBlackmark`, `RevokeBlackmark`), `GET|POST /admin/delivery/incentive-rules`, `PUT /admin/delivery/incentive-rules/{ruleId}` (`CreateIncentiveRule`, `UpdateIncentiveRule`), `GET /admin/delivery/referrals`, and the extended `PUT /admin/delivery-boys/{id}/controls` (`orderBlockedUntil`, `incentiveRestrictedUntil`).
+- Rules live in `internal/delivery/overhaul.go` (`assessBlackmark`, `nextRejectState`, `incentiveWindow`, `applyRiderControls`) with unit tests in `overhaul_rules_test.go`. Completion accrual runs inside the delivery-completion transaction (`accrueIncentivesTx`, `qualifyReferralTx`). The daily rejection cap blocks offers until the next IST midnight after the 5th rejection (`IncrementDailyReject`).
+- Portal: `client/web/platform/src/components/delivery/DeliveryControlsBoard.tsx` on `/admin/district/delivery/controls` and `/admin/super/delivery/controls`.

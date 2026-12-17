@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
@@ -24,6 +24,7 @@ import type {
 import { formatKm, formatEta } from '@/features/delivery-partner/routeGeometry';
 import { formatOnlineTime, headlineRupees } from '@/features/delivery-partner/format';
 import type { RiderPayout } from '@/services/api/GatewayClient';
+import { gateway } from '@/services/api/GatewayClient';
 import { useCockpitStore } from '@/state/deliveryCockpitStore';
 import { useCockpitData } from '../useCockpitData';
 import { CockpitScreen } from '../Shell';
@@ -45,11 +46,11 @@ type Props = CompositeScreenProps<
 
 const DAILY_DELIVERY_TARGET = 10;
 
-/** Bonus slabs by completed deliveries today (paisa). */
-const BONUS_SLABS = [
-  { at: 5, bonusPaisa: 4_000 },
-  { at: 10, bonusPaisa: 7_000 },
-] as const;
+/** One gateway-configured DAILY_ORDERS incentive rule (threshold in deliveries, bonus in paisa). */
+export interface DailyBonusRule {
+  threshold: number;
+  bonusPaisa: number;
+}
 
 export interface DeliveryProgress {
   /** One entry per delivery in the target; `true` once that delivery is done. */
@@ -64,16 +65,20 @@ export interface DeliveryProgress {
 
 /**
  * Delivery-count progress for the active gig: segmented milestone blocks plus the next bonus
- * unlock. Hourly duty time is not the reward unit — completed deliveries are.
+ * unlock. Slabs come from the gateway-configured DAILY_ORDERS incentive rules — never hardcoded.
  */
-export function deliveryProgress(completed: number): DeliveryProgress {
+export function deliveryProgress(completed: number, rules: DailyBonusRule[] = []): DeliveryProgress {
   const done = Math.max(0, Math.floor(completed));
-  const next = BONUS_SLABS.find((slab) => slab.at > done) ?? null;
+  const daily = rules
+    .filter((r) => r.threshold > 0)
+    .sort((a, b) => a.threshold - b.threshold);
+  const target = daily.length > 0 ? Math.max(...daily.map((r) => r.threshold)) : DAILY_DELIVERY_TARGET;
+  const next = daily.find((r) => r.threshold > done) ?? null;
   return {
-    blocks: Array.from({ length: DAILY_DELIVERY_TARGET }, (_, i) => i < done),
+    blocks: Array.from({ length: target }, (_, i) => i < done),
     completed: done,
-    target: DAILY_DELIVERY_TARGET,
-    remaining: next ? next.at - done : 0,
+    target,
+    remaining: next ? next.threshold - done : 0,
     bonusPaisa: next ? next.bonusPaisa : 0,
   };
 }
@@ -180,6 +185,7 @@ export function FeedScreen(_props: Props) {
   const shift = useCockpitStore((s) => s.shift);
   const [period, setPeriod] = useState<'day' | 'week'>('day');
   const [list, setList] = useState<'active' | 'history'>('active');
+  const [rules, setRules] = useState<DailyBonusRule[]>([]);
 
   const active = orders.filter(isActiveOrder);
   const offers = orders.filter((o) => o.status === 'ASSIGNED');
@@ -211,7 +217,28 @@ export function FeedScreen(_props: Props) {
     };
   }, [windowPayouts, rider]);
 
-  const progress = useMemo(() => deliveryProgress(kpis.deliveries), [kpis.deliveries]);
+  const progress = useMemo(() => deliveryProgress(kpis.deliveries, rules), [kpis.deliveries, rules]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void gateway
+      .getDeliveryIncentives()
+      .then((status) => {
+        if (cancelled || status.restricted) return;
+        setRules(
+          status.rules
+            .filter((r) => r.metric === 'DAILY_ORDERS')
+            .map((r) => ({ threshold: r.threshold, bonusPaisa: r.bonusPaisa })),
+        );
+      })
+      .catch(() => {
+        /* offline shell keeps the plain delivery count without bonus copy */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const zone = rider ? [rider.hubZone, rider.city].filter(Boolean).join(' · ') : 'Your assigned zone';
 
   const refreshControl = (

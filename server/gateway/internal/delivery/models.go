@@ -131,6 +131,39 @@ var ErrPaymentRequired = errors.New("delivery: payment not received")
 // seller pickup OTP (0194; previously the 0088 QR scan).
 var ErrPickupUnverified = errors.New("delivery: pickup OTP not verified")
 
+// ErrOrderBlocked is returned when the rider has an active order_blocked_until (blackmark penalty
+// or rejection cap). The message carries the block expiry as RFC3339.
+type ErrOrderBlocked struct{ Until time.Time }
+
+func (e *ErrOrderBlocked) Error() string {
+	return "rider is blocked from accepting orders until " + e.Until.UTC().Format(time.RFC3339)
+}
+
+// Blackmark reasons stored in delivery.rider_blackmarks.
+const (
+	BlackmarkDelay         = "DELAY"
+	BlackmarkFaceMismatch  = "FACE_MISMATCH"
+	BlackmarkOverrideAbuse = "OVERRIDE_ABUSE"
+	BlackmarkAdmin         = "ADMIN"
+)
+
+// DefaultBlackmarkPenalty is the health-score deduction per reason. FACE_MISMATCH also blocks
+// orders for 24h; any blackmark that drops health to or below SevereHealthThreshold is "severe"
+// and applies the same 24h block plus a 7-day incentive restriction.
+var DefaultBlackmarkPenalty = map[string]int{
+	BlackmarkDelay:         5,
+	BlackmarkFaceMismatch:  40,
+	BlackmarkOverrideAbuse: 25,
+	BlackmarkAdmin:         10,
+}
+
+const (
+	SevereHealthThreshold = 40
+	IncentiveRestrictionDays = 7
+	DailyRejectBlockLimit = 5
+	FaceMismatchBlockHours = 24
+)
+
 // Rider is one delivery.delivery_boys row. Phone is PII and only projected to auth-scoped callers.
 type Rider struct {
 	RiderID string `json:"riderId"`
@@ -165,6 +198,20 @@ type Rider struct {
 	// FaceRegistered tells the app-open gate whether a reference embedding exists (0203).
 	FaceRegistered bool   `json:"faceRegistered"`
 	CreatedAt      string `json:"createdAt"`
+
+	// 0239 enterprise controls. Effective flags are derived from the timestamps so the client never
+	// has to trust its own clock.
+	UPIQRURL                string  `json:"upiQrUrl"`
+	UPIQRAssetID            string  `json:"upiQrAssetId"`
+	HealthScore             int     `json:"healthScore"`
+	OrderBlockedUntil       string  `json:"orderBlockedUntil,omitempty"`
+	OrderBlocked            bool    `json:"orderBlocked"`
+	IncentiveRestrictedUntil string `json:"incentiveRestrictedUntil,omitempty"`
+	IncentiveRestricted     bool    `json:"incentiveRestricted"`
+	DailyRejectCount        int     `json:"dailyRejectCount"`
+	ReferralCode            string  `json:"referralCode,omitempty"`
+	ReferredByRiderID       string  `json:"referredByRiderId,omitempty"`
+	ZoneHeadID              string  `json:"zoneHeadId,omitempty"`
 }
 
 // Document is one delivery_documents row. FileKey is a private R2 object key, never a URL.

@@ -2870,6 +2870,14 @@ export class GatewayClient {
     });
   }
 
+  /** Public CDN URL for one ACTIVE PUBLIC media asset (empty string when it is not resolvable). */
+  async resolvePublicMediaUrl(assetId: string): Promise<string> {
+    const body = await this.http<{ assets?: { url?: string }[] }>(
+      `/media/resolve?ids=${encodeURIComponent(assetId)}`,
+    );
+    return body.assets?.[0]?.url ?? '';
+  }
+
   /**
    * Upload a KYC image to the private R2 bucket: mint → PUT straight to R2 → confirm. Returns the
    * object key + asset id the seller application stores (never a URL, never the image bytes).
@@ -3483,6 +3491,39 @@ export class GatewayClient {
     return this.http<{ qrUrl: string; assetId?: string }>('/app-config/delivery-upi-qr');
   }
 
+  /** Rider's own UPI QR photo (0239). Empty URL clears nothing — server requires a valid URL. */
+  async updateDeliveryUPIQR(url: string, assetId: string): Promise<DeliveryPartnerRider> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryPartnerRider>('/delivery/me/upi-qr', {
+      method: 'PUT',
+      body: JSON.stringify({ url, assetId }),
+    });
+  }
+
+  /** Active DB-configured incentive slabs with live progress; hidden when restricted. */
+  async getDeliveryIncentives(): Promise<DeliveryIncentiveStatus> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryIncentiveStatus>('/delivery/me/incentives');
+  }
+
+  async getDeliveryReferral(): Promise<DeliveryReferralInfo> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryReferralInfo>('/delivery/me/referral');
+  }
+
+  async applyDeliveryReferral(code: string): Promise<DeliveryPartnerRider> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryPartnerRider>('/delivery/me/referral/apply', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  }
+
+  async getDeliveryBlackmarks(): Promise<{ blackmarks: DeliveryBlackmark[]; healthScore: number }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{ blackmarks: DeliveryBlackmark[]; healthScore: number }>('/delivery/me/blackmarks');
+  }
+
   /**
    * Rider re-sends the customer handover code for an arrived DROP (the customer's inbox/push gets a
    * fresh 4-digit code; the digits never reach the rider). Recovers a lost, expired or locked code.
@@ -3829,6 +3870,65 @@ export interface DeliveryPartnerRider {
   createdAt: string;
   /** True once the rider's on-device face reference embedding is stored (0203). */
   faceRegistered?: boolean;
+  /** 0239 enterprise controls (server-derived flags; never trust a local clock). */
+  upiQrUrl?: string;
+  upiQrAssetId?: string;
+  healthScore?: number;
+  orderBlockedUntil?: string;
+  orderBlocked?: boolean;
+  incentiveRestrictedUntil?: string;
+  incentiveRestricted?: boolean;
+  dailyRejectCount?: number;
+  referralCode?: string;
+  referredByRiderId?: string;
+  zoneHeadId?: string;
+}
+
+export interface DeliveryIncentiveProgress {
+  ruleId: string;
+  title: string;
+  metric: 'DAILY_ORDERS' | 'WEEKLY_ORDERS' | 'REFERRALS';
+  threshold: number;
+  bonusPaisa: number;
+  current: number;
+  achieved: boolean;
+  accrued: boolean;
+  status?: string;
+}
+
+export interface DeliveryIncentiveStatus {
+  restricted: boolean;
+  restrictedUntil?: string;
+  rules: DeliveryIncentiveProgress[];
+  accruedPaisa: number;
+}
+
+export interface DeliveryReferral {
+  referralId: string;
+  referrerRiderId: string;
+  referredRiderId: string;
+  code: string;
+  status: 'PENDING' | 'QUALIFIED' | 'REWARDED';
+  qualifiedAt?: string;
+  rewardPaisa: number;
+  createdAt: string;
+}
+
+export interface DeliveryReferralInfo {
+  referralCode: string;
+  referred: boolean;
+  referrals: DeliveryReferral[];
+}
+
+export interface DeliveryBlackmark {
+  blackmarkId: string;
+  riderId: string;
+  orderId?: string;
+  reason: 'DELAY' | 'FACE_MISMATCH' | 'OVERRIDE_ABUSE' | 'ADMIN';
+  note?: string;
+  healthDelta: number;
+  createdAt: string;
+  revokedAt?: string;
 }
 
 /** `GET /delivery/me/zone-boundary` — the real H3 zone border for the rider map. */

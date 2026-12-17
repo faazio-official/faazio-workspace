@@ -83,8 +83,14 @@ func build() map[string]string {
 		"PUT /admin/categories/rail-layout", "PUT /admin/categories/{id}/attribute-groups")
 	add("storefronts.manage", "PUT /admin/seller-stores/{id}/customer-visibility")
 
-	add("riders.read", "GET /admin/delivery-boys", "GET /admin/delivery-boys/{id}/location")
-	add("riders.blacklist", "PUT /delivery/boys/{id}/blacklist")
+	add("riders.read", "GET /admin/delivery-boys", "GET /admin/delivery-boys/{id}/location",
+		"GET /admin/delivery/blackmarks", "GET /admin/delivery/referrals")
+	add("riders.blacklist", "PUT /delivery/boys/{id}/blacklist",
+		"POST /admin/delivery/blackmarks", "POST /admin/delivery/blackmarks/{blackmarkId}/revoke",
+		"PUT /admin/delivery-boys/{id}/controls")
+	add("riders.manage",
+		"GET /admin/delivery/incentive-rules", "POST /admin/delivery/incentive-rules",
+		"PUT /admin/delivery/incentive-rules/{ruleId}")
 
 	add("orders.read", "GET /admin/orders", "GET /admin/orders/{orderID}", "GET /admin/district/orders")
 	add("orders.manage", "PUT /admin/orders/{orderID}/status")

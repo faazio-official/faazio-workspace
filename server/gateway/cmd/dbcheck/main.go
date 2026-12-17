@@ -104,6 +104,14 @@ func main() {
 		{"0212 directory.stores.accepts_cod", `select (count(*)=1)::text from information_schema.columns where table_schema='directory' and table_name='stores' and column_name='accepts_cod'`, "true"},
 		{"0212 seller_detail_change_requests", `select count(*)::text from information_schema.tables where table_schema='sellers' and table_name='seller_detail_change_requests'`, "1"},
 		{"0212 one pending change per field", `select (count(*)=1)::text from pg_indexes where schemaname='sellers' and indexname='seller_detail_change_requests_one_pending_idx'`, "true"},
+		{"0239 delivery_boys control columns", `select (count(*)=10)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_boys' and column_name in ('upi_qr_url','upi_qr_asset_id','health_score','order_blocked_until','incentive_restricted_until','daily_reject_count','daily_reject_date','referral_code','referred_by_rider_id','zone_head_id')`, "true"},
+		{"0239 delivery_boys referral_code unique", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and indexname='delivery_boys_referral_code_uidx'`, "true"},
+		{"0239 rider_blackmarks table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='rider_blackmarks'`, "1"},
+		{"0239 blackmark reasons constrained", `select count(*)::text from pg_constraint c join pg_class t on t.oid=c.conrelid join pg_namespace n on n.oid=t.relnamespace where n.nspname='delivery' and t.relname='rider_blackmarks' and c.contype='c' and pg_get_constraintdef(c.oid) like '%FACE_MISMATCH%' and pg_get_constraintdef(c.oid) like '%OVERRIDE_ABUSE%' and pg_get_constraintdef(c.oid) like '%DELAY%' and pg_get_constraintdef(c.oid) like '%ADMIN%'`, "1"},
+		{"0239 delivery.incentive_rules table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='incentive_rules'`, "1"},
+		{"0239 delivery.rider_incentives table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='rider_incentives'`, "1"},
+		{"0239 delivery.rider_referrals table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='rider_referrals'`, "1"},
+		{"0239 delivery.rider_health_events table", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name='rider_health_events'`, "1"},
 	}
 	for _, p := range probes {
 		var got string

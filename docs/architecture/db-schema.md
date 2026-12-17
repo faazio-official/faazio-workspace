@@ -4299,3 +4299,13 @@ The order of the rule is pause → hours override → store window → item slot
 - `directory.dish_modifier_groups` + `directory.dish_modifiers` (paid add-ons, same bounds and delta).
 - RLS: sellers manage only sections/groups for their own store; public reads are through the gateway.
 - `dbcheck` probes assert the new tables, `menus.store_section_id` and indexes exist.
+
+## Delivery enterprise overhaul (`0239_delivery_enterprise_overhaul.sql`)
+
+- `delivery.delivery_boys` adds `upi_qr_url` / `upi_qr_asset_id` (rider's own collection QR), `health_score` (0–100, default 100), `order_blocked_until`, `incentive_restricted_until`, `daily_reject_count` + `daily_reject_date` (Asia/Kolkata), `referral_code` (unique), `referred_by`, `zone_head_id` (references another rider).
+- `delivery.rider_blackmarks`: one row per behaviour penalty (`blackmark_id`, `rider_id`, optional `order_id`, `reason`, `note`, `health_delta`, `created_by`, `created_at`, `revoked_at`, `revoked_by`, `revoke_note`). Reasons: `DELAY` (−5), `FACE_MISMATCH` (−40), `OVERRIDE_ABUSE` (−25), `ADMIN` (−10). `FACE_MISMATCH` or a severe penalty (health ≤ 40 or delta ≥ 25) sets `order_blocked_until = now() + 24h`; severe penalties also set `incentive_restricted_until = now() + 7d`.
+- `delivery.incentive_rules`: admin-configured slabs (`rule_id`, `title`, `metric` in `DAILY_ORDERS`/`WEEKLY_ORDERS`/`REFERRALS`, `threshold`, `bonus_paisa`, `active`, `valid_from`, `valid_to`, `created_by`, timestamps). No slab is hardcoded in the apps.
+- `delivery.rider_incentives`: accrued incentive ledger, one row per rider/rule/period (unique key keeps accrual idempotent).
+- `delivery.rider_referrals`: one row per referred rider (`referral_id`, `referrer_rider_id`, `referred_rider_id`, `code`, `status`, `qualified_at`, `reward_paisa`).
+- `delivery.rider_health_events`: audit log for every health delta (blackmark, revocation, admin adjustment, completion bonus).
+- `cmd/dbcheck` probes assert all of the above columns, tables and indexes exist.
