@@ -245,7 +245,8 @@ func (p *RoutesProvider) callRoutes(ctx context.Context, originLat, originLng, d
 		"travelMode":                "DRIVE",
 		"routingPreference":         "TRAFFIC_UNAWARE",
 		"requestedReferenceRoutes": []string{"SHORTER_DISTANCE"},
-	})	if err != nil {
+	})
+	if err != nil {
 		return RouteResult{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, routesDirectionsURL, bytes.NewReader(body))
