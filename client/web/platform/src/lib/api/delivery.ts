@@ -85,10 +85,10 @@ export interface DeliveryBoyLocation {
   source: "valkey" | "mirror" | "none";
 }
 
-export function listDeliveryApplications(
+export async function listDeliveryApplications(
   filter: { state?: string | undefined; status?: string | undefined } = {},
 ) {
-  return remote.get<DeliveryRider[]>("/delivery/register/pending", { query: filter });
+  return (await remote.get<DeliveryRider[]>("/delivery/register/pending", { query: filter })) ?? [];
 }
 
 export function getDeliveryApplication(id: string) {
@@ -160,14 +160,14 @@ export function activateDeliveryPartner(id: string) {
   return remote.put<DeliveryDetail>(`/delivery/register/${encodeURIComponent(id)}/activate`);
 }
 
-export function listDeliveryRiders(
+export async function listDeliveryRiders(
   filter: {
     state?: string | undefined;
     status?: string | undefined;
     available?: boolean | undefined;
   } = {},
 ) {
-  return remote.get<DeliveryRider[]>("/admin/delivery-boys", { query: filter });
+  return (await remote.get<DeliveryRider[]>("/admin/delivery-boys", { query: filter })) ?? [];
 }
 
 export function getDeliveryRiderLocation(id: string) {
@@ -258,7 +258,7 @@ export function listAdminDeliveryOrders(
     to?: string | undefined;
   } = {},
 ) {
-  return remote.get<AdminDeliveryOrder[]>("/admin/delivery/orders", { query: filter });
+  return (await remote.get<AdminDeliveryOrder[]>("/admin/delivery/orders", { query: filter })) ?? [];
 }
 
 export function getAdminDeliveryOrder(id: string) {
@@ -268,9 +268,11 @@ export function getAdminDeliveryOrder(id: string) {
 }
 
 export function listAdminOrderRiders(id: string, includeOffline = false) {
-  return remote.get<DeliveryRiderCandidate[]>(
-    `/admin/delivery/orders/${encodeURIComponent(id)}/riders`,
-    { query: { includeOffline } },
+  return (
+    (await remote.get<DeliveryRiderCandidate[]>(
+      `/admin/delivery/orders/${encodeURIComponent(id)}/riders`,
+      { query: { includeOffline } },
+    )) ?? []
   );
 }
 
@@ -307,7 +309,7 @@ export function listAdminDeliveryPayouts(
     to?: string | undefined;
   } = {},
 ) {
-  return remote.get<AdminDeliveryPayout[]>("/admin/delivery/payouts", { query: filter });
+  return (await remote.get<AdminDeliveryPayout[]>("/admin/delivery/payouts", { query: filter })) ?? [];
 }
 
 /** Mark Paid. No Razorpay transfer is initiated; the admin settles the rider in person. */

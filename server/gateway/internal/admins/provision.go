@@ -277,7 +277,7 @@ func checkCollisions(ctx context.Context, tx pgx.Tx, in CreateParams) (*Conflict
 // seller or to another roster row. Never blocks — policy decision (shared/SME phones). A fresh
 // phone yields no warnings.
 func phoneWarnings(ctx context.Context, tx pgx.Tx, in CreateParams) ([]string, error) {
-	var out []string
+	out := []string{}
 	// sellers.sellers.phone may carry +91/91/0 prefixes (legacy seed) while the roster stores the bare
 	// 10 digits — normalise the seller side to digits + strip leading 091/91/0 before comparing.
 	var sellerID string

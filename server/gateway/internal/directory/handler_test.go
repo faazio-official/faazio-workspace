@@ -351,3 +351,23 @@ func TestStoreLiveRequiresApproval(t *testing.T) {
 		t.Fatalf("approved go-live: status = %d body = %s, want 200", rec.Code, rec.Body.String())
 	}
 }
+
+// TestAllowedMenuStatusAdminQueueReadsPendingReview pins the queue's status contract: the Food
+// dish queue's default tab is PENDING_REVIEW, so the admin branch must accept every status a dish
+// can carry. A seller still cannot move a dish to ACTIVE.
+func TestAllowedMenuStatusAdminQueueReadsPendingReview(t *testing.T) {
+	for _, status := range []string{"DRAFT", "PENDING_REVIEW", "ACTIVE", "REJECTED", "CHANGES_REQUESTED", "DELISTED"} {
+		if !allowedMenuStatus(status, true) {
+			t.Errorf("allowedMenuStatus(%q, admin=true) = false, want true", status)
+		}
+	}
+	if allowedMenuStatus("NOT_A_STATUS", true) {
+		t.Error("allowedMenuStatus(NOT_A_STATUS, admin=true) = true, want false")
+	}
+	if allowedMenuStatus("ACTIVE", false) {
+		t.Error("a seller must not be able to set ACTIVE")
+	}
+	if !allowedMenuStatus("PENDING_REVIEW", false) {
+		t.Error("a seller must be able to submit a dish as PENDING_REVIEW")
+	}
+}

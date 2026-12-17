@@ -3209,7 +3209,7 @@ type SellerDetailChangeRequest struct {
 // be shaped one way on the seller's screen and another on the admin's.
 const detailRequestColumns = `r.request_id, r.seller_id, coalesce(r.store_id,''), r.request_type,
 	coalesce(r.current_snapshot,'{}'::jsonb)::text, coalesce(r.requested_payload,'{}'::jsonb)::text,
-	coalesce(r.seller_note,''), r.status, coalesce(s.owner_name,''), coalesce(s.contact_phone,''),
+	coalesce(r.seller_note,''), r.status, coalesce(s.owner_name,''), coalesce(s.phone,''),
 	coalesce(st.name,''), coalesce(r.reviewed_by,''), r.reviewed_at, coalesce(r.review_reason,''),
 	r.created_at, r.updated_at`
 

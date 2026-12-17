@@ -73,9 +73,11 @@ export default function SduiLayoutsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchSduiLiveLayout(scope)
+    // A surface that was never published (Pharma before its first publish) answers 404
+    // `sdui_layout_missing`: that is "nothing live yet", not a failed read.
+    fetchSduiLiveLayout(scope, { allowMissing: true })
       .then((live) => {
-        if (!cancelled) setLiveWidgets(live.widgets.length);
+        if (!cancelled) setLiveWidgets((live.widgets ?? []).length);
       })
       .catch(() => {
         if (!cancelled) setLiveWidgets(null);
@@ -157,7 +159,7 @@ export default function SduiLayoutsPage() {
       </SectionCard>
 
       <SectionCard title="Versions" bodyClassName="p-0">
-        <DataShell loading={loading} isEmpty={versions.length === 0} empty={          <EmptyState title="No versions yet" description="Publish a banner to create the first layout version." />}>
+        <DataShell loading={loading} error={loadError} isEmpty={versions.length === 0} empty={          <EmptyState title="No versions yet" description="Publish a banner to create the first layout version." />}>
           <Table>
             <TableHeader>
               <TableRow>

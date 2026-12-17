@@ -1913,6 +1913,9 @@ func (h *Handler) adminMenuQueue(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "directory_unavailable", "directory unavailable")
 		return
 	}
+	if items == nil {
+		items = []SellerMenu{}
+	}
 	httpx.JSON(w, http.StatusOK, items)
 }
 
@@ -1994,8 +1997,11 @@ func (h *Handler) menuOwner(r *http.Request, venueID, dishID string) (sellerID s
 // (DELISTED) — never ACTIVE. Admins keep every moderation transition plus the pull.
 func allowedMenuStatus(status string, admin bool) bool {
 	if admin {
+		// The admin queue reads every status a dish can carry — including the seller's own
+		// pending submission and draft. The seller branch below never accepts ACTIVE or the
+		// moderation-only transitions.
 		switch status {
-		case "ACTIVE", "REJECTED", "CHANGES_REQUESTED", "DELISTED":
+		case "DRAFT", "PENDING_REVIEW", "ACTIVE", "REJECTED", "CHANGES_REQUESTED", "DELISTED":
 			return true
 		}
 		return false

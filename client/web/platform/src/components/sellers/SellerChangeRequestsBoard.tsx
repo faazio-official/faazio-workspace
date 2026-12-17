@@ -113,18 +113,22 @@ export function SellerChangeRequestsBoard() {
   const [status, setStatus] = useState<(typeof STATUSES)[number]>("PENDING");
   const [rows, setRows] = useState<SellerDetailChangeRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<SellerDetailChangeRequest | null>(null);
   const [reason, setReason] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      setRows(
-        await fetchAdminSellerDetailChangeRequests(status === "ALL" ? undefined : status),
-      );
-    } catch {
-      toast.error("Could not load seller change requests");
+      const next = await fetchAdminSellerDetailChangeRequests(status === "ALL" ? undefined : status);
+      setRows(next ?? []);
+    } catch (err) {
+      setRows([]);
+      const message = err instanceof Error && err.message ? err.message : "Could not load seller change requests";
+      setLoadError(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -185,6 +189,7 @@ export function SellerChangeRequestsBoard() {
         </div>
         <DataShell
           loading={loading}
+          error={loadError}
           isEmpty={rows.length === 0}
           empty={
             <EmptyState
@@ -205,7 +210,7 @@ export function SellerChangeRequestsBoard() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((row) => (
+              {(rows ?? []).map((row) => (
                 <TableRow key={row.requestId} className="align-top">
                   <TableCell className="text-[13px] font-medium">
                     {row.ownerName || row.sellerId}

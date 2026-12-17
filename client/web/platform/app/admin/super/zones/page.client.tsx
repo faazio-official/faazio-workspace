@@ -163,7 +163,7 @@ export default function ZonesPage() {
       setBoundaryDraft("");
       return;
     }
-    setBoundaryDraft(selected.h3Cells.join("\n"));
+    setBoundaryDraft((selected.h3Cells ?? []).join("\n"));
     setSplitCells([]);
     setMergeTarget("");
     setRollbackVersion(String(Math.max(1, selected.boundaryVersion - 1)));
@@ -793,7 +793,7 @@ export default function ZonesPage() {
                       placeholder="New zone name"
                     />
                     <div className="max-h-36 space-y-1 overflow-y-auto">
-                      {selected.h3Cells.map((cell) => (
+                      {(selected.h3Cells ?? []).map((cell) => (
                         <label key={cell} className="flex items-center gap-2 text-[11px]">
                           <input
                             type="checkbox"

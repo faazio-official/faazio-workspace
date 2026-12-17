@@ -1476,7 +1476,7 @@ func (s *Service) railFillSource(ctx context.Context, sections []contracts.SduiS
 			if pool, ok := pools[key]; ok {
 				return pool, nil
 			}
-			var rows []contracts.Product
+			rows := []contracts.Product{}
 			var err error
 			if rule.discounted {
 				rows, err = feeder.NewestDiscounted(ctx, rule.app, district, rule.taxonomy, limit)

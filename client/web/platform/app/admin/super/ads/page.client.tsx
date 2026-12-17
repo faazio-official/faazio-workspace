@@ -258,7 +258,7 @@ function SellerAdsPanel({ sellerId, onChanged }: { sellerId: string; onChanged: 
               {orders.map((order) => (
                 <TableRow key={order.orderId} className="h-14">
                   <TableCell className="text-xs font-semibold">
-                    {order.title || order.items[0]?.name || "Campaign"}
+                    {order.title || order.items?.[0]?.name || "Campaign"}
                   </TableCell>
                   <TableCell className="num text-xs text-muted-foreground">
                     {new Date(order.startsAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
@@ -349,7 +349,7 @@ function AdDrawer({
   const seedKey = `${sellerId}:${editing?.orderId ?? "new"}`;
   if (open && seeded !== seedKey) {
     setSeeded(seedKey);
-    setPicked(editing ? editing.items.map((i) => i.productId) : []);
+    setPicked(editing ? (editing.items ?? []).map((i) => i.productId) : []);
     setBudget(editing ? String(Math.round(editing.budgetPaisa / 100)) : "1000");
     setQuery("");
   }

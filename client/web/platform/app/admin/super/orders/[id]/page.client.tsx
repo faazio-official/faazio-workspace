@@ -182,7 +182,7 @@ function AdminOrderDetail() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {order.lineItems.map((line) => (
+            {(order.lineItems ?? []).map((line) => (
               <TableRow key={line.lineId} className="h-12">
                 <TableCell className="text-[13px] font-medium">{line.name}</TableCell>
                 <TableCell className="text-[12px] text-muted-foreground">{line.variant || "—"}</TableCell>

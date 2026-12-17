@@ -153,8 +153,10 @@ export function updateZoneControls(
   return remote.patch<AdminZone>(`/admin/zones/${encodeURIComponent(zoneId)}/controls`, input);
 }
 
-export function listUnservedHotspots(bbox = "") {
-  return remote.get<UnservedHotspot[]>("/admin/zones/unserved-hotspots", {
-    query: bbox ? { bbox } : {},
-  });
+export async function listUnservedHotspots(bbox = "") {
+  return (
+    (await remote.get<UnservedHotspot[]>("/admin/zones/unserved-hotspots", {
+      query: bbox ? { bbox } : {},
+    })) ?? []
+  );
 }

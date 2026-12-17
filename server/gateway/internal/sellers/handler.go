@@ -2741,6 +2741,9 @@ func (h *Handler) listSellerFeeChangeRequests(w http.ResponseWriter, r *http.Req
 		httpx.Fail(w, http.StatusInternalServerError, "requests_unavailable", "fee-change requests unavailable")
 		return
 	}
+	if items == nil {
+		items = []FeeChangeRequest{}
+	}
 	httpx.JSON(w, http.StatusOK, items)
 }
 
@@ -2761,6 +2764,9 @@ func (h *Handler) listFeeChangeRequests(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "requests_unavailable", "fee-change requests unavailable")
 		return
+	}
+	if items == nil {
+		items = []FeeChangeRequest{}
 	}
 	if allowed := auth.AllowedVerticals(r.Context()); allowed != nil {
 		filtered := items[:0]
@@ -3054,6 +3060,9 @@ func (h *Handler) listSellerDetailChangeRequests(w http.ResponseWriter, r *http.
 		httpx.Fail(w, http.StatusInternalServerError, "requests_unavailable", "change requests unavailable")
 		return
 	}
+	if items == nil {
+		items = []SellerDetailChangeRequest{}
+	}
 	httpx.JSON(w, http.StatusOK, items)
 }
 
@@ -3064,6 +3073,9 @@ func (h *Handler) listAdminDetailChangeRequests(w http.ResponseWriter, r *http.R
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "requests_unavailable", "change requests unavailable")
 		return
+	}
+	if items == nil {
+		items = []SellerDetailChangeRequest{}
 	}
 	if allowed := auth.AllowedVerticals(r.Context()); allowed != nil {
 		filtered := items[:0]

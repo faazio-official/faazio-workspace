@@ -532,7 +532,7 @@ export interface UpdateAppConfigInput {
 
 /** Superadmin-only: every app_config row. Secret values are masked by the gateway as `null`. */
 export async function listAppConfig(): Promise<AppConfigRow[]> {
-  const res = await remote.get<{ items?: AppConfigRow[] }>("/admin/app-config");
+  const res = (await remote.get<{ items?: AppConfigRow[] }>("/admin/app-config")) ?? {};
   return res.items ?? [];
 }
 
@@ -708,9 +708,15 @@ export async function revokeSellerDevice(sellerId: string, sessionId: string): P
 
 /** Superadmin-only: one seller's sales, fee, settlement and view-to-order ledger. */
 export async function fetchSellerLedger(sellerId: string, days = 30): Promise<SellerLedger> {
-  return remote.get<SellerLedger>(
+  const res = (await remote.get<SellerLedger>(
     `/admin/sellers/${encodeURIComponent(sellerId)}/ledger?days=${days}`,
-  );
+  )) ?? ({} as SellerLedger);
+  return {
+    ...res,
+    stores: res.stores ?? [],
+    series: res.series ?? [],
+    products: res.products ?? [],
+  };
 }
 
 /** One IST day of product visits across the marketplace. */
@@ -740,7 +746,13 @@ export interface TrafficOverview {
 
 /** Superadmin-only: daily product visits and per-store view-to-order conversion. */
 export async function fetchProductViews(days = 30): Promise<TrafficOverview> {
-  return remote.get<TrafficOverview>(`/admin/product-views?days=${days}`);
+  const res = (await remote.get<TrafficOverview>(`/admin/product-views?days=${days}`)) ?? ({} as TrafficOverview);
+  return {
+    days: res.days ?? days,
+    totals: res.totals ?? { date: "", views: 0 },
+    daily: res.daily ?? [],
+    stores: res.stores ?? [],
+  };
 }
 
 export type PayoutCycle = "WEEKLY" | "MONTHLY";
@@ -1098,18 +1110,18 @@ export async function fetchFoodMaster(): Promise<FoodMasterData> {
 /** Superadmin-only: every category (including deactivated) for the portal, optionally app-scoped. */
 export async function listCategories(app?: CategoryApp | "ALL"): Promise<CategoryRow[]> {
   const q = app && app !== "ALL" ? `?app=${app}` : "";
-  return remote.get<CategoryRow[]>(`/admin/categories${q}`);
+  return (await remote.get<CategoryRow[]>(`/admin/categories${q}`)) ?? [];
 }
 
 /** Superadmin-only: the soft-deleted categories still inside the 7-day undo window. */
 export async function listDeletedCategories(app?: CategoryApp | "ALL"): Promise<CategoryRow[]> {
   const q = app && app !== "ALL" ? `?app=${app}` : "";
-  return remote.get<CategoryRow[]>(`/admin/categories/trash${q}`);
+  return (await remote.get<CategoryRow[]>(`/admin/categories/trash${q}`)) ?? [];
 }
 
 /** Superadmin-only: one curated header list (`?header=`), e.g. the shared Main App Header table. */
 export async function listCategoriesByHeader(header: CategoryHeader): Promise<CategoryRow[]> {
-  return remote.get<CategoryRow[]>(`/admin/categories?header=${header}`);
+  return (await remote.get<CategoryRow[]>(`/admin/categories?header=${header}`)) ?? [];
 }
 
 /**
@@ -1233,7 +1245,7 @@ export async function purgeCategory(id: string): Promise<void> {
 
 /** Superadmin-only: every GST rate slab, active and deactivated (`GET /admin/tax/gst-rate-categories`). */
 export async function listGSTRateCategories(): Promise<GSTRateCategory[]> {
-  return remote.get<GSTRateCategory[]>("/admin/tax/gst-rate-categories");
+  return (await remote.get<GSTRateCategory[]>("/admin/tax/gst-rate-categories")) ?? [];
 }
 
 /** Superadmin-only: create or update one GST rate slab. */
@@ -1251,7 +1263,7 @@ export async function deleteGSTRateCategory(id: string): Promise<void> {
 /** Superadmin-only: the GST links of every category, or one (`?category_id=`). */
 export async function listCategoryGSTRates(categoryId?: string): Promise<CategoryGSTRate[]> {
   const q = categoryId ? `?category_id=${encodeURIComponent(categoryId)}` : "";
-  return remote.get<CategoryGSTRate[]>(`/admin/tax/category-gst-rates${q}`);
+  return (await remote.get<CategoryGSTRate[]>(`/admin/tax/category-gst-rates${q}`)) ?? [];
 }
 
 /** Superadmin-only: link one category to a GST rate slab (the slab's own percentage is copied). */
@@ -2422,14 +2434,14 @@ function adminOrderQuery(filter: AdminOrdersFilter): Record<string, string | num
 /** SUPER_ADMIN: every order across all districts/states (real customer identity, live filters). */
 export async function fetchAdminOrders(filter: AdminOrdersFilter = {}): Promise<OrderRecord[]> {
   if (!remoteConfigured()) return [];
-  const rows = await remote.get<Raw[]>("/admin/orders", { query: adminOrderQuery(filter) });
+  const rows = (await remote.get<Raw[]>("/admin/orders", { query: adminOrderQuery(filter) })) ?? [];
   return (toCamel(rows) as Raw[]).map(mapAdminOrderRow);
 }
 
 /** DISTRICT_ADMIN: orders scoped server-side to the caller's own district. */
 export async function fetchDistrictAdminOrders(filter: AdminOrdersFilter = {}): Promise<OrderRecord[]> {
   if (!remoteConfigured()) return [];
-  const rows = await remote.get<Raw[]>("/admin/district/orders", { query: adminOrderQuery(filter) });
+  const rows = (await remote.get<Raw[]>("/admin/district/orders", { query: adminOrderQuery(filter) })) ?? [];
   return (toCamel(rows) as Raw[]).map(mapAdminOrderRow);
 }
 
@@ -2556,7 +2568,7 @@ function toSellerRecord(s: RawSellerRow): SellerRecord {
  *  needs every seller use; the Super Admin Sellers board pages through `fetchSellerPage`. */
 export async function fetchSellers(): Promise<SellerRecord[]> {
   if (!remoteConfigured()) return [];
-  const rows = await remote.get<RawSellerRow[]>("/sellers");
+  const rows = (await remote.get<RawSellerRow[]>("/sellers")) ?? [];
   return rows.map(toSellerRecord);
 }
 
@@ -2597,7 +2609,7 @@ export async function fetchSellerPage(
       district: filter.districtCode,
     },
   });
-  const rows = data.map(toSellerRecord);
+  const rows = (data ?? []).map(toSellerRecord);
   const totalHeader = Number(headers.get("x-total-count") ?? "");
   return {
     rows,
@@ -2882,7 +2894,7 @@ export async function uploadSellerDocument(
 export async function listMyDocumentRequests(): Promise<SellerDocumentRequest[]> {
   if (!remoteConfigured()) return [];
   try {
-    const rows = await remote.get<SellerDocumentRequest[]>("/sellers/me/document-requests");
+    const rows = (await remote.get<SellerDocumentRequest[]>("/sellers/me/document-requests")) ?? [];
     return toCamel<SellerDocumentRequest[]>(rows);
   } catch {
     return [];
@@ -2907,14 +2919,15 @@ export async function listPublicLegal(
   audience?: "SELLER" | "CUSTOMER" | "ALL",
 ): Promise<LegalDocument[]> {
   if (!remoteConfigured()) return [];
-  const rows = await remote.get<LegalDocument[]>("/public/legal", audience ? { query: { audience } } : undefined);
+  const rows =
+    (await remote.get<LegalDocument[]>("/public/legal", audience ? { query: { audience } } : undefined)) ?? [];
   return toCamel<LegalDocument[]>(rows);
 }
 
 /** Super Admin: every legal document with its current version (`GET /admin/legal`). */
 export async function listAdminLegal(): Promise<LegalDocument[]> {
   if (!remoteConfigured()) throw new ApiError(0, "unconfigured", "Gateway is not configured");
-  const rows = await remote.get<LegalDocument[]>("/admin/legal");
+  const rows = (await remote.get<LegalDocument[]>("/admin/legal")) ?? [];
   return toCamel<LegalDocument[]>(rows);
 }
 
@@ -3045,7 +3058,7 @@ export function getSubUser(subUserId: string): SubUser | undefined {
 /** The seller's staff roster from `GET /seller/sub-users` (local slice in seed mode). */
 export async function fetchSubUsers(): Promise<SubUser[]> {
   if (!remoteConfigured()) return state().subUsers;
-  return remote.get<SubUser[]>("/seller/sub-users");
+  return (await remote.get<SubUser[]>("/seller/sub-users")) ?? [];
 }
 
 export interface InviteSubUserInput {
@@ -3663,7 +3676,7 @@ export async function fetchSellerStores(): Promise<SellerStoreSummary[]> {
   if (!remoteConfigured()) return [];
   // Conditional: the console polls this every 60 s and the gateway answers an ETag, so an unchanged
   // shop list is a bodyless 304 that replays the held body instead of re-downloading the rows.
-  const rows = await getConditional<RawSellerStore[]>("/seller/stores");
+  const rows = (await getConditional<RawSellerStore[]>("/seller/stores")) ?? [];
   return rows.map(mapSellerStoreRow);
 }
 
@@ -3797,7 +3810,7 @@ export interface SellerActivity {
 /** Admin console seller-activity feed (registrations, document uploads, fulfilments). */
 export async function fetchSellerActivity(): Promise<SellerActivity[]> {
   if (!remoteConfigured()) return [];
-  const rows = await remote.get<SellerActivity[]>("/admin/seller-activity");
+  const rows = (await remote.get<SellerActivity[]>("/admin/seller-activity")) ?? [];
   return rows.map((row) => ({
     id: row.id,
     kind: row.kind,
@@ -3813,7 +3826,7 @@ export async function fetchSellerActivity(): Promise<SellerActivity[]> {
 export async function fetchAdminNotifications(status?: string): Promise<AdminNotification[]> {
   if (!remoteConfigured()) return [];
   const qs = status && status !== "ALL" ? `?status=${encodeURIComponent(status)}` : "";
-  const rows = await remote.get<AdminNotification[]>(`/admin/notifications${qs}`);
+  const rows = (await remote.get<AdminNotification[]>(`/admin/notifications${qs}`)) ?? [];
   return rows.map((row) => ({
     id: row.id,
     kind: row.kind,
@@ -4079,7 +4092,7 @@ export interface DistrictInput {
 /** Superadmin-only: every district (including deactivated), optionally state-filtered. */
 export async function listAdminDistricts(stateCode?: string): Promise<AdminDistrictRow[]> {
   const q = stateCode ? `?state=${encodeURIComponent(stateCode)}` : "";
-  return remote.get<AdminDistrictRow[]>(`/admin/districts${q}`);
+  return (await remote.get<AdminDistrictRow[]>(`/admin/districts${q}`)) ?? [];
 }
 
 /** Superadmin-only: create a district (audit-logged; the geo mirror reloads immediately). */
@@ -4114,7 +4127,7 @@ export async function deleteDistrict(code: string, reason = ""): Promise<AdminDi
 /** Superadmin-only: trashed districts still inside the 7-day restore window. */
 export async function listDeletedDistricts(stateCode?: string): Promise<AdminDistrictRow[]> {
   const q = stateCode ? `?state=${encodeURIComponent(stateCode)}` : "";
-  return remote.get<AdminDistrictRow[]>(`/admin/districts/trash${q}`);
+  return (await remote.get<AdminDistrictRow[]>(`/admin/districts/trash${q}`)) ?? [];
 }
 
 /** Superadmin-only: restore a trashed district (it comes back deactivated). */
@@ -4865,8 +4878,10 @@ export async function deleteDistrictAdmin(adminId: string): Promise<void> {
 /** Seller: own platform-fee request history (`GET /sellers/{id}/platform-fee-requests`, server-scoped). */
 export async function listSellerFeeChangeRequests(sellerId: string): Promise<FeeChangeRequest[]> {
   if (!remoteConfigured()) return [];
-  return remote.get<FeeChangeRequest[]>(
-    `/sellers/${encodeURIComponent(sellerId)}/platform-fee-requests`,
+  return (
+    (await remote.get<FeeChangeRequest[]>(
+      `/sellers/${encodeURIComponent(sellerId)}/platform-fee-requests`,
+    )) ?? []
   );
 }
 
@@ -4874,9 +4889,10 @@ export async function listSellerFeeChangeRequests(sellerId: string): Promise<Fee
 export async function listFeeChangeRequests(
   filter: { districtCode?: string | undefined; status?: string | undefined } = {},
 ): Promise<FeeChangeRequest[]> {
-  const rows = await remote.get<FeeChangeRequest[]>("/seller/fee-change-requests", {
-    query: { district: filter.districtCode, status: filter.status },
-  });
+  const rows =
+    (await remote.get<FeeChangeRequest[]>("/seller/fee-change-requests", {
+      query: { district: filter.districtCode, status: filter.status },
+    })) ?? [];
   return rows;
 }
 
@@ -4900,8 +4916,10 @@ export async function fetchSellerDetailChangeRequests(
   sellerId: string,
 ): Promise<SellerDetailChangeRequest[]> {
   if (!remoteConfigured()) return [];
-  return remote.get<SellerDetailChangeRequest[]>(
-    `/sellers/${encodeURIComponent(sellerId)}/change-requests`,
+  return (
+    (await remote.get<SellerDetailChangeRequest[]>(
+      `/sellers/${encodeURIComponent(sellerId)}/change-requests`,
+    )) ?? []
   );
 }
 
@@ -4949,9 +4967,11 @@ export async function fetchAdminSellerDetailChangeRequests(
   status?: string,
 ): Promise<SellerDetailChangeRequest[]> {
   if (!remoteConfigured()) return [];
-  return remote.get<SellerDetailChangeRequest[]>("/admin/seller-change-requests", {
-    query: { status },
-  });
+  return (
+    (await remote.get<SellerDetailChangeRequest[]>("/admin/seller-change-requests", {
+      query: { status },
+    })) ?? []
+  );
 }
 
 /** Apply a change request (`PATCH …/approve`): the gateway writes the value and the verdict. */
@@ -5056,7 +5076,7 @@ export interface SellerSupportTicket {
 
 /** The signed-in seller's own support queue (the gateway scopes by token, never by query). */
 export async function fetchSellerSupportTickets(): Promise<SellerSupportTicket[]> {
-  const items = await remote.get<SellerSupportTicket[]>("/support/tickets");
+  const items = (await remote.get<SellerSupportTicket[]>("/support/tickets")) ?? [];
   return items ?? [];
 }
 
@@ -5095,7 +5115,7 @@ export async function fetchAnalyticsSeries(
   if (!remoteConfigured()) return [];
   const qs = new URLSearchParams({ scope, days: String(days) });
   if (id) qs.set("id", id);
-  return remote.get<import("@/data/types").DailyPoint[]>(`/analytics/series?${qs.toString()}`);
+  return (await remote.get<import("@/data/types").DailyPoint[]>(`/analytics/series?${qs.toString()}`)) ?? [];
 }
 
 /** Referral conversions — GET /admin/referrals. */
@@ -5114,7 +5134,14 @@ export type ReferralRow = {
 export async function fetchAdminReferrals(status = ""): Promise<{ items: ReferralRow[]; total: number }> {
   if (!remoteConfigured()) return { items: [], total: 0 };
   const qs = status ? `?status=${encodeURIComponent(status)}` : "";
-  return (await remote.get<{ items: ReferralRow[]; total: number }>(`/admin/referrals${qs}`)) ?? { items: [], total: 0 };
+  const body = (await remote.get<{ items: ReferralRow[]; total: number }>(`/admin/referrals${qs}`)) ?? {
+    items: [],
+    total: 0,
+  };
+  return {
+    items: Array.isArray(body.items) ? body.items : [],
+    total: Number(body.total ?? 0) || 0,
+  };
 }
 
 /** District payout accounts — GET/PATCH /admin/district-payout-accounts. */
@@ -5201,7 +5228,16 @@ export async function fetchAnalyticsRanks(days = 30): Promise<AnalyticsRanks> {
   if (!remoteConfigured()) {
     return { sellers: [], states: [], products: [] };
   }
-  return remote.get<AnalyticsRanks>(`/analytics/ranks?days=${days}`);
+  const res = (await remote.get<AnalyticsRanks>(`/analytics/ranks?days=${days}`)) ?? {
+    sellers: [],
+    states: [],
+    products: [],
+  };
+  return {
+    sellers: res.sellers ?? [],
+    states: res.states ?? [],
+    products: res.products ?? [],
+  };
 }
 
 export type RoutingMetricsDay = {

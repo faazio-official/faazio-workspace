@@ -37,7 +37,7 @@ export default function ProductViewsPage() {
 
   const stores = useMemo(() => {
     if (!overview) return [];
-    return [...overview.stores].sort((a, b) => b.views - a.views);
+    return [...(overview.stores ?? [])].sort((a, b) => b.views - a.views);
   }, [overview]);
 
   const totals = overview?.totals;
@@ -80,8 +80,8 @@ export default function ProductViewsPage() {
         description="Marketplace-wide visits per IST day in the selected window."
       >
         <DataShell loading={loading} error={error}>
-          {overview && overview.daily.length > 0 ? (
-            <VisitTrend data={overview.daily} height={220} />
+          {overview && (overview.daily ?? []).length > 0 ? (
+            <VisitTrend data={overview.daily ?? []} height={220} />
           ) : (
             <EmptyState
               title="No visits in this window"

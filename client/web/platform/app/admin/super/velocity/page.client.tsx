@@ -101,7 +101,7 @@ function VelocityPage() {
                   />
                 </div>
                 <ul className="mt-3 space-y-1.5">
-                  {v.categories.map((c) => (
+                  {(v.categories ?? []).map((c) => (
                     <li key={c.name} className="flex items-center justify-between text-[12px]">
                       <span className="truncate pr-2 text-muted-foreground">{c.name}</span>
                       <span className="num">{formatNumber(c.orders)}</span>

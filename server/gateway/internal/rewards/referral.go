@@ -160,7 +160,7 @@ func CreditReferralOnDelivery(ctx context.Context, tx pgx.Tx, customerOrderID st
 // scanReferrals drains a referrals result set.
 func scanReferrals(rows pgx.Rows) ([]Referral, error) {
 	defer rows.Close()
-	var out []Referral
+	out := []Referral{}
 	for rows.Next() {
 		var rf Referral
 		if err := rows.Scan(&rf.ReferralID, &rf.ReferrerUserID, &rf.RefereeUserID, &rf.ReferralCode,

@@ -80,8 +80,8 @@ export function DeliveryControlsBoard() {
         listDeliveryIncentiveRules(),
       ]);
       setRiders(rs);
-      setBlackmarks(bm.blackmarks);
-      setRules(ir.rules);
+      setBlackmarks(bm.blackmarks ?? []);
+      setRules(ir.rules ?? []);
       setMarkRider((prev) => prev || rs[0]?.riderId || "");
     } catch (err) {
       toast.error("Could not load rider controls", {

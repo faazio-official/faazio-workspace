@@ -736,7 +736,7 @@ export function useAdminNotifications(status: string): {
       api
         .fetchAdminNotifications(status)
         .then((rows) => {
-          if (!cancelled) setItems(rows);
+          if (!cancelled) setItems(rows ?? []);
         })
         .catch(() => {
           if (!cancelled) setItems([]);
@@ -828,7 +828,7 @@ export function useDistricts(): api.DistrictInfo[] {
     api
       .fetchDistricts()
       .then((rows) => {
-        if (!cancelled) setItems(rows);
+        if (!cancelled) setItems(rows ?? []);
       })
       .catch(() => {
         if (!cancelled) setItems([]);
@@ -875,7 +875,7 @@ export function useDistrictVerticalViews(): {
     api
       .listAdminDistricts(stateCode)
       .then((rows) => {
-        setItems(rows);
+        setItems(rows ?? []);
         setError(null);
       })
       .catch((err: unknown) => {

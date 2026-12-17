@@ -269,7 +269,7 @@ function SuperDashboard() {
                   <p className="num mt-1 text-[18px] font-medium leading-none">{formatNumber(v.orders)}</p>
                   <p className="num text-[11px] text-muted-foreground">{formatINR(v.gmvPaisa, { compact: true })} sales</p>
                   <ul className="mt-2 space-y-1">
-                    {v.categories.slice(0, 3).map((c) => (
+                    {(v.categories ?? []).slice(0, 3).map((c) => (
                       <li key={c.name} className="flex justify-between text-[11px] text-muted-foreground">
                         <span className="truncate pr-2">{c.name}</span>
                         <span className="num">{formatNumber(c.orders)}</span>

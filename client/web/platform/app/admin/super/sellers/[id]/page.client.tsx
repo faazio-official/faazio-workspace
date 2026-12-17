@@ -350,7 +350,7 @@ export default function SellerLedgerPage() {
   const products = useMemo(() => {
     if (!ledger) return [];
     const priceBand = PRICE_BANDS.find((b) => b.id === band) ?? PRICE_BANDS[0];
-    const rows = ledger.products.filter(
+    const rows = (ledger.products ?? []).filter(
       (p) => (category === "ALL" || p.category === category) && priceBand.test(p.pricePaisa),
     );
     return [...rows].sort((a, b) => {
@@ -486,15 +486,15 @@ export default function SellerLedgerPage() {
                 description="Orders and total item sales per IST day in the selected window. Visits count one view per signed-in customer per product per day."
               >
                 <DataShell loading={ledgerBusy} error={ledgerError}>
-                  {ledger && ledger.series.length > 0 ? (
+                  {ledger && (ledger.series ?? []).length > 0 ? (
                     <div className="grid gap-4 lg:grid-cols-2">
                       <div>
                         <p className="mb-2 text-[12px] text-muted-foreground">Total item sales</p>
-                        <GmvTrend data={ledger.series} height={200} />
+                        <GmvTrend data={ledger.series ?? []} height={200} />
                       </div>
                       <div>
                         <p className="mb-2 text-[12px] text-muted-foreground">Orders</p>
-                        <OrdersTrend data={ledger.series} height={200} />
+                        <OrdersTrend data={ledger.series ?? []} height={200} />
                       </div>
                     </div>
                   ) : (
@@ -514,7 +514,7 @@ export default function SellerLedgerPage() {
                 <DataShell
                   loading={ledgerBusy}
                   error={ledgerError}
-                  isEmpty={(ledger?.stores.length ?? 0) === 0}
+                  isEmpty={(ledger?.stores?.length ?? 0) === 0}
                   empty={
                     <EmptyState
                       title="No stores on this seller"
@@ -579,7 +579,7 @@ export default function SellerLedgerPage() {
                 <DataShell
                   loading={ledgerBusy}
                   error={ledgerError}
-                  isEmpty={(ledger?.stores.length ?? 0) === 0}
+                  isEmpty={(ledger?.stores?.length ?? 0) === 0}
                   empty={
                     <EmptyState
                       title="No stores on this seller"
@@ -626,7 +626,7 @@ export default function SellerLedgerPage() {
                 bodyClassName="p-0"
                 actions={
                   <span className="num text-[12px] text-muted-foreground">
-                    {products.length} of {ledger?.products.length ?? 0}
+                    {products.length} of {ledger?.products?.length ?? 0}
                   </span>
                 }
               >
@@ -753,7 +753,7 @@ export default function SellerLedgerPage() {
                 <DataShell
                   loading={sessionsLoading}
                   error={sessionsError}
-                  isEmpty={(sessions?.devices.length ?? 0) === 0}
+                  isEmpty={(sessions?.devices?.length ?? 0) === 0}
                   empty={
                     <EmptyState
                       title="No devices signed in"
