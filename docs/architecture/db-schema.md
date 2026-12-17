@@ -4337,7 +4337,7 @@ from typed `State code` / `Hub zone` text.
 |---|---|---|
 | `zone_code` | `text` PK | Stable code stored on `delivery.delivery_boys.hub_zone`. |
 | `zone_name` | `text` NOT NULL | 1–80 chars. |
-| `district_code` | `text` NOT NULL | FK → `admins.district_master(district_code)` `ON DELETE RESTRICT`. |
+| `district_code` | `text` NOT NULL | FK → `admins.district_master(district_code)` `ON DELETE CASCADE` (a zone is owned by its district, so a hard district delete takes its zones with it). |
 | `state_code` | `char(2)` NOT NULL | Parent state/UT of the zone's district. |
 | `h3_cells` | `text[]` NOT NULL DEFAULT `'{}'` | H3 resolution-7 cell ids covering the zone. |
 | `is_active` | `bool` NOT NULL DEFAULT true | Only active zones resolve. |

@@ -18,7 +18,9 @@ create schema if not exists delivery;
 create table if not exists delivery.zones (
   zone_code     text        primary key check (zone_code <> ''),
   zone_name     text        not null check (char_length(zone_name) between 1 and 80),
-  district_code text        not null references admins.district_master (district_code) on delete restrict,
+  -- Cascade: a zone is owned by its district, so a hard district delete (0134's purge or the
+  -- district write API) takes its child zones with it instead of being blocked by a RESTRICT FK.
+  district_code text        not null references admins.district_master (district_code) on delete cascade,
   state_code    char(2)     not null,
   h3_cells      text[]      not null default '{}',
   is_active     boolean     not null default true,

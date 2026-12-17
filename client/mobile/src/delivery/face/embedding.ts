@@ -1,4 +1,4 @@
-import { loadTensorflowModel, type TensorflowModel } from 'react-native-fast-tflite';
+import type { TensorflowModel } from 'react-native-fast-tflite';
 
 /**
  * On-device face embedding: MobileFaceNet, 112×112×3 float input, 192-float output, plus the
@@ -23,7 +23,23 @@ export const MAX_LUMINANCE = 235;
 /** Laplacian-variance floor (1:4 sampled luminance) — a proxy for focus. */
 export const LAPLACIAN_BLUR_FLOOR = 18;
 
-const EMBEDDING_MODEL: number = require('./assets/mobilefacenet.tflite');
+/**
+ * The native TFLite TurboModule and the bundled model assets are resolved lazily: the pure
+ * vector guards and frame-quality gates never touch them, so they stay importable (and
+ * unit-testable) where no native binary exists. Only a real inference call loads them.
+ */
+function loadTfliteModel(asset: number): Promise<TensorflowModel> {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const tflite = require('react-native-fast-tflite') as {
+    loadTensorflowModel: (model: number) => Promise<TensorflowModel>;
+  };
+  return tflite.loadTensorflowModel(asset);
+}
+
+function embeddingModelModule(): number {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  return require('./assets/mobilefacenet.tflite') as number;
+}
 
 // The anti-spoofing model is resolved lazily: a build that has not bundled
 // assets/silentface.tflite must fail at liveness time (a clear error the rider sees), not crash
@@ -45,7 +61,7 @@ let spoofPromise: Promise<TensorflowModel> | null = null;
 /** Load (once) the bundled embedding model on the CPU delegate; GPU/NNAPI vary by device. */
 export function loadFaceModel(): Promise<TensorflowModel> {
   if (!modelPromise) {
-    modelPromise = loadTensorflowModel(EMBEDDING_MODEL).catch((err: unknown) => {
+    modelPromise = loadTfliteModel(embeddingModelModule()).catch((err: unknown) => {
       modelPromise = null;
       throw err;
     });
@@ -56,7 +72,7 @@ export function loadFaceModel(): Promise<TensorflowModel> {
 /** Load (once) the bundled anti-spoofing model. */
 export function loadSpoofModel(): Promise<TensorflowModel> {
   if (!spoofPromise) {
-    spoofPromise = loadTensorflowModel(spoofModelModule()).catch((err: unknown) => {
+    spoofPromise = loadTfliteModel(spoofModelModule()).catch((err: unknown) => {
       spoofPromise = null;
       throw err;
     });
