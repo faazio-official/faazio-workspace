@@ -57,13 +57,13 @@ func TestRoadEstimateScalesGreatCircle(t *testing.T) {
 
 func TestZoneBoundaryFromRealCells(t *testing.T) {
 	cell := GeoCell(17.3850, 78.4867)
-	polys := ZoneBoundaryGeoJSON([]string{cell})
-	if len(polys) == 0 || len(polys[0]) == 0 {
+	loops := ZoneBoundaryGeoJSON([]string{cell})
+	if len(loops) == 0 || len(loops[0]) == 0 {
 		t.Fatalf("zone boundary for %q was empty", cell)
 	}
 	// An H3 cell's outline is a real closed ring: at least 3 distinct vertices.
-	if len(polys[0][0]) < 3 {
-		t.Fatalf("outer ring for %q has %d vertices, want at least 3", cell, len(polys[0][0]))
+	if len(loops[0]) < 3 {
+		t.Fatalf("outer ring for %q has %d vertices, want at least 3", cell, len(loops[0]))
 	}
 	if got := ZoneBoundaryGeoJSON(nil); got != nil {
 		t.Fatalf("empty zone cells produced a polygon: %v", got)

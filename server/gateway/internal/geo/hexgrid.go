@@ -83,10 +83,10 @@ func parseZoneCells(cellIDs []string) []h3.Cell {
 	return out
 }
 
-// ZoneBoundaryGeoJSON converts a zone's H3 cell ids into ordered polygon rings:
-// [polygon][loop][latitude, longitude]. Each polygon's outer ring comes first, followed by any
-// holes, and H3 orders polygons by decreasing outer loop area. An empty or fully invalid cell
-// list returns nil — never a fabricated polygon.
+// ZoneBoundaryGeoJSON converts a zone's H3 cell ids into the ordered rings of its largest
+// polygon: [loop][latitude, longitude], outer ring first then any holes (H3 orders polygons by
+// decreasing outer loop area). An empty or fully invalid cell list returns nil — never a
+// fabricated polygon.
 func ZoneBoundaryGeoJSON(h3Cells []string) [][][2]float64 {
 	cells := parseZoneCells(h3Cells)
 	if len(cells) == 0 {
@@ -96,24 +96,21 @@ func ZoneBoundaryGeoJSON(h3Cells []string) [][][2]float64 {
 	if err != nil || len(polys) == 0 {
 		return nil
 	}
-	out := make([][][2]float64, 0, len(polys))
-	for _, poly := range polys {
-		loops := make([][2]float64, 0, 1+len(poly.Holes))
-		outer := make([][2]float64, 0, len(poly.GeoLoop))
-		for _, p := range poly.GeoLoop {
-			outer = append(outer, [2]float64{p.Lat, p.Lng})
-		}
-		loops = append(loops, outer)
-		for _, hole := range poly.Holes {
-			ring := make([][2]float64, 0, len(hole))
-			for _, p := range hole {
-				ring = append(ring, [2]float64{p.Lat, p.Lng})
-			}
-			loops = append(loops, ring)
-		}
-		out = append(out, loops)
+	poly := polys[0]
+	loops := make([][][2]float64, 0, 1+len(poly.Holes))
+	outer := make([][2]float64, 0, len(poly.GeoLoop))
+	for _, p := range poly.GeoLoop {
+		outer = append(outer, [2]float64{p.Lat, p.Lng})
 	}
-	return out
+	loops = append(loops, outer)
+	for _, hole := range poly.Holes {
+		ring := make([][2]float64, 0, len(hole))
+		for _, p := range hole {
+			ring = append(ring, [2]float64{p.Lat, p.Lng})
+		}
+		loops = append(loops, ring)
+	}
+	return loops
 }
 
 // IsInZoneWithBuffer checks exact H3 resolution-7 membership in the assigned zone cells and,

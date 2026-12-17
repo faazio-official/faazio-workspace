@@ -35,10 +35,10 @@ func (h *Handler) zoneBoundary(w http.ResponseWriter, r *http.Request) {
 			fallback = true
 		}
 	}
-	polygons := geo.ZoneBoundaryGeoJSON(cells)
+	loops := geo.ZoneBoundaryGeoJSON(cells)
 	outer := [][2]float64{}
-	if len(polygons) > 0 && len(polygons[0]) > 0 {
-		outer = polygons[0][0]
+	if len(loops) > 0 {
+		outer = loops[0]
 	}
 	polygon := make([]map[string]float64, 0, len(outer))
 	for _, p := range outer {
