@@ -762,16 +762,17 @@ func applyZoneGeometry(z *AdminZone) {
 }
 
 // zoneIntersectsBBox reports whether a zone's real H3 multipolygon overlaps the requested
-// bbox [minLng, minLat, maxLng, maxLat]. A zone with no cells falls back to its district
-// centroid; a zone with neither is kept rather than silently dropped from the console.
+// bbox [minLng, minLat, maxLng, maxLat]. A zone with no polygon yet falls back to its own
+// stored centroid (z.centroid_lat/lng); a zone with neither is kept rather than silently
+// dropped from the console.
 func zoneIntersectsBBox(z *AdminZone, mp [][][][2]float64, bbox []float64) bool {
 	minLatZ, maxLatZ, minLngZ, maxLngZ, ok := geo.MultiPolygonBounds(mp)
 	if !ok {
-		if z.Latitude == nil || z.Longitude == nil {
+		if z.CentroidLat == nil || z.CentroidLng == nil {
 			return true
 		}
-		minLatZ, maxLatZ = *z.Latitude, *z.Latitude
-		minLngZ, maxLngZ = *z.Longitude, *z.Longitude
+		minLatZ, maxLatZ = *z.CentroidLat, *z.CentroidLat
+		minLngZ, maxLngZ = *z.CentroidLng, *z.CentroidLng
 	}
 	return maxLatZ >= bbox[1] && minLatZ <= bbox[3] &&
 		maxLngZ >= bbox[0] && minLngZ <= bbox[2]

@@ -94,7 +94,7 @@ func TestApplyZoneGeometryKeepsEveryPolygon(t *testing.T) {
 
 // TestZoneBBoxFilterAndParse pins the optional ?bbox=minLng,minLat,maxLng,maxLat viewport
 // filter: a zone overlaps the box when its real H3 geometry does, a 0-cell zone falls back to
-// its district centroid, and a malformed bbox is rejected rather than ignored.
+// its stored centroid, and a malformed bbox is rejected rather than ignored.
 func TestZoneBBoxFilterAndParse(t *testing.T) {
 	cell := testCell(t, 9.9252, 78.1198)
 	z := AdminZone{ZoneID: "PY1", H3Cells: []string{cell}}
@@ -107,9 +107,9 @@ func TestZoneBBoxFilterAndParse(t *testing.T) {
 	}
 
 	lat, lng := 9.9, 78.1
-	noCells := AdminZone{ZoneID: "TNC", Latitude: &lat, Longitude: &lng}
+	noCells := AdminZone{ZoneID: "TNC", CentroidLat: &lat, CentroidLng: &lng}
 	if !zoneIntersectsBBox(&noCells, nil, []float64{77, 9, 80, 12}) {
-		t.Fatal("a 0-cell zone must fall back to its district centroid")
+		t.Fatal("a 0-cell zone must fall back to its stored centroid")
 	}
 	if zoneIntersectsBBox(&noCells, nil, []float64{68, 6, 72, 8}) {
 		t.Fatal("a 0-cell zone outside the viewport must be filtered out")
