@@ -121,7 +121,7 @@ func (r *Repo) Ranks(ctx context.Context, days int) (*Ranks, error) {
 		return nil, errDisabled
 	}
 	since := Since(days)
-	ranks := &Ranks{}
+	ranks := &Ranks{Sellers: []Rank{}, States: []Rank{}, Products: []Rank{}}
 
 	sellers, err := r.pool.Query(ctx, `
 		select s.seller_id, count(distinct o.order_id), coalesce(sum(o.total_charged_paisa), 0)

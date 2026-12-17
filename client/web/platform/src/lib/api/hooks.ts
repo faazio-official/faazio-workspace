@@ -807,7 +807,7 @@ export function useStates(): api.StateSummary[] {
     api
       .fetchStates()
       .then((rows) => {
-        if (!cancelled) setItems(rows);
+        if (!cancelled) setItems(rows ?? []);
       })
       .catch(() => {
         if (!cancelled) setItems([]);

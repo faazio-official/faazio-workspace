@@ -4032,7 +4032,7 @@ export interface PlacementSummary {
 
 export async function fetchStates(): Promise<StateSummary[]> {
   if (!remoteConfigured()) return [];
-  return remote.get<StateSummary[]>("/geo/states");
+  return (await remote.get<StateSummary[]>("/geo/states")) ?? [];
 }
 
 /** One row from `GET /geo/districts` (admins.district_master — the DB is the authority). */
@@ -4046,7 +4046,7 @@ export interface DistrictInfo {
 
 export async function fetchDistricts(): Promise<DistrictInfo[]> {
   if (!remoteConfigured()) return [];
-  return remote.get<DistrictInfo[]>("/geo/districts");
+  return (await remote.get<DistrictInfo[]>("/geo/districts")) ?? [];
 }
 
 /** One grouped counter from `GET /admin/district-verticals/views` (0178): how many customers were

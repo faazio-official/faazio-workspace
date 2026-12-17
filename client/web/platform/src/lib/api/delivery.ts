@@ -249,7 +249,7 @@ export interface AdminDeliveryPayout {
   createdAt?: string;
 }
 
-export function listAdminDeliveryOrders(
+export async function listAdminDeliveryOrders(
   filter: {
     district?: string | undefined;
     status?: string | undefined;
@@ -267,7 +267,7 @@ export function getAdminDeliveryOrder(id: string) {
   );
 }
 
-export function listAdminOrderRiders(id: string, includeOffline = false) {
+export async function listAdminOrderRiders(id: string, includeOffline = false) {
   return (
     (await remote.get<DeliveryRiderCandidate[]>(
       `/admin/delivery/orders/${encodeURIComponent(id)}/riders`,
@@ -299,7 +299,7 @@ export function recordDeliveryManualFare(
   return remote.post(`/admin/delivery/orders/${encodeURIComponent(id)}/manual-fare`, input);
 }
 
-export function listAdminDeliveryPayouts(
+export async function listAdminDeliveryPayouts(
   filter: {
     district?: string | undefined;
     mode?: string | undefined;
