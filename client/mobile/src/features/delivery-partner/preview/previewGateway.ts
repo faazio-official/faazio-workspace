@@ -418,7 +418,10 @@ export function installPreviewGateway(): void {
       previewFace.vector = embedding.slice();
       return { registered: true, registeredAt: new Date().toISOString() };
     },
-    async verifyDeliveryFace(embedding: readonly number[]): Promise<DeliveryFaceVerification> {
+    async verifyDeliveryFace(
+      embedding: readonly number[],
+      extra?: { livenessScore?: number; nonce?: string; pose?: 'FRONT' | 'LEFT' | 'RIGHT' },
+    ): Promise<DeliveryFaceVerification> {
       assertPreviewOnline();
       if (!previewFace.vector) {
         throw new GatewayHttpError(409, 'FACE_NOT_REGISTERED', 'Enrol your face before checking in.');
@@ -428,11 +431,20 @@ export function installPreviewGateway(): void {
       const simulated = readSimulationEmbedding(embedding) ?? readSimulationEmbedding(previewFace.vector);
       const verified = simulated ? simulated === 'match' : similarity >= FACE_MATCH_THRESHOLD;
       if (!verified) {
-        throw new GatewayHttpError(403, 'FACE_MISMATCH', 'This does not match the face enrolled on your account.');
+        // 0241: the server answers 403 with the verdict body instead of throwing with the
+        // raw score, so the gate renders the retry/penalty copy.
+        return {
+          ok: false,
+          code: extra?.pose && extra.pose !== 'FRONT' ? 'RETRY_SOFT_FAIL' : 'HARD_FAIL_PENALTY',
+          verified: false,
+          retriesRemaining: 0,
+        };
       }
       previewFace.lastVerifiedAt = new Date().toISOString();
       return {
+        ok: true,
         verified: true,
+        retriesRemaining: 0,
         similarity: Number((simulated ? 0.94 : similarity).toFixed(4)),
         verifiedAt: previewFace.lastVerifiedAt,
       };

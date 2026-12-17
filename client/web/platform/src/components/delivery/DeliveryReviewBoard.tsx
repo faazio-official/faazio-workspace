@@ -656,7 +656,6 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                     Blacklist
                   </Button>
                 ) : null}
-                <ComponentHelp helpKey="pattern:delivery-suspend" label="About suspending a rider" />
                 {/* 0241 reversible lifecycle — every action requires a reason and writes an
                     audit row; Reset Face and Un-blacklist are Super Admin only. */}
                 {scope === "SUPER" ? (

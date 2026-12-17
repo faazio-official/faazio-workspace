@@ -1581,7 +1581,7 @@ export class GatewayClient {
     return this.refreshInFlight;
   }
 
-  private async http<T>(path: string, init?: RequestInit): Promise<T> {
+  private async http<T>(path: string, init?: RequestInit, verdictOn403 = false): Promise<T> {
     // Only a GET is revalidated: a write must always reach the server, and its answer is a fresh
     // body anyway. The held body is keyed by path + district, because the SDUI feeds carry the
     // shopper's district in a header (not in the path) — one district's body must never be replayed
@@ -1613,6 +1613,16 @@ export class GatewayClient {
       let conflict: ExistingApplication | undefined;
       try {
         const text = await res.text();
+        if (
+          verdictOn403 &&
+          res.status === 403 &&
+          text &&
+          (JSON.parse(text) as { ok?: boolean }).ok === false
+        ) {
+          // 0241 face verify: a 403 carries the verdict (`ok:false`, code, retriesRemaining,
+          // blockedUntil) instead of a transport error, so the gate can render the retry copy.
+          return JSON.parse(text) as T;
+        }
         if (text) {
           const body = JSON.parse(text) as {
             code?: string;
@@ -3409,15 +3419,19 @@ export class GatewayClient {
     extra?: { livenessScore?: number; nonce?: string; pose?: 'FRONT' | 'LEFT' | 'RIGHT' },
   ): Promise<DeliveryFaceVerification> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    return this.http<DeliveryFaceVerification>('/delivery/face/verify', {
-      method: 'POST',
-      body: JSON.stringify({
-        embedding,
-        livenessScore: extra?.livenessScore ?? 0,
-        nonce: extra?.nonce ?? '',
-        pose: extra?.pose ?? 'FRONT',
-      }),
-    });
+    return this.http<DeliveryFaceVerification>(
+      '/delivery/face/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          embedding,
+          livenessScore: extra?.livenessScore ?? 0,
+          nonce: extra?.nonce ?? '',
+          pose: extra?.pose ?? 'FRONT',
+        }),
+      },
+      true,
+    );
   }
 
   /** Shift-slot grid (0204): per-hour demand, payout range and AVAILABLE/BOOKED/FULL status. */
@@ -4045,10 +4059,22 @@ export interface DeliveryFaceRegistration {
   registeredAt: string;
 }
 
+/**
+ * `POST /delivery/face/verify` verdict (0241). A failure resolves with `ok: false` and the
+ * server-owned `code` (RETRY_SOFT_FAIL, HARD_FAIL_PENALTY, SPOOF_DETECTED, …), the free
+ * retries left and any block expiry — never the raw similarity. A pass carries `ok: true`.
+ */
 export interface DeliveryFaceVerification {
+  ok: boolean;
+  /** Failure code; absent on a pass. */
+  code?: string;
   verified: boolean;
-  similarity: number;
-  verifiedAt: string;
+  verifiedAt?: string;
+  retriesRemaining: number;
+  /** RFC3339 instant until which new orders are blocked, when the miss incurred one. */
+  blockedUntil?: string;
+  similarity?: number;
+  reason?: string;
 }
 
 /** One hour of the `GET /delivery/slots` grid. */
