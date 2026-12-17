@@ -41,6 +41,8 @@ export interface DeliveryRider {
   fullName: string;
   stateCode: string;
   hubZone: string;
+  /** admins.district_master code resolved at registration (0241); legacy rows may omit it. */
+  districtCode?: string;
   address?: string;
   city: string;
   pincode: string;
@@ -430,4 +432,38 @@ export function updateDeliveryIncentiveRule(ruleId: string, input: DeliveryIncen
 
 export function listDeliveryReferrals() {
   return remote.get<{ referrals: DeliveryReferral[] }>("/admin/delivery/referrals");
+}
+
+
+/** 0241: verify / reject the rider's payout account (the approval gate needs it VERIFIED). */
+export function verifyDeliveryBank(id: string) {
+  return remote.put<DeliveryDetail>(`/delivery/register/${encodeURIComponent(id)}/verify`, {
+    docType: "BANK",
+  });
+}
+
+/** 0241: Super Admin only — clears the enrolled face so the rider re-enrols three poses. */
+export function resetDeliveryFace(id: string, reason: string) {
+  return remote.post<DeliveryDetail>(`/admin/delivery/boys/${encodeURIComponent(id)}/reset-face`, {
+    reason,
+  });
+}
+
+/** 0241: returns a SUSPENDED rider to ACTIVE and clears an expired temporary block. */
+export function unsuspendDeliveryPartner(id: string, reason: string) {
+  return remote.put<DeliveryDetail>(`/admin/delivery/boys/${encodeURIComponent(id)}/unsuspend`, {
+    reason,
+  });
+}
+
+/** 0241: Super Admin only — returns a BLACKLISTED rider to VERIFIED. */
+export function unblacklistDeliveryPartner(id: string, reason: string) {
+  return remote.put<DeliveryDetail>(`/admin/delivery/boys/${encodeURIComponent(id)}/unblacklist`, {
+    reason,
+  });
+}
+
+/** 0241: applies a staged vehicle upgrade after the admin reviewed the new documents. */
+export function approveDeliveryVehicleUpgrade(id: string) {
+  return remote.put<DeliveryDetail>(`/admin/delivery/boys/${encodeURIComponent(id)}/approve-vehicle`);
 }

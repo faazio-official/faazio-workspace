@@ -69,6 +69,9 @@ func (h *Handler) Register(r chi.Router) {
 		// Real H3 resolution-7 zone border for the rider map (admins.district_master.h3_cells,
 		// 1-ring hysteresis buffer) — replaces a client-drawn synthetic hexagon.
 		g.Get("/delivery/me/zone-boundary", h.zoneBoundary)
+		// Live GPS -> delivery.zones (0245): the exact H3 cell match, or the nearest real DB
+		// zones when the fix is outside every polygon. Never free text, never a geocoding API.
+		g.Get("/delivery/geo/resolve-zone", h.resolveZone)
 		g.Put("/delivery/me", h.updateMe)
 		// 0239 enterprise controls: rider QR, incentives, referrals, blackmark history.
 		g.Put("/delivery/me/upi-qr", h.updateUPIQR)
@@ -95,8 +98,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/delivery/payouts", h.riderPayouts)
 		g.Get("/delivery/payouts/summary", h.riderPayoutSummary)
 		g.Get("/delivery/payouts/{orderId}", h.riderPayout)
-		// On-device face gate (0203): status/register/verify over 192-float embeddings, never images.
+		// On-device face gate (0203/0241): challenge nonce + status/register/verify over
+		// 192-float embeddings, never images.
 		g.Get("/delivery/face/status", h.faceStatus)
+		g.Post("/delivery/face/challenge", h.faceChallenge)
 		g.Post("/delivery/face/register", h.registerFace)
 		g.Post("/delivery/face/verify", h.verifyFace)
 		// Hourly slot booking over the next 3 IST days (0204).
@@ -185,6 +190,16 @@ func (h *Handler) Register(r chi.Router) {
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Put("/delivery/register/{id}/activate", h.activateApplication)
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Put("/delivery/boys/{id}/blacklist", h.blacklist)
 	r.With(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin)).Put("/delivery/boys/{id}/suspend", h.suspend)
+	// 0241 reversible lifecycle: a broken face enrollment, a temporary suspension and a
+	// blacklist all have a documented way back, each with a required reason and an audit row.
+	r.With(auth.RequireRole(auth.RoleSuperAdmin)).
+		Post("/admin/delivery/boys/{id}/reset-face", h.adminResetFace)
+	r.With(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin)).
+		Put("/admin/delivery/boys/{id}/unsuspend", h.adminUnsuspend)
+	r.With(auth.RequireRole(auth.RoleSuperAdmin)).
+		Put("/admin/delivery/boys/{id}/unblacklist", h.adminUnblacklist)
+	r.With(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin)).
+		Put("/admin/delivery/boys/{id}/approve-vehicle", h.adminApproveVehicle)
 }
 
 // ---------------------------------------------------------------- rider registration
@@ -223,16 +238,123 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_application", msg)
 		return
 	}
-	masked := maskAccount(req.Bank.AccountNumber)
-	rider, err := h.repo.CreateApplication(r.Context(), phone, auth.UserID(r.Context()), req, masked)
+	// 0241: the district must be a real admins.district_master row inside the submitted state.
+	// A made-up zone ("ZZ", "HUB", an unknown district) is a 400 instead of a stored fiction.
+	district, ok, err := h.repo.ResolveDistrict(r.Context(), req.StateCode, req.DistrictCode, req.HubZone)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_application",
+			"stateCode and hubZone/districtCode must name an active district in admins.district_master")
+		return
+	}
+	req.DistrictCode = district
+	// 0245: the state/zone pair must be a real active delivery.zones row. The app resolves the
+	// zone from the live GPS fix, so an unknown code is a 400, never a stored free-text string.
+	zoneOK, err := h.repo.ZoneActive(r.Context(), req.StateCode, req.HubZone)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !zoneOK {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_application", "unknown state/zone")
+		return
+	}
+	// 0241: every submitted document key must exist in media.assets and belong to THIS rider.
+	// Attaching another rider's upload is a 403, never a silent accept.
+	owned, err := h.documentsOwnedByApplicant(r.Context(), phone, &req)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !owned {
+		httpx.Fail(w, http.StatusForbidden, "foreign_document",
+			"every document key must belong to this rider's own upload")
+		return
+	}
+	// Only the SHA-256 hash and the masked tail of the DL / RC / bank account are stored.
+	dlHash, dlMasked := credentialHash(req.DLNumber)
+	rcHash, rcMasked := credentialHash(req.RCNumber)
+	bankHash, bankMasked := credentialHash(digitsOnly(req.Bank.AccountNumber))
+	cred := CredentialHashes{
+		DlHash: dlHash, RcHash: rcHash, BankHash: bankHash,
+		DlMasked: dlMasked, RcMasked: rcMasked, BankMasked: bankMasked,
+	}
+	rider, err := h.repo.CreateApplication(r.Context(), phone, auth.UserID(r.Context()), req, cred)
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
 	h.auditEvent(r.Context(), "DELIVERY_BOY_APPLY", rider.RiderID, nil, map[string]any{
-		"vehicleType": rider.VehicleType, "stateCode": rider.StateCode,
+		"vehicleType": rider.VehicleType, "stateCode": rider.StateCode, "districtCode": district,
 	})
 	httpx.JSON(w, http.StatusAccepted, rider)
+}
+
+// applicantOwnerIDs are the owner ids a rider's own media upload can carry: the partner app
+// uploads under delivery-{phone}, and a signed-in upload carries the user id.
+func applicantOwnerIDs(ctx context.Context, phone string) []string {
+	owners := []string{"delivery-" + phone}
+	if digits := digitsOnly(phone); digits != "" && digits != phone {
+		owners = append(owners, "delivery-"+digits, "delivery-+"+digits)
+	}
+	if uid := auth.UserID(ctx); uid != "" {
+		owners = append(owners, uid, "delivery-"+uid)
+	}
+	return owners
+}
+
+// documentsOwnedByApplicant checks every submitted document key (and the cheque image) against
+// media.assets. A key that does not exist, or exists under another owner, fails the check.
+func (h *Handler) documentsOwnedByApplicant(ctx context.Context, phone string, req *ApplyRequest) (bool, error) {
+	owners := applicantOwnerIDs(ctx, phone)
+	allowed := func(owner string) bool {
+		trimmed := strings.TrimSpace(owner)
+		for _, o := range owners {
+			if o != "" && strings.EqualFold(trimmed, strings.TrimSpace(o)) {
+				return true
+			}
+		}
+		return false
+	}
+	check := func(idOrKey string) (bool, error) {
+		idOrKey = strings.TrimSpace(idOrKey)
+		if idOrKey == "" {
+			return true, nil
+		}
+		owner, found, err := h.repo.MediaAssetOwner(ctx, idOrKey)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			return false, nil
+		}
+		return allowed(owner), nil
+	}
+	for i := range req.Documents {
+		d := &req.Documents[i]
+		for _, ref := range []string{d.AssetID, d.FileKey} {
+			ok, err := check(ref)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				return false, nil
+			}
+		}
+	}
+	for _, ref := range []string{req.Bank.ChequeAssetID, req.Bank.ChequeKey} {
+		ok, err := check(ref)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func validateApplication(req *ApplyRequest) (string, bool) {
@@ -279,6 +401,20 @@ func validateApplication(req *ApplyRequest) (string, bool) {
 	}
 	if req.MaxCapacity < 1 || req.MaxCapacity > cap {
 		return fmt.Sprintf("%s capacity is capped at %d orders", req.VehicleType, cap), false
+	}
+	// 0241: a motorized rider must supply the driving licence and RC numbers. Only their
+	// SHA-256 hash and masked tail are stored; the district itself is validated against
+	// admins.district_master by the handler.
+	req.DistrictCode = strings.ToUpper(strings.TrimSpace(req.DistrictCode))
+	req.DLNumber = normalizeCredential(req.DLNumber)
+	req.RCNumber = normalizeCredential(req.RCNumber)
+	if req.VehicleType != VehicleBicycle {
+		if len(req.DLNumber) < 8 || len(req.DLNumber) > 24 {
+			return "a valid driving licence number is required", false
+		}
+		if len(req.RCNumber) < 6 || len(req.RCNumber) > 24 {
+			return "a valid RC number is required", false
+		}
 	}
 	if req.Bank.AccountName = strings.TrimSpace(req.Bank.AccountName); req.Bank.AccountName == "" {
 		return "bank account name is required", false
@@ -371,7 +507,7 @@ func (h *Handler) getApplication(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	if !ok || !canActForState(r.Context(), d.StateCode) {
+	if !ok || !canActForRider(r.Context(), d.Rider) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "application not found")
 		return
 	}
@@ -395,22 +531,32 @@ func (h *Handler) verifyApplication(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	if !ok || !canActForState(r.Context(), d.StateCode) {
+	if !ok || !canActForRider(r.Context(), d.Rider) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "application not found")
 		return
 	}
 	reviewer := auth.UserID(r.Context())
 	if req.DocType != "" {
 		dt := strings.ToUpper(strings.TrimSpace(req.DocType))
-		if !validDocTypes[dt] {
-			httpx.Fail(w, http.StatusBadRequest, "invalid_doc_type", "unknown document type")
-			return
+		// 0241: the payout account is verified through the same review call so the approval
+		// gate (bank status == VERIFIED) is reachable from the admin board.
+		if dt == "BANK" {
+			if err := h.repo.SetBankStatus(r.Context(), id, DocVerified, "", reviewer); err != nil {
+				h.writeErr(w, err)
+				return
+			}
+			h.auditEvent(r.Context(), "DELIVERY_BOY_BANK_VERIFIED", id, nil, nil)
+		} else {
+			if !validDocTypes[dt] {
+				httpx.Fail(w, http.StatusBadRequest, "invalid_doc_type", "unknown document type")
+				return
+			}
+			if err := h.repo.SetDocumentStatus(r.Context(), id, dt, DocVerified, "", reviewer); err != nil {
+				h.writeErr(w, err)
+				return
+			}
+			h.auditEvent(r.Context(), "DELIVERY_BOY_DOC_VERIFIED", id, nil, map[string]any{"docType": dt})
 		}
-		if err := h.repo.SetDocumentStatus(r.Context(), id, dt, DocVerified, "", reviewer); err != nil {
-			h.writeErr(w, err)
-			return
-		}
-		h.auditEvent(r.Context(), "DELIVERY_BOY_DOC_VERIFIED", id, nil, map[string]any{"docType": dt})
 	}
 	if req.ApproveProfile {
 		if err := h.repo.ApproveProfile(r.Context(), id, reviewer); err != nil {
@@ -442,7 +588,7 @@ func (h *Handler) rejectApplication(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	if !ok || !canActForState(r.Context(), d.StateCode) {
+	if !ok || !canActForRider(r.Context(), d.Rider) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "application not found")
 		return
 	}
@@ -490,7 +636,7 @@ func (h *Handler) adminUploadDocumentReplacement(w http.ResponseWriter, r *http.
 		h.writeErr(w, err)
 		return
 	}
-	if !ok || !canActForState(r.Context(), d.StateCode) {
+	if !ok || !canActForRider(r.Context(), d.Rider) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "application not found")
 		return
 	}
@@ -553,7 +699,7 @@ func (h *Handler) suspend(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	if !ok || !canActForState(r.Context(), d.StateCode) {
+	if !ok || !canActForRider(r.Context(), d.Rider) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "rider not found")
 		return
 	}
@@ -690,6 +836,19 @@ func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_profile", msg)
 		return
 	}
+	// 0245: a changed hub zone must be a real active delivery.zones row in the rider's state,
+	// so a profile edit cannot persist a zone code the database does not know.
+	if !strings.EqualFold(req.HubZone, rider.HubZone) {
+		zoneOK, err := h.repo.ZoneActive(r.Context(), rider.StateCode, req.HubZone)
+		if err != nil {
+			h.writeErr(w, err)
+			return
+		}
+		if !zoneOK {
+			httpx.Fail(w, http.StatusBadRequest, "invalid_profile", "unknown state/zone")
+			return
+		}
+	}
 	before := map[string]any{
 		"vehicleType": rider.VehicleType, "maxCapacity": rider.MaxCapacity, "hubZone": rider.HubZone,
 		"emailChanged": rider.Email != req.Email,
@@ -768,6 +927,32 @@ func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.writeErr(w, err)
 		return
+	}
+	// 0241: going online requires a face verification no older than 6 hours. A stale or missing
+	// verification arms a SHIFT_START check and answers 403 FACE_CHECK_REQUIRED; the rider clears
+	// it with /delivery/face/verify and then toggles online again.
+	if req.Available {
+		stale, err := h.repo.ArmShiftStartCheckIfStale(r.Context(), rider.RiderID)
+		if err != nil {
+			h.writeErr(w, err)
+			return
+		}
+		if stale {
+			h.auditEvent(r.Context(), "DELIVERY_FACE_CHECK_ARMED", rider.RiderID, nil, map[string]any{
+				"reason": FaceCheckReasonShift,
+			})
+			httpx.JSON(w, http.StatusForbidden, map[string]any{
+				"error": map[string]any{
+					"code":    FaceCodeCheckRequired,
+					"message": "verify your face before going online",
+					"details": map[string]any{"reason": FaceCheckReasonShift},
+				},
+				"code":            FaceCodeCheckRequired,
+				"faceCheckRequired": true,
+				"reason":          FaceCheckReasonShift,
+			})
+			return
+		}
 	}
 	if err := h.repo.SetAvailability(r.Context(), rider.RiderID, req.Available); err != nil {
 		h.writeErr(w, err)
@@ -1352,6 +1537,13 @@ func (h *Handler) acceptOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "not_available", "go online before accepting an order")
 		return
 	}
+	// A rider at their vehicle cap (2 / 3 / 4 orders at once) cannot take another job; the
+	// repository repeats the same predicate as an atomic guard on the update.
+	if !HasCapacity(rider) {
+		httpx.Fail(w, http.StatusConflict, "at_capacity",
+			fmt.Sprintf("you are already at your %s cap of %d orders", rider.VehicleType, rider.MaxCapacity))
+		return
+	}
 	if rider.OrderBlocked {
 		httpx.JSON(w, http.StatusForbidden, map[string]any{
 			"error": map[string]any{
@@ -1359,6 +1551,22 @@ func (h *Handler) acceptOrder(w http.ResponseWriter, r *http.Request) {
 				"message": "you are temporarily blocked from accepting orders",
 				"details": map[string]any{"orderBlockedUntil": rider.OrderBlockedUntil},
 			},
+		})
+		return
+	}
+	// 0241: the server-enforced between-order check. A rider whose gate is armed must verify
+	// before accepting the NEXT offer; an already-accepted trip keeps running, so food already in
+	// hand is never stranded.
+	if rider.FaceCheckRequired {
+		httpx.JSON(w, http.StatusForbidden, map[string]any{
+			"error": map[string]any{
+				"code":    FaceCodeCheckRequired,
+				"message": "verify your face before accepting the next order",
+				"details": map[string]any{"reason": rider.FaceCheckReason},
+			},
+			"code":              FaceCodeCheckRequired,
+			"reason":            rider.FaceCheckReason,
+			"faceCheckRequired": true,
 		})
 		return
 	}
@@ -1969,15 +2177,32 @@ func (h *Handler) currentRider(ctx context.Context) (Rider, error) {
 	return rider, nil
 }
 
-// canActForState authorizes an admin action on a rider row, which carries only its parent state
-// (delivery.delivery_boys has no district column yet). A district admin is therefore matched on the
-// state it belongs to; every district-scoped delivery row uses auth.CanActForDistrict instead.
+// canActForState authorizes an admin action on a rider row that carries only its parent state. A
+// district admin is matched on the state it belongs to; a row with a district_code (0241) is
+// checked district-first, so a district admin can never act on another district's rider.
 func canActForState(ctx context.Context, state string) bool {
 	switch auth.Role(ctx) {
 	case auth.RoleSuperAdmin:
 		return true
 	case auth.RoleDistrictAdmin:
 		return auth.StateCode(ctx) != "" && auth.StateCode(ctx) == strings.ToUpper(state)
+	default:
+		return false
+	}
+}
+
+// canActForRider is canActForState with the 0241 district scope: when the rider row carries a
+// district_code the caller must hold that district, and only a legacy row with no district falls
+// back to the state comparison.
+func canActForRider(ctx context.Context, rider Rider) bool {
+	switch auth.Role(ctx) {
+	case auth.RoleSuperAdmin:
+		return true
+	case auth.RoleDistrictAdmin:
+		if rider.DistrictCode != "" && auth.DistrictCode(ctx) != "" {
+			return auth.CanActForDistrict(ctx, rider.DistrictCode, rider.StateCode)
+		}
+		return canActForState(ctx, rider.StateCode)
 	default:
 		return false
 	}
@@ -2015,11 +2240,26 @@ func (h *Handler) auditEvent(ctx context.Context, action, entityID string, befor
 
 func (h *Handler) writeErr(w http.ResponseWriter, err error) {
 	var geofence *GeofenceError
+	var faceCheck *ErrFaceCheckRequired
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.Fail(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, ErrConflict):
 		httpx.Fail(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, ErrDuplicateCredential):
+		httpx.Fail(w, http.StatusConflict, "DUPLICATE_CREDENTIAL",
+			"this driving licence, RC number or bank account is already registered to another rider")
+	case errors.As(err, &faceCheck):
+		httpx.JSON(w, http.StatusForbidden, map[string]any{
+			"error": map[string]any{
+				"code":    FaceCodeCheckRequired,
+				"message": faceCheck.Error(),
+				"details": map[string]any{"reason": faceCheck.Reason},
+			},
+			"code":              FaceCodeCheckRequired,
+			"reason":            faceCheck.Reason,
+			"faceCheckRequired": true,
+		})
 	case errors.As(err, &geofence):
 		httpx.Fail(w, http.StatusUnprocessableEntity, "geofence_too_far", geofence.Error())
 	case errors.Is(err, ErrPaymentRequired):
@@ -2058,4 +2298,132 @@ func newOTP() string {
 func hashOTP(otp, stopID string) string {
 	sum := sha256.Sum256([]byte(otp + ":" + stopID))
 	return fmt.Sprintf("%x", sum[:])
+}
+
+
+// ---------------------------------------------------------------- 0241 lifecycle
+
+// adminResetFace clears a rider's enrolled face (Super Admin only, reason required). It is the
+// only way a registration can be replaced: the rider re-enrols three poses and must pass a real
+// verification before the gate opens again.
+func (h *Handler) adminResetFace(w http.ResponseWriter, r *http.Request) {
+	var req reasonRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "invalid reset payload")
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if len(req.Reason) < 4 {
+		httpx.Fail(w, http.StatusBadRequest, "reason_required", "a reset reason is required")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	before, ok, err := h.repo.Detail(r.Context(), id)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !ok || !canActForRider(r.Context(), before.Rider) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "rider not found")
+		return
+	}
+	if _, err := h.repo.ResetFace(r.Context(), id); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.cache.Del(r.Context(), cache.DeliveryRiderLocation(id))
+	h.auditEvent(r.Context(), "DELIVERY_FACE_RESET", id, before, map[string]any{
+		"reason": req.Reason, "actor": auth.UserID(r.Context()),
+	})
+	h.respondDetail(w, r, id)
+}
+
+// adminUnsuspend returns a SUSPENDED rider to ACTIVE (District or Super Admin, reason required)
+// and clears an expired temporary order block.
+func (h *Handler) adminUnsuspend(w http.ResponseWriter, r *http.Request) {
+	var req reasonRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "invalid unsuspend payload")
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if len(req.Reason) < 4 {
+		httpx.Fail(w, http.StatusBadRequest, "reason_required", "an unsuspend reason is required")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	before, ok, err := h.repo.Detail(r.Context(), id)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !ok || !canActForRider(r.Context(), before.Rider) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "rider not found")
+		return
+	}
+	if _, err := h.repo.UnsuspendRider(r.Context(), id); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_BOY_UNSUSPEND", id, before, map[string]any{
+		"reason": req.Reason, "status": StatusActive,
+	})
+	h.respondDetail(w, r, id)
+}
+
+// adminUnblacklist returns a BLACKLISTED rider to VERIFIED (Super Admin only, reason required)
+// so they re-enter the activation path instead of jumping straight onto a live shift.
+func (h *Handler) adminUnblacklist(w http.ResponseWriter, r *http.Request) {
+	var req reasonRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "invalid unblacklist payload")
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if len(req.Reason) < 4 {
+		httpx.Fail(w, http.StatusBadRequest, "reason_required", "an unblacklist reason is required")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	before, ok, err := h.repo.Detail(r.Context(), id)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !ok || !canActForRider(r.Context(), before.Rider) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "rider not found")
+		return
+	}
+	if _, err := h.repo.UnblacklistRider(r.Context(), id); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_BOY_UNBLACKLIST", id, before, map[string]any{
+		"reason": req.Reason, "status": StatusVerified,
+	})
+	h.respondDetail(w, r, id)
+}
+
+// adminApproveVehicle applies a staged vehicle upgrade once the admin has reviewed the new
+// documents. A district admin may only act inside their own state/district scope.
+func (h *Handler) adminApproveVehicle(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	before, ok, err := h.repo.Detail(r.Context(), id)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !ok || !canActForRider(r.Context(), before.Rider) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "rider not found")
+		return
+	}
+	updated, err := h.repo.ApproveVehicleUpgrade(r.Context(), id, auth.UserID(r.Context()))
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_BOY_VEHICLE_UPGRADE", id, before, map[string]any{
+		"vehicleType": updated.VehicleType, "maxCapacity": updated.MaxCapacity,
+	})
+	h.respondDetail(w, r, id)
 }

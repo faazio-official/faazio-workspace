@@ -30,7 +30,9 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16-alpine
+        # pgvector image: migration 0241 stores the face anchor as vector(192) with an HNSW
+        # cosine index, which the plain postgres:16-alpine image cannot create.
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_PASSWORD: faazio
           POSTGRES_DB: faazio

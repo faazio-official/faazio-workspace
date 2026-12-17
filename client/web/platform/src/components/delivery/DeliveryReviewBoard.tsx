@@ -31,14 +31,19 @@ import { remoteConfigured } from "@/lib/config";
 import {
   activateDeliveryPartner,
   approveDeliveryProfile,
+  approveDeliveryVehicleUpgrade,
   blacklistDeliveryPartner,
   getDeliveryApplication,
   getDeliveryRiderLocation,
   listDeliveryApplications,
   listDeliveryRiders,
   rejectDeliveryApplication,
+  resetDeliveryFace,
+  unblacklistDeliveryPartner,
+  unsuspendDeliveryPartner,
   uploadDeliveryDocumentReplacement,
   suspendDeliveryPartner,
+  verifyDeliveryBank,
   verifyDeliveryDocument,
   type DeliveryBoyLocation,
   type DeliveryDetail,
@@ -46,6 +51,19 @@ import {
   type DeliveryRiderCategory,
   type DeliveryStatus,
 } from "@/lib/api/delivery";
+
+/** 0241 review fields the gateway now projects on the rider and its admin detail DTO. */
+type FaceReviewFields = {
+  faceRegistered?: boolean;
+  faceCheckRequired?: boolean;
+  faceCheckReason?: string;
+  duplicateFaceFlag?: boolean;
+  duplicateFaceMatchRiderId?: string;
+  pendingVehicleReview?: boolean;
+  pendingVehicleType?: string;
+  dlNumberMasked?: string;
+  rcNumberMasked?: string;
+};
 
 type Scope = "SUPER" | "DISTRICT";
 type Tab = "APPLICATIONS" | "RIDERS";
@@ -140,6 +158,19 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
         (r.phone ?? "").includes(q),
     );
   }, [applications, query, riderTab, riders, tab]);
+
+  // 0241: approval now requires every document VERIFIED, the payout account VERIFIED and an
+  // enrolled 3-pose face anchor. The button stays disabled with the exact reason instead of
+  // bouncing off a server 409.
+  const review = detail as (DeliveryDetail & FaceReviewFields) | null;
+  const docsVerified =
+    Boolean(review) && review!.documents.every((doc) => doc.status === "VERIFIED");
+  const bankVerified = review?.bankAccount?.status === "VERIFIED";
+  const faceEnrolled = review?.faceRegistered === true;
+  const approvalBlockers: string[] = [];
+  if (!docsVerified) approvalBlockers.push("every document must be VERIFIED");
+  if (!bankVerified) approvalBlockers.push("the payout account must be VERIFIED");
+  if (!faceEnrolled) approvalBlockers.push("the rider must enrol their face");
 
   const openDetail = useCallback(async (id: string) => {
     setBusy(true);
@@ -461,6 +492,81 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                 />
               </div>
 
+              {review ? (
+                <div className="space-y-2 rounded-lg border border-border p-3 text-[12px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold">KYC & face</span>
+                    <StatusPill status={faceEnrolled ? "VERIFIED" : "PENDING"} />
+                    <span className="text-muted-foreground">
+                      {faceEnrolled ? "Enrolled (3 poses)" : "Not Enrolled"}
+                    </span>
+                    {review.duplicateFaceFlag ? (
+                      <span className="rounded-full border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600">
+                        Duplicate Face Match
+                      </span>
+                    ) : null}
+                    {review.duplicateFaceMatchRiderId && scope === "SUPER" ? (
+                      <button
+                        className="text-[11px] font-medium text-primary hover:underline"
+                        onClick={() => void openDetail(review.duplicateFaceMatchRiderId as string)}
+                      >
+                        Matched rider: {review.duplicateFaceMatchRiderId}
+                      </button>
+                    ) : null}
+                    {review.pendingVehicleReview ? (
+                      <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium">
+                        Pending Vehicle Upgrade: {review.pendingVehicleType}
+                      </span>
+                    ) : null}
+                    {review.faceCheckRequired ? (
+                      <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                        Face check due{review.faceCheckReason ? ` · ${review.faceCheckReason}` : ""}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-muted-foreground">
+                    Payout account:{" "}
+                    <span className="font-medium text-foreground">
+                      {review.bankAccount?.status ?? "missing"}
+                    </span>
+                    {review.bankAccount && review.bankAccount.status !== "VERIFIED" ? (
+                      <>
+                        {" "}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            void run("Payout account verified", () =>
+                              verifyDeliveryBank(review.riderId),
+                            )
+                          }
+                        >
+                          Verify bank account
+                        </Button>
+                      </>
+                    ) : null}
+                    {review.faceRegistered ? (
+                      <span className="ml-2 text-muted-foreground">
+                        Face: enrolled{" "}
+                        <span className="text-foreground">(3 poses)</span>
+                      </span>
+                    ) : (
+                      <span className="ml-2 text-amber-600">Face: not enrolled</span>
+                    )}
+                  </p>
+                  <p className="text-muted-foreground">
+                    DL: {review.dlNumberMasked || "—"} · RC: {review.rcNumberMasked || "—"} ·
+                    District: {review.districtCode || "—"}
+                  </p>
+                  {approvalBlockers.length > 0 && review.status === "PENDING_REVIEW" ? (
+                    <p className="text-amber-600">
+                      Approval blocked: {approvalBlockers.join("; ")}.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
               {detail.bankAccount ? (
                 <div className="rounded-lg border border-border p-3 text-[12px]">
                   <p className="mb-1 font-semibold">Payout account (pending review)</p>
@@ -481,7 +587,12 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
               <div className="flex flex-wrap gap-2">
                 {detail.status === "PENDING_REVIEW" ? (
                   <Button
-                    disabled={busy}
+                    disabled={busy || approvalBlockers.length > 0}
+                    title={
+                      approvalBlockers.length > 0
+                        ? `Blocked: ${approvalBlockers.join("; ")}`
+                        : undefined
+                    }
                     onClick={() =>
                       void run("Profile approved", () => approveDeliveryProfile(detail.riderId))
                     }
@@ -543,6 +654,60 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                     }
                   >
                     Blacklist
+                  </Button>
+                ) : null}
+                {/* 0241 reversible lifecycle — every action requires a reason and writes an
+                    audit row; Reset Face and Un-blacklist are Super Admin only. */}
+                {scope === "SUPER" ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy || reason.trim().length < 4}
+                    onClick={() =>
+                      void run("Face reset", () =>
+                        resetDeliveryFace(detail.riderId, reason.trim()),
+                      )
+                    }
+                  >
+                    Reset Face
+                  </Button>
+                ) : null}
+                {detail.status === "SUSPENDED" ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy || reason.trim().length < 4}
+                    onClick={() =>
+                      void run("Rider un-suspended", () =>
+                        unsuspendDeliveryPartner(detail.riderId, reason.trim()),
+                      )
+                    }
+                  >
+                    Un-suspend
+                  </Button>
+                ) : null}
+                {scope === "SUPER" && detail.status === "BLACKLISTED" ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy || reason.trim().length < 4}
+                    onClick={() =>
+                      void run("Rider un-blacklisted", () =>
+                        unblacklistDeliveryPartner(detail.riderId, reason.trim()),
+                      )
+                    }
+                  >
+                    Un-blacklist
+                  </Button>
+                ) : null}
+                {review?.pendingVehicleReview ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void run("Vehicle upgrade approved", () =>
+                        approveDeliveryVehicleUpgrade(detail.riderId),
+                      )
+                    }
+                  >
+                    Approve {review.pendingVehicleType ?? "vehicle"}
                   </Button>
                 ) : null}
               </div>

@@ -87,10 +87,17 @@ func build() map[string]string {
 		"GET /admin/delivery/blackmarks", "GET /admin/delivery/referrals")
 	add("riders.blacklist", "PUT /delivery/boys/{id}/blacklist",
 		"POST /admin/delivery/blackmarks", "POST /admin/delivery/blackmarks/{blackmarkId}/revoke",
-		"PUT /admin/delivery-boys/{id}/controls")
+		"PUT /admin/delivery-boys/{id}/controls",
+		// 0241 reversible lifecycle: returning a blacklisted rider to VERIFIED.
+		"PUT /admin/delivery/boys/{id}/unblacklist")
 	add("riders.manage",
 		"GET /admin/delivery/incentive-rules", "POST /admin/delivery/incentive-rules",
-		"PUT /admin/delivery/incentive-rules/{ruleId}")
+		"PUT /admin/delivery/incentive-rules/{ruleId}",
+		// 0241 reversible lifecycle: face re-enrolment reset, un-suspend and a staged
+		// vehicle upgrade applied after review.
+		"POST /admin/delivery/boys/{id}/reset-face",
+		"PUT /admin/delivery/boys/{id}/unsuspend",
+		"PUT /admin/delivery/boys/{id}/approve-vehicle")
 
 	add("orders.read", "GET /admin/orders", "GET /admin/orders/{orderID}", "GET /admin/district/orders")
 	add("orders.manage", "PUT /admin/orders/{orderID}/status")

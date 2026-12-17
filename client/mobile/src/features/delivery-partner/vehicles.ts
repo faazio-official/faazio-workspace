@@ -9,13 +9,13 @@ export interface DeliveryVehicleOption {
 
 /** Single source for the rider vehicle options and their capacity caps. */
 export const DELIVERY_VEHICLES: DeliveryVehicleOption[] = [
-  { id: 'BICYCLE', label: 'Bicycle', cap: 1 },
-  { id: 'TWO_WHEELER', label: 'Two-wheeler', cap: 2 },
-  { id: 'FOUR_WHEELER', label: 'Four-wheeler', cap: 5 },
+  { id: 'BICYCLE', label: 'Bicycle', cap: 2 },
+  { id: 'TWO_WHEELER', label: 'Two-wheeler', cap: 3 },
+  { id: 'FOUR_WHEELER', label: 'Four-wheeler', cap: 4 },
 ];
 
 export function capacityCapFor(vehicle: DeliveryVehicleType): number {
-  return DELIVERY_VEHICLES.find((v) => v.id === vehicle)?.cap ?? 2;
+  return DELIVERY_VEHICLES.find((v) => v.id === vehicle)?.cap ?? 3;
 }
 
 export function vehicleLabel(vehicle: DeliveryVehicleType): string {

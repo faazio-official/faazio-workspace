@@ -12,7 +12,8 @@
 # and drive the flow with scripts/simulate-seller-registration.sh (locally minted HS256 tokens).
 services:
   postgres:
-    image: postgres:16-alpine
+    # pgvector: migration 0241 stores the face anchor as vector(192) with an HNSW cosine index.
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_PASSWORD: faazio
       POSTGRES_DB: faazio

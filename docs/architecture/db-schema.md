@@ -4321,3 +4321,40 @@ The order of the rule is pause → hours override → store window → item slot
 
 - `delivery.payout_settings` adds `lunch_break_hour` (smallint, default 13, 0–23; that IST hour is omitted from the slot grid and rejected on booking) and `override_penalty_paisa` (int, default 10000 = −₹100).
 - `delivery.rider_penalties`: `penalty_id`, `rider_id`, `blackmark_id`, `order_id`, `reason`, `paisa` (> 0), `status` (`OPEN`/`WAIVED`), `created_by`, `created_at`. An admin `OVERRIDE_ABUSE` blackmark records a penalty row for `override_penalty_paisa`.
+
+## Delivery zones (`0245_delivery_zones.sql`)
+
+**Authority:** `server/supabase/migrations/0245_delivery_zones.sql`,
+`server/gateway/internal/delivery/zone_resolver.go`,
+`docs/user-interaction-workflow/delivery/onboarding/rider-registration.md`.
+
+`admins.district_master` is **one row per district** (`0046`, India-wide `0127`, centroids `0133`,
+H3 cells + GIN `0238`) and stays the district authority. A delivery zone is its child, so a district
+can carry many zones without re-parenting a district row. Riders register from a live GPS fix, not
+from typed `State code` / `Hub zone` text.
+
+| Column | Type | Notes |
+|---|---|---|
+| `zone_code` | `text` PK | Stable code stored on `delivery.delivery_boys.hub_zone`. |
+| `zone_name` | `text` NOT NULL | 1–80 chars. |
+| `district_code` | `text` NOT NULL | FK → `admins.district_master(district_code)` `ON DELETE CASCADE` (a zone is owned by its district, so a hard district delete takes its zones with it). |
+| `state_code` | `char(2)` NOT NULL | Parent state/UT of the zone's district. |
+| `h3_cells` | `text[]` NOT NULL DEFAULT `'{}'` | H3 resolution-7 cell ids covering the zone. |
+| `is_active` | `bool` NOT NULL DEFAULT true | Only active zones resolve. |
+| `created_at` | `timestamptz` DEFAULT now() | |
+
+Indexes: `zones_h3_cells_idx` (**GIN** on `h3_cells` — `zone_code` resolves from a GPS cell by
+`$1 = any(h3_cells)` at ₹0), `zones_district_idx (district_code, is_active)` for the
+District → many Zones read, `zones_state_active_idx (state_code, is_active)`.
+
+Seed: one zone per active district (`zone_code = district_code`, `zone_name = district_name`,
+`h3_cells` copied from `district_master`) with `on conflict (zone_code) do update`, which only fills
+`h3_cells` while the zone has none — a re-run never clears cells or re-activates a zone an operator
+changed. Existing riders keep resolving because `ZoneCells` still falls back to the district name.
+
+RLS is enabled with no client grants: the gateway (`service_role`) is the only reader/writer. The
+gateway resolves a fix with `GET /delivery/geo/resolve-zone?lat=&lng=` (exact H3 cell match, or
+`matched: false` plus the nearest real zones), and `POST /delivery/register` / `PUT /delivery/me`
+reject a `(stateCode, zoneCode)` that is not an active `delivery.zones` row with `400`.
+`delivery_boys.max_capacity` stays `between 1 and 5` (`0042`), which already admits the exact
+`2 / 3 / 4` vehicle caps (`BICYCLE` 2, `TWO_WHEELER` 3, `FOUR_WHEELER` 4).

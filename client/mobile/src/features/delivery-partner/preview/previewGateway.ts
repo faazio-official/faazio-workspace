@@ -19,6 +19,7 @@ import type {
   DeliverySlotRef,
   DeliverySlotView,
   DeliveryStopStatus,
+  DeliveryZoneResolution,
 } from '@/services/api/GatewayClient';
 import { readSimulationEmbedding } from '@/delivery/face/simulation';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
@@ -226,6 +227,18 @@ export function installPreviewGateway(): void {
       assertPreviewOnline();
       return getPreviewState().profile;
     },
+    async resolveDeliveryZone(): Promise<DeliveryZoneResolution> {
+      assertPreviewOnline();
+      return {
+        matched: true,
+        stateCode: 'TN',
+        stateName: 'Tamil Nadu',
+        districtCode: 'TTC',
+        zoneCode: 'TTC',
+        zoneName: 'Tiruchirappalli',
+        city: 'Tiruchirappalli',
+      };
+    },
 
     // ---------------------------------------------------------------- shift
     async getDeliveryShiftSummary() {
@@ -375,6 +388,24 @@ export function installPreviewGateway(): void {
     },
 
     // ---------------------------------------------------------------- face gate / shift slots
+    // 0241: the challenge nonce is required by the real gateway on register and verify, so the
+    // preview answers one too (a single-use nonce, no server round trip).
+    async getDeliveryFaceChallenge(): Promise<{
+      nonce: string;
+      challengeType: 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT';
+      prompt: string;
+      expiresAt: string;
+    }> {
+      assertPreviewOnline();
+      const nonce = `preview-${Date.now()}`;
+      return {
+        nonce,
+        challengeType: 'BLINK',
+        prompt: 'Blink once',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+    },
+
     async getDeliveryFaceStatus(): Promise<DeliveryFaceStatus> {
       assertPreviewOnline();
       return { registered: previewFace.vector !== null, lastVerifiedAt: previewFace.lastVerifiedAt };
@@ -387,7 +418,10 @@ export function installPreviewGateway(): void {
       previewFace.vector = embedding.slice();
       return { registered: true, registeredAt: new Date().toISOString() };
     },
-    async verifyDeliveryFace(embedding: readonly number[]): Promise<DeliveryFaceVerification> {
+    async verifyDeliveryFace(
+      embedding: readonly number[],
+      extra?: { livenessScore?: number; nonce?: string; pose?: 'FRONT' | 'LEFT' | 'RIGHT' },
+    ): Promise<DeliveryFaceVerification> {
       assertPreviewOnline();
       if (!previewFace.vector) {
         throw new GatewayHttpError(409, 'FACE_NOT_REGISTERED', 'Enrol your face before checking in.');
@@ -397,11 +431,20 @@ export function installPreviewGateway(): void {
       const simulated = readSimulationEmbedding(embedding) ?? readSimulationEmbedding(previewFace.vector);
       const verified = simulated ? simulated === 'match' : similarity >= FACE_MATCH_THRESHOLD;
       if (!verified) {
-        throw new GatewayHttpError(403, 'FACE_MISMATCH', 'This does not match the face enrolled on your account.');
+        // 0241: the server answers 403 with the verdict body instead of throwing with the
+        // raw score, so the gate renders the retry/penalty copy.
+        return {
+          ok: false,
+          code: extra?.pose && extra.pose !== 'FRONT' ? 'RETRY_SOFT_FAIL' : 'HARD_FAIL_PENALTY',
+          verified: false,
+          retriesRemaining: 0,
+        };
       }
       previewFace.lastVerifiedAt = new Date().toISOString();
       return {
+        ok: true,
         verified: true,
+        retriesRemaining: 0,
         similarity: Number((simulated ? 0.94 : similarity).toFixed(4)),
         verifiedAt: previewFace.lastVerifiedAt,
       };

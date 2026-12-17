@@ -1581,7 +1581,7 @@ export class GatewayClient {
     return this.refreshInFlight;
   }
 
-  private async http<T>(path: string, init?: RequestInit): Promise<T> {
+  private async http<T>(path: string, init?: RequestInit, verdictOn403 = false): Promise<T> {
     // Only a GET is revalidated: a write must always reach the server, and its answer is a fresh
     // body anyway. The held body is keyed by path + district, because the SDUI feeds carry the
     // shopper's district in a header (not in the path) — one district's body must never be replayed
@@ -1613,6 +1613,16 @@ export class GatewayClient {
       let conflict: ExistingApplication | undefined;
       try {
         const text = await res.text();
+        if (
+          verdictOn403 &&
+          res.status === 403 &&
+          text &&
+          (JSON.parse(text) as { ok?: boolean }).ok === false
+        ) {
+          // 0241 face verify: a 403 carries the verdict (`ok:false`, code, retriesRemaining,
+          // blockedUntil) instead of a transport error, so the gate can render the retry copy.
+          return JSON.parse(text) as T;
+        }
         if (text) {
           const body = JSON.parse(text) as {
             code?: string;
@@ -3313,6 +3323,18 @@ export class GatewayClient {
   }
 
   /**
+   * Resolve a live GPS fix to a real DB delivery zone (GET /delivery/geo/resolve-zone, 0245):
+   * the exact H3 resolution-7 cell match in delivery.zones, or `matched: false` plus nearestZones
+   * for the rider to tap. Zero-cost: the gateway never calls a geocoding API.
+   */
+  async resolveDeliveryZone(lat: number, lng: number): Promise<DeliveryZoneResolution> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryZoneResolution>(
+      `/delivery/geo/resolve-zone?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+    );
+  }
+
+  /**
    * Update the rider's own profile: contact email and work preferences (vehicle, capacity, hub
    * zone). Capacity is validated server-side against the vehicle cap and the rider's current load.
    */
@@ -3337,33 +3359,79 @@ export class GatewayClient {
   }
 
   /**
-   * On-device face gate status (0203). `registered` is the rider's stored reference embedding; the
-   * client never uploads or downloads an image.
+   * On-device face gate status (0203/0241). `registered` is the rider's stored reference
+   * embedding; the client never uploads or downloads an image. `faceCheckRequired` is the
+   * server-owned gate (a between-order check, a shift start, or an admin reset).
    */
-  async getDeliveryFaceStatus(): Promise<DeliveryFaceStatus> {
+  async getDeliveryFaceStatus(): Promise<
+    DeliveryFaceStatus & { faceCheckRequired?: boolean; faceCheckReason?: string; duplicateFaceFlag?: boolean }
+  > {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    return this.http<DeliveryFaceStatus>('/delivery/face/status');
+    return this.http<
+      DeliveryFaceStatus & { faceCheckRequired?: boolean; faceCheckReason?: string; duplicateFaceFlag?: boolean }
+    >('/delivery/face/status');
   }
 
-  /** Store the rider's reference embedding once. The server rejects a second registration (409). */
-  async registerDeliveryFace(embedding: readonly number[]): Promise<DeliveryFaceRegistration> {
+  /** Mint a single-use challenge nonce (60 s TTL) plus the prompt the rider must perform. */
+  async getDeliveryFaceChallenge(): Promise<{
+    nonce: string;
+    challengeType: 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT';
+    prompt: string;
+    expiresAt: string;
+  }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{
+      nonce: string;
+      challengeType: 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT';
+      prompt: string;
+      expiresAt: string;
+    }>('/delivery/face/challenge', { method: 'POST' });
+  }
+
+  /**
+   * Store the rider's 3-pose reference (front anchor + left + right templates) once. The server
+   * rejects a second registration (409) and requires the single-use challenge nonce.
+   */
+  async registerDeliveryFace(
+    embedding: readonly number[],
+    extra?: { left?: readonly number[]; right?: readonly number[]; livenessScore?: number; nonce?: string },
+  ): Promise<DeliveryFaceRegistration> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DeliveryFaceRegistration>('/delivery/face/register', {
       method: 'POST',
-      body: JSON.stringify({ embedding }),
+      body: JSON.stringify({
+        front: embedding,
+        left: extra?.left ?? embedding,
+        right: extra?.right ?? embedding,
+        livenessScore: extra?.livenessScore ?? 0,
+        nonce: extra?.nonce ?? '',
+      }),
     });
   }
 
   /**
-   * Match a fresh on-device embedding against the stored reference. Resolves with the similarity;
-   * throws `GatewayHttpError` with code `FACE_MISMATCH` when it is below threshold.
+   * Match a fresh on-device embedding against the stored reference. The server answers 403 with
+   * `{ ok:false, code, retriesRemaining, blockedUntil }` on a failure — never the raw score — so
+   * this resolves with the verdict instead of throwing, and only a transport/5xx error rejects.
    */
-  async verifyDeliveryFace(embedding: readonly number[]): Promise<DeliveryFaceVerification> {
+  async verifyDeliveryFace(
+    embedding: readonly number[],
+    extra?: { livenessScore?: number; nonce?: string; pose?: 'FRONT' | 'LEFT' | 'RIGHT' },
+  ): Promise<DeliveryFaceVerification> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
-    return this.http<DeliveryFaceVerification>('/delivery/face/verify', {
-      method: 'POST',
-      body: JSON.stringify({ embedding }),
-    });
+    return this.http<DeliveryFaceVerification>(
+      '/delivery/face/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          embedding,
+          livenessScore: extra?.livenessScore ?? 0,
+          nonce: extra?.nonce ?? '',
+          pose: extra?.pose ?? 'FRONT',
+        }),
+      },
+      true,
+    );
   }
 
   /** Shift-slot grid (0204): per-hour demand, payout range and AVAILABLE/BOOKED/FULL status. */
@@ -3942,6 +4010,32 @@ export interface DeliveryZoneBoundary {
   fallback?: boolean;
 }
 
+/** One tap-to-pick fallback zone: a real DB zone near the GPS fix, never free text. */
+export interface NearestDeliveryZone {
+  zoneCode: string;
+  zoneName: string;
+  districtCode: string;
+  stateCode: string;
+  distanceKm: number;
+}
+
+/**
+ * `GET /delivery/geo/resolve-zone?lat=&lng=` (0245) — the live GPS fix resolved to a real
+ * delivery.zones row. `matched: true` carries the zone's state/district codes and polygon;
+ * `matched: false` carries `nearestZones` for the rider to pick from.
+ */
+export interface DeliveryZoneResolution {
+  matched: boolean;
+  stateCode?: string;
+  stateName?: string;
+  districtCode?: string;
+  zoneCode?: string;
+  zoneName?: string;
+  city?: string;
+  polygon?: { latitude: number; longitude: number }[];
+  nearestZones?: NearestDeliveryZone[];
+}
+
 /** Today's shift totals from `GET /delivery/shift-summary` (server-derived, never client-computed). */
 export interface DeliveryShiftSummary {
   /** IST calendar day the totals cover, `YYYY-MM-DD`. */
@@ -3965,10 +4059,22 @@ export interface DeliveryFaceRegistration {
   registeredAt: string;
 }
 
+/**
+ * `POST /delivery/face/verify` verdict (0241). A failure resolves with `ok: false` and the
+ * server-owned `code` (RETRY_SOFT_FAIL, HARD_FAIL_PENALTY, SPOOF_DETECTED, …), the free
+ * retries left and any block expiry — never the raw similarity. A pass carries `ok: true`.
+ */
 export interface DeliveryFaceVerification {
+  ok: boolean;
+  /** Failure code; absent on a pass. */
+  code?: string;
   verified: boolean;
-  similarity: number;
-  verifiedAt: string;
+  verifiedAt?: string;
+  retriesRemaining: number;
+  /** RFC3339 instant until which new orders are blocked, when the miss incurred one. */
+  blockedUntil?: string;
+  similarity?: number;
+  reason?: string;
 }
 
 /** One hour of the `GET /delivery/slots` grid. */
@@ -4145,6 +4251,13 @@ export interface DeliveryApplicationInput {
   email: string;
   stateCode: string;
   hubZone: string;
+  /** 0241: admins.district_master code when the app knows it; the gateway resolves it from
+   * hubZone when omitted and rejects an unknown district with 400. */
+  districtCode?: string;
+  /** 0241: driving licence and RC numbers (motorized vehicles). Transient: only their SHA-256
+   * hash and masked tail are stored server-side. */
+  dlNumber?: string | undefined;
+  rcNumber?: string | undefined;
   address: string;
   city: string;
   pincode: string;

@@ -26,6 +26,8 @@ import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, ms, vs } from '@/utils/responsive';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { DELIVERY_VEHICLES as VEHICLES, capacityCapFor } from '../vehicles';
+import { LiveZoneCard, type ResolvedZone } from '../components/LiveZoneCard';
+import type { ReverseGeocodeResult } from '@/services/location';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'Register'>;
 
@@ -54,14 +56,21 @@ export function RegistrationFormScreen({ navigation }: Props) {
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [stateCode, setStateCode] = useState('');
-  const [hubZone, setHubZone] = useState('');
+  /** The DB zone the live GPS fix resolved to (state + zone codes), never typed text. */
+  const [zone, setZone] = useState<ResolvedZone | null>(null);
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
+  /** True once the on-device OS geocoder filled the field, so it shows read-only. */
+  const [cityFromGps, setCityFromGps] = useState(false);
+  const [pincodeFromGps, setPincodeFromGps] = useState(false);
   const [emergencyContact, setEmergencyContact] = useState('');
   const [vehicleType, setVehicleType] = useState<DeliveryVehicleType>('TWO_WHEELER');
-  const [capacity, setCapacity] = useState(2);
+  const [capacity, setCapacity] = useState(3);
+  // 0241: a motorized rider must supply the driving licence and RC numbers. Only their SHA-256
+  // hash and masked tail are stored server-side — the raw numbers never reach the database.
+  const [dlNumber, setDlNumber] = useState('');
+  const [rcNumber, setRcNumber] = useState('');
   const [accountName, setAccountName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [ifsc, setIfsc] = useState('');
@@ -81,6 +90,27 @@ export function RegistrationFormScreen({ navigation }: Props) {
   const chooseVehicle = useCallback((id: DeliveryVehicleType, cap: number) => {
     setVehicleType(id);
     setCapacity(cap);
+  }, []);
+
+  /**
+   * The OS reverse geocoder filled City / Pincode from the same fix (₹0, on device). A field the
+   * OS could not fill stays editable so the rider completes it.
+   */
+  const onPlace = useCallback((place: ReverseGeocodeResult | null) => {
+    const placeCity = (place?.city || place?.adminDistrict || '').trim();
+    const placePincode = (place?.postalCode ?? '').trim();
+    if (placeCity) {
+      setCity(placeCity);
+      setCityFromGps(true);
+    } else {
+      setCityFromGps(false);
+    }
+    if (/^\d{6}$/.test(placePincode)) {
+      setPincode(placePincode);
+      setPincodeFromGps(true);
+    } else {
+      setPincodeFromGps(false);
+    }
   }, []);
 
   const onCaptured = useCallback(
@@ -105,13 +135,16 @@ export function RegistrationFormScreen({ navigation }: Props) {
   const validate = useCallback((): string | null => {
     if (fullName.trim().length < 3) return 'Enter your full name as on your ID.';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) return 'Enter a valid email address.';
-    if (stateCode.trim().length !== 2) return 'Enter the 2-letter state code (e.g. TS).';
-    if (hubZone.trim() === '') return 'Enter your hub zone.';
+    if (!zone) return 'Wait for your GPS fix, or pick your zone from the list.';
     if (address.trim().length < 5) return 'Enter your delivery address.';
     if (city.trim() === '') return 'Enter your city.';
     if (!/^\d{6}$/.test(pincode.trim())) return 'Enter a 6-digit pincode.';
     if (!/^[6-9]\d{9}$/.test(emergencyContact.trim())) {
       return 'Enter a valid 10-digit emergency contact.';
+    }
+    if (vehicleType !== 'BICYCLE') {
+      if (dlNumber.replace(/\s/g, '').length < 8) return 'Enter your driving licence number.';
+      if (rcNumber.replace(/\s/g, '').length < 6) return 'Enter your vehicle RC number.';
     }
     if (missingDocs > 0) return 'Capture every required document.';
     if (accountName.trim() === '') return 'Enter the bank account holder name.';
@@ -119,8 +152,8 @@ export function RegistrationFormScreen({ navigation }: Props) {
     if (!/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/.test(ifsc.trim())) return 'Enter a valid IFSC code.';
     return null;
   }, [
-    accountName, accountNumber, address, city, email, emergencyContact, fullName, hubZone, ifsc,
-    missingDocs, pincode, stateCode,
+    accountName, accountNumber, address, city, dlNumber, email, emergencyContact, fullName, ifsc,
+    missingDocs, pincode, rcNumber, vehicleType, zone,
   ]);
 
   const onSubmit = useCallback(async () => {
@@ -129,19 +162,25 @@ export function RegistrationFormScreen({ navigation }: Props) {
       setError(problem);
       return;
     }
+    if (!zone) {
+      setError('Wait for your GPS fix, or pick your zone from the list.');
+      return;
+    }
     setError(null);
     setSubmitting(true);
     const payload: DeliveryApplicationInput = {
       fullName: fullName.trim(),
       email: email.trim().toLowerCase(),
-      stateCode: stateCode.trim().toUpperCase(),
-      hubZone: hubZone.trim(),
+      stateCode: zone.stateCode,
+      hubZone: zone.zoneCode,
       address: address.trim(),
       city: city.trim(),
       pincode: pincode.trim(),
       emergencyContact: emergencyContact.trim(),
       vehicleType,
       maxCapacity: capacity,
+      dlNumber: vehicleType === 'BICYCLE' ? undefined : dlNumber.trim().toUpperCase(),
+      rcNumber: vehicleType === 'BICYCLE' ? undefined : rcNumber.trim().toUpperCase(),
       phone: phone || undefined,
       documents: requiredDocs.flatMap((d) => {
         const captured = docs[d.id];
@@ -168,7 +207,7 @@ export function RegistrationFormScreen({ navigation }: Props) {
     }
   }, [
     accountName, accountNumber, address, capacity, city, docs, email, emergencyContact, fullName,
-    hubZone, ifsc, navigation, phone, requiredDocs, setRider, stateCode, validate, vehicleType,
+    ifsc, navigation, phone, requiredDocs, setRider, validate, vehicleType, zone,
   ]);
 
   return (
@@ -190,24 +229,17 @@ export function RegistrationFormScreen({ navigation }: Props) {
           autoComplete="email"
           placeholder="you@example.com"
         />
-        <View style={styles.row}>
-          <View style={styles.rowItem}>
-            <DPField
-              label="State code"
-              value={stateCode}
-              onChangeText={(v) => setStateCode(v.replace(/[^a-zA-Z]/g, '').slice(0, 2))}
-              autoCapitalize="characters"
-              placeholder="TS"
-            />
-          </View>
-          <View style={styles.rowItem}>
-            <DPField label="Hub zone" value={hubZone} onChangeText={setHubZone} placeholder="e.g. Madhapur" />
-          </View>
-        </View>
+        <LiveZoneCard value={zone} onResolved={setZone} onPlace={onPlace} />
         <DPField label="Address" value={address} onChangeText={setAddress} placeholder="House / street / area" />
         <View style={styles.row}>
           <View style={styles.rowItem}>
-            <DPField label="City" value={city} onChangeText={setCity} placeholder="Hyderabad" />
+            <DPField
+              label="City"
+              value={city}
+              onChangeText={setCity}
+              editable={!cityFromGps}
+              hint={cityFromGps ? 'Filled from your GPS fix' : undefined}
+            />
           </View>
           <View style={styles.rowItem}>
             <DPField
@@ -215,7 +247,8 @@ export function RegistrationFormScreen({ navigation }: Props) {
               value={pincode}
               onChangeText={(v) => setPincode(v.replace(/\D/g, '').slice(0, 6))}
               keyboardType="number-pad"
-              placeholder="500081"
+              editable={!pincodeFromGps}
+              hint={pincodeFromGps ? 'Filled from your GPS fix' : undefined}
             />
           </View>
         </View>
@@ -239,6 +272,26 @@ export function RegistrationFormScreen({ navigation }: Props) {
             />
           ))}
         </View>
+        {vehicleType !== 'BICYCLE' ? (
+          <>
+            <DPField
+              label="Driving licence number"
+              value={dlNumber}
+              onChangeText={(v) => setDlNumber(v.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 20))}
+              autoCapitalize="characters"
+              placeholder="TN0120240001"
+              hint="Only a one-way hash and the last 4 characters are stored."
+            />
+            <DPField
+              label="Vehicle RC number"
+              value={rcNumber}
+              onChangeText={(v) => setRcNumber(v.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 20))}
+              autoCapitalize="characters"
+              placeholder="TN0120240002"
+              hint="One rider per RC — a duplicate is rejected."
+            />
+          </>
+        ) : null}
         <AppText style={styles.capacityLabel}>
           Max orders at once (capped by vehicle): {capacity} of {capacityCap}
         </AppText>
