@@ -672,9 +672,11 @@ func (h *Handler) validateCoupon(w http.ResponseWriter, r *http.Request) {
 }
 
 // deliveryFee is the server-authoritative delivery-fee quote for a store → customer fix
-// (params: storeId + lat + lng). It distances directory.stores pins (Haversine) and applies the
-// tax.delivery_fee_settings rate card. Road distance is server-owned; the client mirrors this
-// estimate and the same math re-runs at settlement (CreateOrder).
+// (params: storeId + lat + lng + optional stage=preview|checkout). Stage 1 (preview, the
+// default for store cards and cart browsing) uses the free local H3 road estimate with no
+// Google call. Stage 2 (checkout) resolves the 15-minute quote lock (Google Routes Essentials
+// with the H3 fallback) and feeds that exact km into the tax.delivery_fee_settings rate card.
+// The same road distance re-runs at settlement (CreateOrder).
 func (h *Handler) deliveryFee(w http.ResponseWriter, r *http.Request) {
 	storeID := strings.TrimSpace(r.URL.Query().Get("storeId"))
 	lat, errLat := strconv.ParseFloat(r.URL.Query().Get("lat"), 64)
@@ -683,7 +685,20 @@ func (h *Handler) deliveryFee(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "storeId, lat and lng are required")
 		return
 	}
-	quote, err := h.service.DeliveryFeeForStore(r.Context(), storeID, lat, lng)
+	stage := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("stage")))
+	var (
+		quote DeliveryFeeQuoteView
+		err   error
+	)
+	switch stage {
+	case "", "preview":
+		quote, err = h.service.PreviewDeliveryFeeForStore(r.Context(), storeID, lat, lng)
+	case "checkout":
+		quote, err = h.service.DeliveryFeeForStore(r.Context(), storeID, lat, lng)
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "stage must be preview or checkout")
+		return
+	}
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "delivery_fee_unavailable", "delivery fee unavailable")
 		return

@@ -19,9 +19,9 @@ func DefaultDeliveryFeeSettings() DeliveryFeeSettings {
 	return DeliveryFeeSettings{BaseDistanceKm: 3, BaseFeePaisa: 3500, PerExtraKmPaisa: 700}
 }
 
-// haversineKm is the great-circle distance (km) between two coordinates. It is the same
-// straight-line fallback the delivery dispatch uses (delivery.haversineMeters); road distance is
-// the future Routes-API upgrade and stays server-authoritative.
+// haversineKm is the great-circle distance (km) between two coordinates. It backs the H3 road
+// estimate (geo.RoadEstimateKm) and the delivery dispatch fallback (delivery.haversineMeters);
+// the checkout road distance is the quote-locked Routes-API leg with the H3 fallback.
 func haversineKm(lat1, lng1, lat2, lng2 float64) float64 {
 	return geo.DistanceKm(lat1, lng1, lat2, lng2)
 }

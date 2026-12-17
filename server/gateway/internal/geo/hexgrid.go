@@ -1,48 +1,56 @@
-// Package geo resolves a server-trusted delivery zone from a drop-off coordinate.
+// Package geo resolves server-trusted delivery zones with Uber H3 (github.com/uber/h3-go/v4).
 //
-// The zone is a deterministic hexagonal cell (~2–3 km across) derived with a dependency-free
-// pointy-top axial grid over an equirectangular projection. The app never computes its own zone —
-// checkout and the delivery-fee quote resolve it server-side from the customer fix.
+// A zone is a deterministic H3 resolution-7 cell (~1.4 km edge, ~5.16 km²) computed by the
+// pure-Go h3-go binding. The app never computes its own zone — checkout, the delivery-fee quote
+// and the rider map resolve it server-side from the customer / rider fix.
 //
-// A production swap to uber/go-h3 only needs to change GeoCell/GeoCellCenter; call sites stay.
+// ZoneBoundaryGeoJSON turns a zone's stored H3 cell ids into the ordered polygon rings the
+// rider map draws (h3.CellsToMultiPolygon), and IsInZoneWithBuffer adds a 1-ring GridDisk
+// hysteresis buffer around the exact resolution-7 membership test.
 package geo
 
 import (
-	"fmt"
 	"math"
-	"strconv"
 	"strings"
+
+	"github.com/uber/h3-go/v4"
 )
 
-// CellKm is the nominal centre-to-centre spacing of one zone (~2.5 km).
-const CellKm = 2.5
+// ZoneResolution is the H3 resolution shared by delivery zones, rider zone cells and the
+// weather/festival zone lookup (resolution 7: ~1.4 km edge, ~5.16 km²).
+const ZoneResolution = 7
 
-const (
-	kmPerDegLat = 110.574
-	// India sits around 20°N; a fixed reference keeps the projection deterministic and stable.
-	kmPerDegLng = 111.320 * 0.94 // cos(20°)
-)
+// RoadWindingFactor is the conservative urban winding factor for Tamil Nadu: a straight-line
+// distance under-estimates the road distance, so the H3 fallback (and the free Stage-1 preview
+// quote) multiplies the great-circle distance by this factor.
+const RoadWindingFactor = 1.32
 
-var hexSize = CellKm / math.Sqrt(3)
-
-// GeoCell returns the stable "q:r" zone id for a coordinate.
+// GeoCell returns the H3 resolution-7 zone id for a coordinate. An out-of-range coordinate
+// yields "" rather than a fabricated cell.
 func GeoCell(lat, lng float64) string {
-	x, y := project(lat, lng)
-	q := (math.Sqrt(3)/3*x - y/3) / hexSize
-	r := (2.0 / 3.0 * y) / hexSize
-	qi, ri := hexRound(q, r)
-	return fmt.Sprintf("%d:%d", qi, ri)
+	if math.IsNaN(lat) || math.IsNaN(lng) || math.IsInf(lat, 0) || math.IsInf(lng, 0) ||
+		lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+		return ""
+	}
+	cell, err := h3.LatLngToCell(h3.NewLatLng(lat, lng), ZoneResolution)
+	if err != nil {
+		return ""
+	}
+	return cell.String()
 }
 
-// GeoCellCenter returns the centre coordinate of a zone id. An unparseable id yields (0, 0).
-func GeoCellCenter(cellID string) (lat, lng float64) {
-	q, r, ok := parseCell(cellID)
-	if !ok {
-		return 0, 0
+// GeoCellCenter returns the centre coordinate of an H3 cell id. An unparseable or invalid id
+// yields ok=false (never a guessed coordinate).
+func GeoCellCenter(cellID string) (lat, lng float64, ok bool) {
+	var cell h3.Cell
+	if err := cell.UnmarshalText([]byte(strings.TrimSpace(cellID))); err != nil {
+		return 0, 0, false
 	}
-	x := hexSize * (math.Sqrt(3)*float64(q) + math.Sqrt(3)/2*float64(r))
-	y := hexSize * (1.5 * float64(r))
-	return unproject(x, y)
+	center, err := h3.CellToLatLng(cell)
+	if err != nil {
+		return 0, 0, false
+	}
+	return center.Lat, center.Lng, true
 }
 
 // DistanceKm is the great-circle distance between two coordinates (km).
@@ -56,39 +64,90 @@ func DistanceKm(lat1, lng1, lat2, lng2 float64) float64 {
 	return 2 * earthRadius * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
 
-func project(lat, lng float64) (x, y float64) {
-	return lng * kmPerDegLng, lat * kmPerDegLat
+// RoadEstimateKm is the conservative road-distance estimate used for Stage-1 browsing and the
+// H3 fallback: the great-circle distance scaled by the urban winding factor.
+func RoadEstimateKm(lat1, lng1, lat2, lng2 float64) float64 {
+	return DistanceKm(lat1, lng1, lat2, lng2) * RoadWindingFactor
 }
 
-func unproject(x, y float64) (lat, lng float64) {
-	return y / kmPerDegLat, x / kmPerDegLng
+// parseZoneCells keeps only the valid H3 cell ids from a stored zone cell list.
+func parseZoneCells(cellIDs []string) []h3.Cell {
+	out := make([]h3.Cell, 0, len(cellIDs))
+	for _, raw := range cellIDs {
+		var cell h3.Cell
+		if err := cell.UnmarshalText([]byte(strings.TrimSpace(raw))); err != nil {
+			continue
+		}
+		out = append(out, cell)
+	}
+	return out
 }
 
-func parseCell(cellID string) (q, r int64, ok bool) {
-	parts := strings.Split(strings.TrimSpace(cellID), ":")
-	if len(parts) != 2 {
-		return 0, 0, false
+// ZoneBoundaryGeoJSON converts a zone's H3 cell ids into ordered polygon rings:
+// [polygon][loop][latitude, longitude]. Each polygon's outer ring comes first, followed by any
+// holes, and H3 orders polygons by decreasing outer loop area. An empty or fully invalid cell
+// list returns nil — never a fabricated polygon.
+func ZoneBoundaryGeoJSON(h3Cells []string) [][][2]float64 {
+	cells := parseZoneCells(h3Cells)
+	if len(cells) == 0 {
+		return nil
 	}
-	q, errQ := strconv.ParseInt(parts[0], 10, 64)
-	r, errR := strconv.ParseInt(parts[1], 10, 64)
-	if errQ != nil || errR != nil {
-		return 0, 0, false
+	polys, err := h3.CellsToMultiPolygon(cells)
+	if err != nil || len(polys) == 0 {
+		return nil
 	}
-	return q, r, true
+	out := make([][][2]float64, 0, len(polys))
+	for _, poly := range polys {
+		loops := make([][2]float64, 0, 1+len(poly.Holes))
+		outer := make([][2]float64, 0, len(poly.GeoLoop))
+		for _, p := range poly.GeoLoop {
+			outer = append(outer, [2]float64{p.Lat, p.Lng})
+		}
+		loops = append(loops, outer)
+		for _, hole := range poly.Holes {
+			ring := make([][2]float64, 0, len(hole))
+			for _, p := range hole {
+				ring = append(ring, [2]float64{p.Lat, p.Lng})
+			}
+			loops = append(loops, ring)
+		}
+		out = append(out, loops)
+	}
+	return out
 }
 
-func hexRound(q, r float64) (int64, int64) {
-	x, z := q, r
-	y := -x - z
-	rx, ry, rz := math.Round(x), math.Round(y), math.Round(z)
-	dx, dy, dz := math.Abs(rx-x), math.Abs(ry-y), math.Abs(rz-z)
-	switch {
-	case dx > dy && dx > dz:
-		rx = -ry - rz
-	case dy > dz:
-		ry = -rx - rz
-	default:
-		rz = -rx - ry
+// IsInZoneWithBuffer checks exact H3 resolution-7 membership in the assigned zone cells and,
+// when the fix is outside it, whether the rider's cell is within the 1-ring GridDisk hysteresis
+// buffer (so a fix at the border does not flicker between inside and outside). inZone is exact
+// membership; inBuffer is true only for a 1-ring neighbour outside the exact set.
+func IsInZoneWithBuffer(lat, lng float64, assignedCells []string) (inZone bool, inBuffer bool) {
+	assigned := parseZoneCells(assignedCells)
+	if len(assigned) == 0 {
+		return false, false
 	}
-	return int64(rx), int64(rz)
+	cellID := GeoCell(lat, lng)
+	if cellID == "" {
+		return false, false
+	}
+	cell := h3.Cell(h3.IndexFromString(cellID))
+	if !cell.IsValid() {
+		return false, false
+	}
+	for _, a := range assigned {
+		if a == cell {
+			return true, false
+		}
+	}
+	ring, err := h3.GridDisk(cell, 1)
+	if err != nil {
+		return false, false
+	}
+	for _, neighbour := range ring {
+		for _, a := range assigned {
+			if a == neighbour {
+				return false, true
+			}
+		}
+	}
+	return false, false
 }

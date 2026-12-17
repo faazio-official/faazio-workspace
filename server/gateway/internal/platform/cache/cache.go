@@ -307,6 +307,22 @@ func DeliveryRouteLeg(fromLat, fromLng, toLat, toLng float64) string {
 	return fmt.Sprintf("delivery:route:%.4f,%.4f:%.4f,%.4f", fromLat, fromLng, toLat, toLng)
 }
 
+// RoutesCalls is the monthly hard counter for the checkout Google Routes Essentials client
+// (India Essentials SKU, 70,000 free calls/month). RoutesFallbacks counts the H3 road
+// estimates served when the key is missing, the cap is reached or the provider fails.
+// CheckoutRouteQuote is the 15-minute checkout quote lock: the same rounded store pin +
+// drop fix resolves to the same road distance with no second Google call (short-lived
+// in-session lock, never a permanent route store).
+func RoutesCalls(ym string) string {
+	return fmt.Sprintf("faazio:v1:routes:calls:%s", ym)
+}
+func RoutesFallbacks(ym string) string {
+	return fmt.Sprintf("faazio:v1:routes:fallbacks:%s", ym)
+}
+func CheckoutRouteQuote(hash string) string {
+	return fmt.Sprintf("faazio:v1:checkout:route_quote:%s", hash)
+}
+
 // DeliveryShiftSince / DeliveryShiftOnline track the rider's in-progress worked day in Valkey so the
 // shift-summary read never writes Postgres per request. `since` is the epoch second the rider went
 // online (TTLDeliveryShiftSince); the per-day counter accumulates the offline segments
@@ -534,6 +550,12 @@ const (
 	// the same window to cap Google API spend.
 	TTLDeliveryRiderLocation = 300 * time.Second
 	TTLDeliveryRoute         = 300 * time.Second
+	// Checkout route quote lock: 15 minutes. A shopper's checkout quote is stable for the
+	// session, and order placement inside the window reuses the locked road distance with no
+	// second Google call. The monthly Routes counters outlive their billing month (45 days).
+	TTLCheckoutRouteQuote = 15 * time.Minute
+	TTLRoutesCalls        = 45 * 24 * time.Hour
+	TTLRoutesFallbacks    = 45 * 24 * time.Hour
 
 	// Shift worked-time markers. `since` only needs to outlive a long shift (>26 h guards a stale
 	// marker that spans midnight); the per-day counter outlives its own day by ~2 days so the IST

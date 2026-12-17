@@ -84,6 +84,13 @@ export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
       example: "Pick 90d to read seller concentration over a quarter.",
       app: ["portal"],
     },
+    "routing-telemetry": {
+      what: "Shows this billing month's Google Routes calls against the 70,000 free cap, quote-lock cache hits, H3 fallbacks and the average quoted vs actual rider distance.",
+      workflow: "Operations — watch the Routes quota before it reaches the 68,000 hard stop.",
+      changes: "Read-only; the quota bar turns amber at 75% and red at 95%.",
+      example: "A rising H3 fallback count means the cap was hit or Google Routes was unavailable.",
+      app: ["portal"],
+    },
     "seller-concentration": {
       what: "Ranks sellers by GMV and shows each one's share of the platform.",
       workflow: "Reporting — watch concentration risk.",

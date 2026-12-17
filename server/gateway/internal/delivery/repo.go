@@ -1978,6 +1978,37 @@ func nullString(s string) any {
 	return s
 }
 
+// ZoneCells resolves the district master zone that owns the rider's hub_zone and returns its
+// stored H3 resolution-7 cells (admins.district_master.h3_cells). A zone with no cells yet (or
+// no matching district) returns an empty slice so the handler can fall back to the H3 cell that
+// contains the rider's latest heartbeat. Never a fabricated polygon.
+func (r *Repo) ZoneCells(ctx context.Context, stateCode, hubZone string) (zoneCode string, cells []string, err error) {
+	if r.pool == nil {
+		return "", nil, fmt.Errorf("delivery: database not configured")
+	}
+	hub := strings.TrimSpace(hubZone)
+	if hub == "" {
+		return "", nil, nil
+	}
+	err = r.pool.QueryRow(ctx, `
+		select coalesce(zone_code, district_code), h3_cells
+		  from admins.district_master
+		 where is_active
+		   and ($1 = '' or upper(state_code) = upper($1))
+		   and (lower(coalesce(zone_code,'')) = lower($2)
+		        or lower(district_name) = lower($2)
+		        or lower(district_code) = lower($2))
+		 order by district_code
+		 limit 1`, strings.TrimSpace(stateCode), hub).Scan(&zoneCode, &cells)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return hub, nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return zoneCode, cells, nil
+}
+
 // HeartbeatLocation returns the optional low-frequency mirror coordinates.
 func (r *Repo) HeartbeatLocation(ctx context.Context, riderID string) (float64, float64, string, bool) {
 	if r.pool == nil {

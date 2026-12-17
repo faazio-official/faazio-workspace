@@ -3196,15 +3196,21 @@ export class GatewayClient {
    * the honest default fee constant and labels it an estimate — a quote is never
    * fabricated from a fixture. When the server is itself degraded (live weather
    * unreachable), `degraded` is parsed so the UI can show an estimate chip.
+   *
+   * `stage=preview` (default, store cards / cart browsing) is the free H3 road
+   * estimate with no Google call; `stage=checkout` resolves the 15-minute quote
+   * lock (Google Routes Essentials with the H3 fallback) and returns the exact
+   * quote-hash km that settlement reuses.
    */
   async fetchDeliveryFee(
     storeId: string,
     lat: number,
     lng: number,
+    stage: 'preview' | 'checkout' = 'preview',
   ): Promise<DeliveryFeeBreakdown> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     const raw = await this.http<Partial<DeliveryFeeBreakdown>>(
-      `/checkout/delivery-fee?storeId=${encodeURIComponent(storeId)}&lat=${lat}&lng=${lng}`,
+      `/checkout/delivery-fee?storeId=${encodeURIComponent(storeId)}&lat=${lat}&lng=${lng}&stage=${stage}`,
     );
     // Tolerate a pre-surge gateway (only `distanceKm` + `feePaisa`) during a rolling deploy:
     // treat the legacy total as the base row instead of rendering NaN.
@@ -3222,6 +3228,9 @@ export class GatewayClient {
       totalPaisa,
       feePaisa: raw.feePaisa ?? totalPaisa,
       surgeReasons: raw.surgeReasons ?? [],
+      estimate: raw.estimate === true || stage === 'preview',
+      routeProvider: raw.routeProvider ?? 'h3_fallback',
+      quoteHash: raw.quoteHash ?? '',
     };
   }
 
@@ -3283,6 +3292,16 @@ export class GatewayClient {
   async getDeliveryPartnerMe(): Promise<DeliveryPartnerRider> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DeliveryPartnerRider>('/delivery/me');
+  }
+
+  /**
+   * The rider's assigned zone border (`GET /delivery/me/zone-boundary`): real H3 resolution-7
+   * cells from admins.district_master.h3_cells and the ordered polygon outer ring the map draws,
+   * plus the server's in-zone / 1-ring buffer verdict for the latest heartbeat.
+   */
+  async getDeliveryZoneBoundary(): Promise<DeliveryZoneBoundary> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryZoneBoundary>('/delivery/me/zone-boundary');
   }
 
   /**
@@ -3810,6 +3829,17 @@ export interface DeliveryPartnerRider {
   createdAt: string;
   /** True once the rider's on-device face reference embedding is stored (0203). */
   faceRegistered?: boolean;
+}
+
+/** `GET /delivery/me/zone-boundary` — the real H3 zone border for the rider map. */
+export interface DeliveryZoneBoundary {
+  zoneCode: string;
+  h3Cells: string[];
+  polygon: { latitude: number; longitude: number }[];
+  inZone: boolean;
+  inBuffer: boolean;
+  /** True when the zone had no stored H3 cells and the rider's own cell is the fallback. */
+  fallback?: boolean;
 }
 
 /** Today's shift totals from `GET /delivery/shift-summary` (server-derived, never client-computed). */

@@ -5,30 +5,15 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Crosshair, Maximize, Store } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { gateway, type DeliveryOrder } from '@/services/api/GatewayClient';
+import { gateway, type DeliveryOrder, type DeliveryZoneBoundary } from '@/services/api/GatewayClient';
 import { getCoarsePosition } from '@/services/location';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
-import { COCKPIT, CT_RADIUS, CT_SHADOW, CT_TYPE } from '../theme/tokens';
+import { COCKPIT, CT_RADIUS, CT_SHADOW, CT_TONE, CT_TYPE } from '../theme/tokens';
 import type { LatLng } from '@/features/delivery-partner/routeGeometry';
 import type { DeliveryPartnerStackParamList } from '@/features/delivery-partner/navigation';
 import { hs, ms, vs } from '@/utils/responsive';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'ZoneMap'>;
-
-/** A soft hexagonal operating-zone approximation; replaces a server boundary the contract lacks. */
-function zonePolygon(center: LatLng, radiusMeters: number): LatLng[] {
-  const points: LatLng[] = [];
-  const latDelta = radiusMeters / 111_320;
-  const lngDelta = radiusMeters / (111_320 * Math.cos((center.latitude * Math.PI) / 180));
-  for (let i = 0; i < 6; i += 1) {
-    const angle = (Math.PI / 3) * i - Math.PI / 2;
-    points.push({
-      latitude: center.latitude + Math.cos(angle) * latDelta,
-      longitude: center.longitude + Math.sin(angle) * lngDelta,
-    });
-  }
-  return points;
-}
 
 export function ZoneMapScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
@@ -36,6 +21,8 @@ export function ZoneMapScreen({ navigation }: Props) {
   const mapRef = useRef<MapView | null>(null);
   const [position, setPosition] = useState<LatLng | null>(null);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
+  /** The server's real H3 zone border (admins.district_master.h3_cells + polygon ring). */
+  const [boundary, setBoundary] = useState<DeliveryZoneBoundary | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -46,6 +33,10 @@ export function ZoneMapScreen({ navigation }: Props) {
     void gateway
       .getActiveDeliveryOrders()
       .then((rows) => active && setOrders(rows))
+      .catch(() => undefined);
+    void gateway
+      .getDeliveryZoneBoundary()
+      .then((b) => active && setBoundary(b))
       .catch(() => undefined);
     return () => {
       active = false;
@@ -70,10 +61,8 @@ export function ZoneMapScreen({ navigation }: Props) {
       }));
   }, [orders]);
 
-  const zone = useMemo(
-    () => (position ? zonePolygon(position, 1_400) : []),
-    [position],
-  );
+  const zone = useMemo<LatLng[]>(() => boundary?.polygon ?? [], [boundary]);
+  const inZone = boundary ? boundary.inZone || boundary.inBuffer : false;
 
   const fit = useCallback(() => {
     const points = [...zone, ...stores, ...(position ? [position] : [])];
@@ -122,9 +111,9 @@ export function ZoneMapScreen({ navigation }: Props) {
         {zone.length > 0 ? (
           <Polygon
             coordinates={zone}
-            strokeColor={COCKPIT.brand}
+            strokeColor={inZone ? COCKPIT.success : COCKPIT.warning}
             strokeWidth={2}
-            fillColor="rgba(22,39,233,0.10)"
+            fillColor={inZone ? 'rgba(22,163,74,0.10)' : 'rgba(217,119,6,0.10)'}
           />
         ) : null}
         {position ? (
@@ -191,12 +180,17 @@ export function ZoneMapScreen({ navigation }: Props) {
           </View>
         </View>
         <AppText style={styles.sheetTitle}>{zoneName}</AppText>
+        {boundary && !inZone ? (
+          <View style={styles.outsidePill}>
+            <AppText style={styles.outsidePillText}>Outside assigned zone</AppText>
+          </View>
+        ) : null}
         <View style={styles.sheetMeta}>
           <View style={styles.metaItem}>
             <Store size={ms(14)} color={COCKPIT.brand} strokeWidth={2} />
             <AppText style={styles.metaText}>{storeCount} active store{storeCount === 1 ? '' : 's'}</AppText>
           </View>
-          <AppText style={styles.metaMuted}>Approximate coverage</AppText>
+          <AppText style={styles.metaMuted}>H3 zone coverage</AppText>
         </View>
       </View>
     </View>
@@ -232,6 +226,17 @@ const styles = StyleSheet.create({
     ...CT_SHADOW.card,
   },
   zoneChipText: { ...CT_TYPE.micro, color: COCKPIT.ink },
+  outsidePill: {
+    alignSelf: 'flex-start',
+    marginTop: vs(8),
+    backgroundColor: COCKPIT.warningSoft,
+    borderRadius: CT_RADIUS.pill,
+    paddingHorizontal: hs(10),
+    paddingVertical: vs(6),
+    borderWidth: 1,
+    borderColor: COCKPIT.warning,
+  },
+  outsidePillText: { ...CT_TYPE.micro, color: CT_TONE.warning.fg },
   fabColumn: { position: 'absolute', left: hs(16), bottom: vs(190), gap: vs(10) },
   fab: {
     width: ms(46),

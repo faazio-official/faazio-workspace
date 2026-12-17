@@ -1,12 +1,13 @@
 module github.com/faazio/server/gateway
 
-go 1.22
+go 1.24
 
 require (
 	github.com/gen2brain/avif v0.4.0
 	github.com/go-chi/chi/v5 v5.1.0
 	github.com/jackc/pgx/v5 v5.7.1
 	github.com/redis/go-redis/v9 v9.7.0
+	github.com/uber/h3-go/v4 v4.6.0
 	go.mongodb.org/mongo-driver v1.17.1
 	golang.org/x/crypto v0.27.0
 	golang.org/x/oauth2 v0.23.0

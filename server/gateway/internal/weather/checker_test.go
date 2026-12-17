@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/geo"
 )
 
 type fakeCache struct {
@@ -73,7 +74,7 @@ func TestCheckerCachesOneCallPerWindow(t *testing.T) {
 	c := NewChecker(cache, api, usage, AnnualCallLimit)
 	c.now = func() time.Time { return time.Date(2026, 6, 1, 10, 0, 0, 0, IST) }
 
-	cell := "10:20"
+	cell := geo.GeoCell(17.3850, 78.4867)
 	raining, err := c.IsRaining(context.Background(), cell)
 	if err != nil || !raining {
 		t.Fatalf("first check = %v, %v; want true, nil", raining, err)
@@ -101,7 +102,8 @@ func TestCheckerProviderErrorFailsAndLogs(t *testing.T) {
 	c := NewChecker(cache, api, nil, AnnualCallLimit, logger)
 	c.now = func() time.Time { return time.Date(2026, 6, 1, 10, 0, 0, 0, IST) }
 
-	raining, err := c.IsRaining(context.Background(), "9:9")
+	cell := geo.GeoCell(17.3850, 78.4867)
+	raining, err := c.IsRaining(context.Background(), cell)
 	if err == nil || raining {
 		t.Fatalf("first check = %v, %v; want degraded error, false", raining, err)
 	}
@@ -117,7 +119,7 @@ func TestCheckerProviderErrorFailsAndLogs(t *testing.T) {
 
 	// A provider failure is never fabricated as a dry verdict, but it IS remembered as degraded: the
 	// next check fast-fails on the marker without re-hitting Weather Union (protects the FY budget).
-	raining, err = c.IsRaining(context.Background(), "9:9")
+	raining, err = c.IsRaining(context.Background(), cell)
 	if err == nil || raining {
 		t.Fatalf("recheck = %v, %v; want degraded error, false", raining, err)
 	}
@@ -142,10 +144,11 @@ func TestCheckerProviderRecoversAfterDegradedMarkerExpires(t *testing.T) {
 	c := NewChecker(cache, api, nil, AnnualCallLimit)
 	c.now = func() time.Time { return time.Date(2026, 6, 1, 10, 0, 0, 0, IST) }
 
-	if _, err := c.IsRaining(context.Background(), "9:9"); err == nil {
+	cell := geo.GeoCell(12.9716, 77.5946)
+	if _, err := c.IsRaining(context.Background(), cell); err == nil {
 		t.Fatal("first check must fail degraded")
 	}
-	marker := "faazio:v1:weather:degraded:9:9"
+	marker := "faazio:v1:weather:degraded:" + cell
 	if b, ok := cache.values[marker]; !ok || string(b) != "true" {
 		t.Fatalf("degraded marker must be cached on error, got %q ok=%v", b, ok)
 	}
@@ -154,7 +157,7 @@ func TestCheckerProviderRecoversAfterDegradedMarkerExpires(t *testing.T) {
 	delete(cache.values, marker)
 	api.err = nil
 	api.raining = true
-	raining, err := c.IsRaining(context.Background(), "9:9")
+	raining, err := c.IsRaining(context.Background(), cell)
 	if err != nil || !raining {
 		t.Fatalf("after marker expiry + recovery = %v, %v; want true, nil", raining, err)
 	}
@@ -167,7 +170,8 @@ func TestCheckerDisabledProviderFails(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	c := NewChecker(newFakeCache(), nil, nil, AnnualCallLimit, logger)
-	raining, err := c.IsRaining(context.Background(), "9:9")
+	cell := geo.GeoCell(13.0827, 80.2707)
+	raining, err := c.IsRaining(context.Background(), cell)
 	if err == nil || raining {
 		t.Fatalf("disabled provider = %v, %v; want fail-closed error, false", raining, err)
 	}
@@ -182,8 +186,9 @@ func TestCheckerDisabledProviderFails(t *testing.T) {
 func TestCheckerOverrideSkipsProvider(t *testing.T) {
 	api := &fakeAPI{}
 	c := NewChecker(newFakeCache(), api, nil, AnnualCallLimit)
-	c.SetOverride(context.Background(), "1:2", true)
-	raining, err := c.IsRaining(context.Background(), "1:2")
+	cell := geo.GeoCell(19.0760, 72.8777)
+	c.SetOverride(context.Background(), cell, true)
+	raining, err := c.IsRaining(context.Background(), cell)
 	if err != nil || !raining {
 		t.Fatalf("override = %v, %v; want true, nil", raining, err)
 	}
@@ -199,7 +204,8 @@ func TestCheckerBudgetExhausted(t *testing.T) {
 	c := NewChecker(cache, api, nil, 10)
 	c.now = func() time.Time { return time.Date(2026, 6, 1, 10, 0, 0, 0, IST) }
 
-	raining, err := c.IsRaining(context.Background(), "3:4")
+	cell := geo.GeoCell(28.6139, 77.2090)
+	raining, err := c.IsRaining(context.Background(), cell)
 	if err == nil || raining {
 		t.Fatalf("exhausted budget = %v, %v; want fail-closed error, false", raining, err)
 	}

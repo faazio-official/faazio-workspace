@@ -62,7 +62,7 @@ func NewChecker(c CacheStore, api API, usage UsageStore, limit int64, loggers ..
 // logDegrade writes the always-on audit line for a failed weather check (hard or degraded). cell is
 // the hex delivery zone; extra key/value pairs carry the failure specifics.
 func (c *Checker) logDegrade(cellID string, detail string) {
-	lat, lng := geo.GeoCellCenter(cellID)
+	lat, lng, _ := geo.GeoCellCenter(cellID)
 	c.logger.Warn("weather_degraded",
 		"source", "weather",
 		"cell", cellID,
@@ -110,7 +110,14 @@ func (c *Checker) IsRaining(ctx context.Context, cellID string) (bool, error) {
 		return false, fmt.Errorf("weather: annual call budget exhausted (%d/%d): %w", used, c.limit, contracts.ErrWeatherBudgetExhausted)
 	}
 
-	lat, lng := geo.GeoCellCenter(cellID)
+	lat, lng, ok := geo.GeoCellCenter(cellID)
+	if !ok {
+		// An unparseable zone id has no centre: never call Weather Union at (0, 0). Treat it like
+		// a transient provider failure so the checkout waives the weather surge (degraded) instead
+		// of fabricating a dry verdict.
+		c.logDegrade(cellID, "unknown zone cell")
+		return false, fmt.Errorf("weather: unknown zone cell %s: %w", cellID, contracts.ErrWeatherProviderUnavailable)
+	}
 	raining, err := c.api.Raining(ctx, lat, lng)
 	// The provider call is counted even when it fails: the annual budget guards API spend. The
 	// degraded marker below keeps a single outage to one call per zone per 5-minute window instead

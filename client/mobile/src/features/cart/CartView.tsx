@@ -610,7 +610,7 @@ export default function CartView({
       try {
         const quotes = await Promise.all(
           storeIdsForQuote.map((storeId) =>
-            gateway.fetchDeliveryFee(storeId, activeLocation!.latitude, activeLocation!.longitude),
+            gateway.fetchDeliveryFee(storeId, activeLocation!.latitude, activeLocation!.longitude, 'checkout'),
           ),
         );
         const quote = furthest(quotes);

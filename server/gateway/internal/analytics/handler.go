@@ -35,6 +35,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/admin/product-views", h.traffic)
 		g.Get("/admin/analytics/financials", h.financials)
 		g.Get("/admin/analytics/velocity", h.velocity)
+		g.Get("/analytics/routing", h.routing)
 		g.Get("/admin/products/{id}/stats", h.productStats)
 	})
 }

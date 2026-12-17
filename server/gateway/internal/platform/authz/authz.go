@@ -147,7 +147,7 @@ func build() map[string]string {
 	// which locked out every delegated role; auth.Require now enforces the capability map on them.
 	add("customers.read", "GET /customers")
 
-	add("analytics.read", "GET /analytics/series", "GET /analytics/ranks")
+	add("analytics.read", "GET /analytics/series", "GET /analytics/ranks", "GET /analytics/routing")
 	add("ads.read", "GET /ads/slots", "GET /ads/slots/{id}", "GET /ads/orders", "GET /ads/rate-card")
 	// `GET /ads/admin/overview` was retired with the prepaid wallet (0208): the Super Admin's
 	// per-seller ads board is role-gated on its own group, so no capability maps a route the router

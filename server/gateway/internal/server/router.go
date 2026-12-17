@@ -28,6 +28,7 @@ import (
 	"github.com/faazio/server/gateway/internal/errorsink"
 	"github.com/faazio/server/gateway/internal/favourites"
 	"github.com/faazio/server/gateway/internal/festival"
+	routegeo "github.com/faazio/server/gateway/internal/geo"
 	"github.com/faazio/server/gateway/internal/hierarchy"
 	"github.com/faazio/server/gateway/internal/legal"
 	"github.com/faazio/server/gateway/internal/media"
@@ -239,8 +240,12 @@ func NewRouter(d Deps) http.Handler {
 	errorsink.New(d.Pool).Register(r)
 
 	// Contexts. Each owns its routes; cross-context calls use contracts interfaces.
+	// Checkout road distance: Google Routes Essentials (DRIVE + TRAFFIC_UNAWARE +
+	// SHORTER_DISTANCE) behind a 15-minute Valkey quote lock and a 68,000/month hard cap,
+	// falling back to the H3 road estimate (ops.routes_api_usage is the durable trail).
+	routesProvider := routegeo.NewRoutesProvider(d.Config.GoogleRoutesAPIKey, d.Cache, routegeo.NewUsageRepo(d.Pool))
 	checkoutService := checkout.NewService(checkoutRepo, cartRepo, d.Cache, rewardsRepo, promoRepo, promoRepo, adsRepo,
-		deliveryHandler, weatherChecker, festivalRepo)
+		deliveryHandler, weatherChecker, festivalRepo).WithRouteProvider(routesProvider)
 	reviewsService := reviews.NewService(reviewsRepo, checkoutRepo, checkoutRepo, d.Cache)
 	// SDUI section plane: the published sections of a screen live in that screen's own Postgres
 	// document (admins.sdui_layout_versions), read through the same control store the widgets and the

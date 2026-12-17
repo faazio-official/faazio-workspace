@@ -17,9 +17,10 @@ import (
 )
 
 // RoadMatrix returns the road travel time/distance between two points. The production
-// implementation is the Google Routes API (computeRouteMatrix, TRAFFIC_AWARE) called by the
-// gateway; results are cached in Valkey for 5 minutes (cache.DeliveryRoute). A missing key or any
-// upstream failure is a hard error — dispatch never substitutes a fabricated straight-line leg.
+// implementation is the Google Routes API (computeRouteMatrix, DRIVE + TRAFFIC_UNAWARE — the
+// India Essentials billing lock, 70,000 free calls/month) called by the gateway; results are
+// cached in Valkey for 5 minutes (cache.DeliveryRoute). A missing key or any upstream failure
+// is a hard error — dispatch never substitutes a fabricated straight-line leg.
 // A nil RoadMatrix is a programming error (the solvers reject it) — StraightLineMatrix is the
 // explicit dev/test opt-in type.
 type RoadMatrix interface {
@@ -45,7 +46,8 @@ type TravelLeg struct {
 }
 
 // GoogleRoutesMatrix is the production RoadMatrix. It calls the Google Routes API
-// (distanceMatrix/v2:computeRouteMatrix, TRAFFIC_AWARE) and caches each leg in Valkey for
+// (distanceMatrix/v2:computeRouteMatrix, DRIVE + TRAFFIC_UNAWARE — never a traffic-aware
+// modifier, so every call stays on the India Essentials SKU) and caches each leg in Valkey for
 // TTLDeliveryRoute. A missing API key or an upstream failure is a hard, propagated error — dispatch
 // never estimates a leg as the crow flies. The failure is logged in detail, so the outage is never
 // silent.
@@ -125,7 +127,7 @@ func (m *GoogleRoutesMatrix) Travel(fromLat, fromLng, toLat, toLng float64) (int
 		"origins":           []routesWaypoint{waypoint(fromLat, fromLng)},
 		"destinations":      []routesWaypoint{waypoint(toLat, toLng)},
 		"travelMode":        "DRIVE",
-		"routingPreference": "TRAFFIC_AWARE",
+		"routingPreference": "TRAFFIC_UNAWARE",
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix", bytes.NewReader(body))
