@@ -1068,7 +1068,7 @@ export function CategoriesPage() {
                     aria-pressed={view === option.value}
                     onClick={() => setView(option.value)}
                     className={cn(
-                      "focus-ringed rounded px-2.5 py-1 text-[12px] transition-colors",
+                      "focus-ringed inline-flex h-[34px] items-center rounded px-2.5 text-[12px] transition-colors",
                       view === option.value
                         ? "bg-primary text-primary-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -1089,12 +1089,12 @@ export function CategoriesPage() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search name, Tamil name or slug"
-                  className="h-8 pl-8 text-[12px]"
+                  className="h-[36px] pl-8 text-[12px]"
                 />
               </div>
 
               <Select value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
-                <SelectTrigger aria-label="Filter by status" className="h-8 w-32 text-[12px]">
+                <SelectTrigger aria-label="Filter by status" className="h-[36px] w-32 text-[12px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1314,7 +1314,7 @@ export function CategoriesPage() {
                             <Button
                               size="sm"
                               variant="outline"
-                              className="h-6 gap-1 px-1.5 text-[11px]"
+                              className="inline-flex h-[34px] items-center gap-1 px-2 text-[11px]"
                               onClick={() => openSubCreate(parent)}
                               aria-label={`Add a sub-category to ${parent.name}`}
                             >

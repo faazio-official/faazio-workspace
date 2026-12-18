@@ -136,7 +136,7 @@ export default function FoodMasterPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search"
-          className="h-8 w-52"
+          className="h-[36px] w-52"
         />
       </div>
 

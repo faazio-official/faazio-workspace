@@ -289,13 +289,13 @@ function SuperFoodDishQueue() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search dish, store or dish id"
-            className="h-8 w-64"
+            className="h-[36px] w-64"
           />
           <select
             value={storeId}
             onChange={(e) => setStoreId(e.target.value)}
             aria-label="Filter by store"
-            className="h-8 max-w-56 rounded-md border border-border bg-card px-2 text-[12px] text-foreground focus-ringed"
+            className="h-[36px] max-w-56 rounded-md border border-border bg-card px-2 text-[12px] text-foreground focus-ringed"
           >
             <option value="ALL">All stores</option>
             {storeOptions.map(([id, name]) => (
