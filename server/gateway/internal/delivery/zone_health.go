@@ -358,7 +358,9 @@ func (r *Repo) zoneCancellationTrend(ctx context.Context, zoneID string, since t
 
 // zoneRiderHealth lists the zone's riders with their live load, the job they are carrying, the
 // mirrored heartbeat time and the COD cash they collected in this zone. The live (Valkey) fix is
-// preferred by the handler; last_seen is only the low-frequency mirror and may be older.
+// preferred by the handler; last_seen is only the low-frequency mirror and may be older. The
+// active-order lateral uses openJobFilter: delivery_order_status has no DELIVERED value, so the
+// old `not in ('DELIVERED', …)` list failed the enum cast and the whole read errored.
 func (r *Repo) zoneRiderHealth(ctx context.Context, zoneID string) ([]ZoneRiderHealth, []ZoneCODRow, error) {
 	rows, err := r.pool.Query(ctx, `
 		select b.rider_id, b.full_name, b.status::text, b.is_available, b.current_load,
@@ -369,7 +371,7 @@ func (r *Repo) zoneRiderHealth(ctx context.Context, zoneID string) ([]ZoneRiderH
 		    select d.order_id
 		      from delivery.delivery_orders d
 		     where d.rider_id = b.rider_id
-		       and d.status not in ('DELIVERED','CANCELLED','ROUTE_COMPLETE')
+		       and `+openJobFilter+`
 		     order by d.assigned_at desc
 		     limit 1
 		  ) ao on true
