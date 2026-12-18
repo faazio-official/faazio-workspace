@@ -92,7 +92,6 @@ export const SUPER_HUBS = {
   sellers: [
     { label: "All Sellers", to: "/admin/super/sellers", icon: Store, capability: "sellers.read" },
     { label: "New Drafts", to: "/admin/super/sell-with-us-drafts", icon: Inbox, capability: "sellerDrafts.manage" },
-    { label: "Fee Requests", to: "/admin/super/fee-change-requests", icon: Receipt, capability: "sellers.read" },
     { label: "Edit Requests", to: "/admin/super/seller-change-requests", icon: Banknote, capability: "sellers.review" },
   ],
   riders: [
@@ -278,7 +277,6 @@ export const DISTRICT_ADMIN_NAV: NavItem[] = [
   { label: "Products", to: "/admin/district/products", icon: Package, group: "Supply", capability: "catalog.read" },
   { label: "Listing queue", to: "/admin/district/products/queue", icon: ClipboardList, group: "Supply", capability: "catalog.read" },
   { label: "Add-on queue", to: "/admin/district/addons/queue", icon: ClipboardList, group: "Supply", capability: "catalog.read" },
-  { label: "Fee change requests", to: "/admin/district/fee-change-requests", icon: Receipt, group: "Supply", capability: "sellers.read" },
   { label: "Pricing audit", to: "/admin/district/pricing-audit", icon: FileSearch, group: "Supply", capability: "pricing.read" },
   { label: "Festival", to: "/admin/district/festival", icon: PartyPopper, group: "Growth", capability: "festival.read" },
   { label: "Content", to: "/admin/district/content", icon: LayoutGrid, group: "Growth", capability: "content.read" },

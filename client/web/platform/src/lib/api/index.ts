@@ -4885,27 +4885,6 @@ export async function listSellerFeeChangeRequests(sellerId: string): Promise<Fee
   );
 }
 
-/** Admin review queue. The gateway scopes district admins automatically. */
-export async function listFeeChangeRequests(
-  filter: { districtCode?: string | undefined; status?: string | undefined } = {},
-): Promise<FeeChangeRequest[]> {
-  const rows =
-    (await remote.get<FeeChangeRequest[]>("/seller/fee-change-requests", {
-      query: { district: filter.districtCode, status: filter.status },
-    })) ?? [];
-  return rows;
-}
-
-export async function approveFeeChangeRequest(requestId: string): Promise<void> {
-  await remote.patch(`/seller/fee-change-requests/${encodeURIComponent(requestId)}/approve`, {});
-  audit({ action: "FEE_CHANGE_APPROVE", entity: "sellers.seller_fee_change_requests", entityId: requestId });
-}
-
-export async function rejectFeeChangeRequest(requestId: string, reason: string): Promise<void> {
-  await remote.patch(`/seller/fee-change-requests/${encodeURIComponent(requestId)}/reject`, { reason });
-  audit({ action: "FEE_CHANGE_REJECT", entity: "sellers.seller_fee_change_requests", entityId: requestId, after: { reason } });
-}
-
 /* ------------------ seller detail change requests (0212) ------------------ */
 
 /**
