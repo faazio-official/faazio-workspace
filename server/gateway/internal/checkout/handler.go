@@ -836,10 +836,10 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 	// A recorded payment (e.g. switch-to-COD) confirms the order: the receipt and the UPI gate
 	// commit together, so a paid order can never be left reading PENDING_PAYMENT.
 	if err := h.repo.InsertPaymentPaid(r.Context(), payment); err != nil {
-		// A concurrent retry won the race: payments_one_paid_per_order_uidx (0251) rejected the
-		// second receipt, so answer with the row that committed instead of a 500 (DEF-002).
+		// A concurrent retry won the race: payments_one_paid_per_method_uidx (0252) rejected the
+		// second receipt for this (order, method), so answer with the row that committed.
 		if isUniqueViolation(err) {
-			if existing, found, rerr := h.repo.PaidPaymentForOrder(r.Context(), orderID, userID); rerr == nil && found {
+			if existing, found, rerr := h.repo.PaidPaymentForOrder(r.Context(), orderID, userID, method); rerr == nil && found {
 				h.cache.Del(r.Context(), cache.Orders(userID))
 				httpx.JSON(w, http.StatusCreated, existing)
 				return
