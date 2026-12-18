@@ -11,6 +11,7 @@ package geo
 
 import (
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/uber/h3-go/v4"
@@ -68,6 +69,80 @@ func DistanceKm(lat1, lng1, lat2, lng2 float64) float64 {
 // H3 fallback: the great-circle distance scaled by the urban winding factor.
 func RoadEstimateKm(lat1, lng1, lat2, lng2 float64) float64 {
 	return DistanceKm(lat1, lng1, lat2, lng2) * RoadWindingFactor
+}
+
+// geoLoop converts [latitude, longitude] pairs into the h3 GeoLoop PolygonToCells expects.
+func geoLoop(ring [][2]float64) h3.GeoLoop {
+	loop := make(h3.GeoLoop, 0, len(ring))
+	for _, p := range ring {
+		loop = append(loop, h3.NewLatLng(p[0], p[1]))
+	}
+	return loop
+}
+
+// CellsForPolygon converts an operator-supplied boundary polygon (outer ring minus any holes,
+// both as [latitude, longitude] pairs) into the H3 resolution cells whose centres fall inside
+// it, using h3.PolygonToCells. It returns the sorted cell ids, and nil for a ring with fewer
+// than three points, an out-of-range resolution or a polygon H3 rejects — never a guessed cell.
+// resolution defaults to ZoneResolution when 0.
+func CellsForPolygon(outerRing [][2]float64, holes [][][2]float64, resolution int) []string {
+	if len(outerRing) < 3 {
+		return nil
+	}
+	if resolution == 0 {
+		resolution = ZoneResolution
+	}
+	poly := h3.GeoPolygon{GeoLoop: geoLoop(outerRing)}
+	for _, hole := range holes {
+		if len(hole) >= 3 {
+			poly.Holes = append(poly.Holes, geoLoop(hole))
+		}
+	}
+	cells, err := h3.PolygonToCells(poly, resolution)
+	if err != nil || len(cells) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(cells))
+	for _, c := range cells {
+		if c.IsValid() {
+			out = append(out, c.String())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// FallbackCellsForCentroid returns the H3 resolution cells of the GridDisk of radius k around
+// the cell that contains (lat, lng) — the clean 19-cell (k=2) starting patch for a district
+// whose real GeoJSON boundary has not been imported yet. k defaults to 2 when 0. An out-of-range
+// coordinate, an invalid resolution or a failing H3 call returns nil, never a guessed cell.
+func FallbackCellsForCentroid(lat, lng float64, resolution int, k int) []string {
+	if math.IsNaN(lat) || math.IsNaN(lng) || math.IsInf(lat, 0) || math.IsInf(lng, 0) ||
+		lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+		return nil
+	}
+	if resolution == 0 {
+		resolution = ZoneResolution
+	}
+	if k <= 0 {
+		k = 2
+	}
+	cell, err := h3.LatLngToCell(h3.NewLatLng(lat, lng), resolution)
+	if err != nil || !cell.IsValid() {
+		return nil
+	}
+	disk, err := h3.GridDisk(cell, k)
+	if err != nil || len(disk) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(disk))
+	for _, c := range disk {
+		if c.IsValid() {
+			out = append(out, c.String())
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // parseZoneCells keeps only the valid H3 cell ids from a stored zone cell list.

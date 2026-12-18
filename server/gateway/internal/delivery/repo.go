@@ -2443,12 +2443,77 @@ func nullString(s string) any {
 	return s
 }
 
+// ZoneDispatchFilter is the live-zone gate for candidate rider selection: a rider whose
+// assigned hub_zone names a known delivery.zones row is dispatchable only when that zone is
+// LIVE or SOFT_LAUNCH. A rider with no hub_zone, or a free-text hub_zone that names no zone
+// row, stays in the legacy pool (no zone exists to gate them).
+type ZoneDispatchFilter struct {
+	live  map[string]bool
+	known map[string]bool
+}
+
+// Allows reports whether a rider's hub_zone may be dispatched to: false only when hubZone
+// names a known zone whose status is DRAFT, PAUSED or ARCHIVED.
+func (f ZoneDispatchFilter) Allows(hubZone string) bool {
+	key := strings.ToLower(strings.TrimSpace(hubZone))
+	if key == "" {
+		return true
+	}
+	if f.live[key] {
+		return true
+	}
+	if f.known[key] {
+		return false
+	}
+	return true
+}
+
+func zoneKey(m map[string]bool, id string) {
+	key := strings.ToLower(strings.TrimSpace(id))
+	if key != "" {
+		m[key] = true
+	}
+}
+
+// DispatchZoneFilter loads every delivery.zones row in the scope (zone code, zone id, zone
+// name and district code all match a rider's hub_zone, mirroring ZoneCells). DRAFT, PAUSED
+// and ARCHIVED zones are known but not live, so a rider assigned to one is not offered work.
+func (r *Repo) DispatchZoneFilter(ctx context.Context, stateCode string) (ZoneDispatchFilter, error) {
+	f := ZoneDispatchFilter{live: map[string]bool{}, known: map[string]bool{}}
+	if r.pool == nil {
+		return f, fmt.Errorf("delivery: database not configured")
+	}
+	rows, err := r.pool.Query(ctx, `
+		select z.zone_code, coalesce(z.zone_id, ''), z.zone_name, z.district_code, z.status
+		  from delivery.zones z
+		 where ($1 = '' or upper(z.state_code::text) = upper($1))`, strings.TrimSpace(stateCode))
+	if err != nil {
+		return f, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code, zoneID, name, districtCode, status string
+		if err := rows.Scan(&code, &zoneID, &name, &districtCode, &status); err != nil {
+			return f, err
+		}
+		keys := []string{code, zoneID, name, districtCode}
+		for _, key := range keys {
+			zoneKey(f.known, key)
+			if status == "LIVE" || status == "SOFT_LAUNCH" {
+				zoneKey(f.live, key)
+			}
+		}
+	}
+	return f, rows.Err()
+}
+
 // ZoneByCell returns the active delivery zone that owns cell — the exact match
 // GET /delivery/geo/resolve-zone answers with — joined with its district and state names.
 // The lookup is an equality on delivery.zone_h3_cells.h3_cell (the PRIMARY KEY of 0246), so
 // it is one index probe and one cell belongs to exactly one zone; the zone's cell set is
-// aggregated from that same table, never from the 0245 array copy or a district row. It
-// never calls a geocoding API (₹0).
+// aggregated from that same table, never from the 0245 array copy or a district row. Only a
+// LIVE or SOFT_LAUNCH zone of an active, non-deleted district resolves. It never calls a
+// geocoding API (₹0).
 func (r *Repo) ZoneByCell(ctx context.Context, cell string) (Zone, bool, error) {
 	if r.pool == nil {
 		return Zone{}, false, fmt.Errorf("delivery: database not configured")
@@ -2460,17 +2525,19 @@ func (r *Repo) ZoneByCell(ctx context.Context, cell string) (Zone, bool, error) 
 		       coalesce((select array_agg(hc.h3_cell order by hc.h3_cell)
 		                   from delivery.zone_h3_cells hc
 		                  where hc.zone_id = z.zone_id), '{}'::text[]),
-		       dm.latitude, dm.longitude
+		       dm.latitude, dm.longitude, z.status
 		  from delivery.zone_h3_cells c
 		  join delivery.zones z on z.zone_id = c.zone_id
 		  join admins.district_master dm on dm.district_code = z.district_code
 		  left join admins.states s on s.state_code = z.state_code
-		 where z.is_active
+		 where z.status in ('LIVE', 'SOFT_LAUNCH')
+		   and dm.is_active
+		   and dm.deleted_at is null
 		   and c.h3_cell = $1
 		 order by z.zone_code
 		 limit 1`, strings.TrimSpace(cell)).
 		Scan(&z.ZoneCode, &z.ZoneName, &z.DistrictCode, &z.DistrictName, &z.StateCode, &z.StateName,
-			&z.H3Cells, &z.Latitude, &z.Longitude)
+			&z.H3Cells, &z.Latitude, &z.Longitude, &z.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Zone{}, false, nil
 	}
@@ -2480,10 +2547,10 @@ func (r *Repo) ZoneByCell(ctx context.Context, cell string) (Zone, bool, error) 
 	return z, true, nil
 }
 
-// NearestZoneCandidates loads the active zones closest to a fix by their parent district
-// centroid (admins.district_master, 0133): a cheap SQL pre-filter before the resolver re-ranks
-// by the real H3 cell centres in Go. A fix outside every polygon answers from these rows, so the
-// rider never types a zone.
+// NearestZoneCandidates loads the LIVE / SOFT_LAUNCH zones of active, non-deleted districts
+// closest to a fix by their parent district centroid (admins.district_master, 0133): a cheap
+// SQL pre-filter before the resolver re-ranks by the real H3 cell centres in Go. A fix outside
+// every polygon answers from these rows, so the rider never types a zone.
 func (r *Repo) NearestZoneCandidates(ctx context.Context, lat, lng float64, limit int) ([]Zone, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("delivery: database not configured")
@@ -2493,11 +2560,13 @@ func (r *Repo) NearestZoneCandidates(ctx context.Context, lat, lng float64, limi
 	}
 	rows, err := r.pool.Query(ctx, `
 		select z.zone_code, z.zone_name, z.district_code, dm.district_name,
-		       z.state_code::text, coalesce(s.name, ''), z.h3_cells, dm.latitude, dm.longitude
+		       z.state_code::text, coalesce(s.name, ''), z.h3_cells, dm.latitude, dm.longitude,
+		       z.status
 		  from delivery.zones z
 		  join admins.district_master dm on dm.district_code = z.district_code
 		  left join admins.states s on s.state_code = z.state_code
-		 where z.is_active
+		 where z.status in ('LIVE', 'SOFT_LAUNCH')
+		   and dm.is_active
 		   and dm.deleted_at is null
 		 order by case
 		   when dm.latitude is null or dm.longitude is null then 1e9
@@ -2515,7 +2584,7 @@ func (r *Repo) NearestZoneCandidates(ctx context.Context, lat, lng float64, limi
 	for rows.Next() {
 		var z Zone
 		if err := rows.Scan(&z.ZoneCode, &z.ZoneName, &z.DistrictCode, &z.DistrictName,
-			&z.StateCode, &z.StateName, &z.H3Cells, &z.Latitude, &z.Longitude); err != nil {
+			&z.StateCode, &z.StateName, &z.H3Cells, &z.Latitude, &z.Longitude, &z.Status); err != nil {
 			return nil, err
 		}
 		out = append(out, z)
@@ -2523,19 +2592,24 @@ func (r *Repo) NearestZoneCandidates(ctx context.Context, lat, lng float64, limi
 	return out, rows.Err()
 }
 
-// ZoneActive reports whether zoneCode is an active delivery.zones row inside stateCode. It is
-// the strict check POST /delivery/register and PUT /delivery/me apply, so a rider can never
-// persist a zone code the database does not know.
+// ZoneActive reports whether zoneCode is an active delivery zone inside stateCode: a LIVE or
+// SOFT_LAUNCH delivery.zones row of an active, non-deleted district. It is the strict check
+// POST /delivery/register and PUT /delivery/me apply, so a rider can never persist a zone
+// code the database does not know or that is DRAFT / PAUSED / ARCHIVED.
 func (r *Repo) ZoneActive(ctx context.Context, stateCode, zoneCode string) (bool, error) {
 	if r.pool == nil {
 		return false, fmt.Errorf("delivery: database not configured")
 	}
 	var exists bool
 	err := r.pool.QueryRow(ctx, `
-		select exists (select 1 from delivery.zones
-		                where zone_code = $1
-		                  and upper(state_code::text) = upper($2)
-		                  and is_active)`,
+		select exists (
+			select 1 from delivery.zones z
+			  join admins.district_master dm on dm.district_code = z.district_code
+			 where z.zone_code = $1
+			   and upper(z.state_code::text) = upper($2)
+			   and z.status in ('LIVE', 'SOFT_LAUNCH')
+			   and dm.is_active
+			   and dm.deleted_at is null)`,
 		strings.TrimSpace(zoneCode), strings.TrimSpace(stateCode)).Scan(&exists)
 	return exists, err
 }
@@ -2564,41 +2638,74 @@ func (r *Repo) ZoneName(ctx context.Context, stateCode, zoneCode string) (string
 	return strings.TrimSpace(name), nil
 }
 
-// ZoneCells resolves the delivery zone that owns the rider's hub_zone and returns its H3
-// cells from delivery.zone_h3_cells — the single source of truth for a zone boundary, never
-// the 0245 array copy and never admins.district_master.h3_cells (the legal district table,
-// which no boundary edit updates). A zone with no cells yet (or no matching zone) returns an
-// empty slice so the handler can fall back to the H3 cell that contains the rider's latest
-// heartbeat. Never a fabricated polygon.
-func (r *Repo) ZoneCells(ctx context.Context, stateCode, hubZone string) (zoneCode string, cells []string, err error) {
+// ZoneCells resolves the LIVE / SOFT_LAUNCH delivery zone that owns the rider's hub_zone and
+// returns its status and H3 cells from delivery.zone_h3_cells — the single source of truth for
+// a zone boundary, never the 0245 array copy and never admins.district_master.h3_cells (the
+// legal district table, which no boundary edit updates). The zone must belong to an active,
+// non-deleted district. A zone that is not live (or no matching zone) returns no row, so the
+// caller can look the row up with ZoneRowStatus. Never a fabricated polygon.
+func (r *Repo) ZoneCells(ctx context.Context, stateCode, hubZone string) (zoneCode, status string, cells []string, err error) {
 	if r.pool == nil {
-		return "", nil, fmt.Errorf("delivery: database not configured")
+		return "", "", nil, fmt.Errorf("delivery: database not configured")
 	}
 	hub := strings.TrimSpace(hubZone)
 	if hub == "" {
-		return "", nil, nil
+		return "", "", nil, nil
 	}
 	err = r.pool.QueryRow(ctx, `
-		select z.zone_code,
+		select z.zone_code, z.status,
 		       coalesce((select array_agg(hc.h3_cell order by hc.h3_cell)
 		                   from delivery.zone_h3_cells hc
 		                  where hc.zone_id = z.zone_id), '{}'::text[])
 		  from delivery.zones z
-		 where z.is_active
+		  join admins.district_master dm on dm.district_code = z.district_code
+		 where z.status in ('LIVE', 'SOFT_LAUNCH')
+		   and dm.is_active
+		   and dm.deleted_at is null
 		   and ($1 = '' or upper(z.state_code::text) = upper($1))
 		   and (lower(z.zone_code) = lower($2)
 		        or lower(coalesce(z.zone_id, '')) = lower($2)
 		        or lower(z.zone_name) = lower($2)
 		        or lower(z.district_code) = lower($2))
 		 order by z.zone_code
-		 limit 1`, strings.TrimSpace(stateCode), hub).Scan(&zoneCode, &cells)
+		 limit 1`, strings.TrimSpace(stateCode), hub).Scan(&zoneCode, &status, &cells)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return hub, nil, nil
+		return hub, "", nil, nil
 	}
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	return zoneCode, cells, nil
+	return zoneCode, status, cells, nil
+}
+
+// ZoneRowStatus looks up the rider's assigned zone row whatever its lifecycle status, so the
+// rider map can report DRAFT / PAUSED / ARCHIVED honestly instead of resolving it as a border.
+// A LIVE / SOFT_LAUNCH match wins over a non-live row with the same hub_zone text.
+func (r *Repo) ZoneRowStatus(ctx context.Context, stateCode, hubZone string) (zoneCode, status string, ok bool, err error) {
+	if r.pool == nil {
+		return "", "", false, fmt.Errorf("delivery: database not configured")
+	}
+	hub := strings.TrimSpace(hubZone)
+	if hub == "" {
+		return "", "", false, nil
+	}
+	err = r.pool.QueryRow(ctx, `
+		select z.zone_code, z.status
+		  from delivery.zones z
+		 where ($1 = '' or upper(z.state_code::text) = upper($1))
+		   and (lower(z.zone_code) = lower($2)
+		        or lower(coalesce(z.zone_id, '')) = lower($2)
+		        or lower(z.zone_name) = lower($2)
+		        or lower(z.district_code) = lower($2))
+		 order by case when z.status in ('LIVE', 'SOFT_LAUNCH') then 0 else 1 end, z.zone_code
+		 limit 1`, strings.TrimSpace(stateCode), hub).Scan(&zoneCode, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return zoneCode, status, true, nil
 }
 
 // HeartbeatLocation returns the optional low-frequency mirror coordinates.

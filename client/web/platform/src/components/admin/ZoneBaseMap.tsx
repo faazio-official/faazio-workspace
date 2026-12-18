@@ -367,6 +367,9 @@ export function ZoneBaseMap({
     let cancelled = false;
     let map: MaplibreMap | null = null;
     let releaseDrag: (() => void) | null = null;
+    // The zone layers are only added inside the map's "load" callback, so a pointer move
+    // before the style is ready must not query them (MapLibre throws "layer does not exist").
+    let layersReady = false;
     setStatus("loading");
     setMessage("");
     setBoundaryWarning(null);
@@ -555,7 +558,7 @@ export function ZoneBaseMap({
                     0.32,
                     ["==", ["get", "zoneId"], hov],
                     0.32,
-                    0.18,
+                    0.22,
                   ]) as unknown as ExpressionSpecification,
             );
           }
@@ -637,7 +640,7 @@ export function ZoneBaseMap({
             layout: { visibility: hexVisible() ? "visible" : "none" },
             paint: {
               "fill-color": ["coalesce", ["get", "zoneColor"], HEX_HOVER] as unknown as ExpressionSpecification,
-              "fill-opacity": 0.18,
+              "fill-opacity": 0.22,
             },
           });
           instance.addLayer({
@@ -647,7 +650,7 @@ export function ZoneBaseMap({
             layout: { visibility: hexVisible() ? "visible" : "none" },
             paint: {
               "line-color": ["coalesce", ["get", "zoneColor"], HEX_HOVER] as unknown as ExpressionSpecification,
-              "line-width": 1.2,
+              "line-width": 1,
               "line-opacity": 0.65,
             },
           });
@@ -738,6 +741,7 @@ export function ZoneBaseMap({
 
           applyZonePaint();
           syncPaint();
+          layersReady = true;
 
           if (!metadataFailed && !fatalError) setStatus("ready");
           onZoomChangeRef.current?.(instance.getZoom());
@@ -847,11 +851,22 @@ export function ZoneBaseMap({
           }
 
           // View mode: hover highlights the zone under the cursor and shows its summary pill.
+          // Before the style has loaded the zone layers do not exist yet, so skip the query
+          // (MapLibre throws "layer ... does not exist" on an early mousemove).
+          if (!layersReady) return;
+          let queryLayers: string[] = [];
+          try {
+            if (!instance.getStyle()) return;
+            queryLayers = ["zones-fill", "zones-line", "zones-hex-fill"].filter((id) =>
+              Boolean(instance.getLayer(id)),
+            );
+          } catch {
+            return;
+          }
+          if (queryLayers.length === 0) return;
           let props: Record<string, unknown> | undefined;
           try {
-            const features = instance.queryRenderedFeatures(e.point, {
-              layers: ["zones-fill", "zones-line", "zones-hex-fill"],
-            });
+            const features = instance.queryRenderedFeatures(e.point, { layers: queryLayers });
             props = features[0]?.properties as Record<string, unknown> | undefined;
           } catch {
             props = undefined;

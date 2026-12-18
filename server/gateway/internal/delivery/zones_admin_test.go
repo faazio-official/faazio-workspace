@@ -2,6 +2,8 @@ package delivery
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -139,6 +141,58 @@ func TestCapacityByVehicleIsExact(t *testing.T) {
 		got, ok := CapacityForVehicle(vehicle)
 		if !ok || got != want {
 			t.Fatalf("CapacityForVehicle(%s) = %d,%v want %d,true", vehicle, got, ok, want)
+		}
+	}
+}
+
+
+
+// TestZoneDispatchFilterAllowsOnlyLiveZones pins the auto-dispatch gate: a rider whose
+// hub_zone names a known zone is dispatchable only when that zone is LIVE / SOFT_LAUNCH; a
+// DRAFT / PAUSED / ARCHIVED zone is excluded; an empty or free-text hub_zone stays in the
+// legacy pool so no rider is silently dropped.
+func TestZoneDispatchFilterAllowsOnlyLiveZones(t *testing.T) {
+	f := ZoneDispatchFilter{
+		live:  map[string]bool{"tch": true, "tnc": true},
+		known: map[string]bool{"tch": true, "tnc": true, "tnk": true},
+	}
+	if !f.Allows("") {
+		t.Fatal("a rider with no hub zone must stay in the legacy pool")
+	}
+	if !f.Allows("TCH") {
+		t.Fatal("a LIVE zone must be dispatchable regardless of case")
+	}
+	if f.Allows("TNK") {
+		t.Fatal("a known zone that is not LIVE / SOFT_LAUNCH must not be dispatchable")
+	}
+	if !f.Allows("Madhapur") {
+		t.Fatal("a free-text hub_zone that names no zone must stay in the legacy pool")
+	}
+}
+
+// TestDecodeZoneAutoGenerate pins the optional body validation of the auto-generate
+// endpoints: an empty body and {} are the centroid defaults; a bad resolution, a bad k or a
+// 2-point polygon is rejected before any write.
+func TestDecodeZoneAutoGenerate(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		ok   bool
+	}{
+		{"empty body", "", true},
+		{"defaults", "{}", true},
+		{"resolution 8", `{"resolution":8,"k":1}`, true},
+		{"polygon", `{"polygon":{"outerRing":[[9.9,78.1],[9.9,78.2],[10.0,78.2]]}}`, true},
+		{"bad resolution", `{"resolution":9}`, false},
+		{"bad k", `{"k":9}`, false},
+		{"short ring", `{"polygon":{"outerRing":[[9.9,78.1],[9.9,78.2]]}}`, false},
+		{"unknown field", `{"zoneName":"X"}`, false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/admin/zones/auto-generate-active",
+			strings.NewReader(tc.body))
+		if _, ok := decodeZoneAutoGenerate(req); ok != tc.ok {
+			t.Errorf("%s: decode ok = %v, want %v", tc.name, ok, tc.ok)
 		}
 	}
 }

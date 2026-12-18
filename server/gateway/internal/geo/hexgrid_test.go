@@ -156,3 +156,79 @@ func TestDistanceKm(t *testing.T) {
 		t.Fatalf("same point must be 0 km: %v", d)
 	}
 }
+
+
+
+func TestCellsForPolygon(t *testing.T) {
+	lat, lng := 17.3850, 78.4867
+	// ~2 km square around Hyderabad: its centre cell must be included and every returned cell
+	// must be a valid resolution-7 cell id.
+	ring := [][2]float64{
+		{lat - 0.02, lng - 0.02},
+		{lat - 0.02, lng + 0.02},
+		{lat + 0.02, lng + 0.02},
+		{lat + 0.02, lng - 0.02},
+	}
+	cells := CellsForPolygon(ring, nil, 0)
+	if len(cells) == 0 {
+		t.Fatal("a real polygon produced no cells")
+	}
+	if !containsTestCell(cells, GeoCell(lat, lng)) {
+		t.Fatalf("polygon cells %v do not contain the centre cell %q", cells, GeoCell(lat, lng))
+	}
+	for _, id := range cells {
+		var c h3.Cell
+		if err := c.UnmarshalText([]byte(id)); err != nil || !c.IsValid() {
+			t.Fatalf("polygon returned invalid cell %q: %v", id, err)
+		}
+		if c.Resolution() != ZoneResolution {
+			t.Fatalf("cell %q has resolution %d, want %d", id, c.Resolution(), ZoneResolution)
+		}
+	}
+	if len(CellsForPolygon(ring, nil, 8)) == 0 {
+		t.Fatal("resolution 8 polygon produced no cells")
+	}
+	if got := CellsForPolygon(ring[:2], nil, 0); got != nil {
+		t.Fatalf("a 2-point ring produced %v, want nil", got)
+	}
+	if got := CellsForPolygon(nil, nil, 0); got != nil {
+		t.Fatalf("an empty ring produced %v, want nil", got)
+	}
+}
+
+func TestFallbackCellsForCentroid(t *testing.T) {
+	lat, lng := 17.3850, 78.4867
+	cells := FallbackCellsForCentroid(lat, lng, 0, 0)
+	// k defaults to 2: the centre cell plus its two rings (1 + 6 + 12 = 19 clean hexes).
+	if len(cells) != 19 {
+		t.Fatalf("fallback patch has %d cells, want 19", len(cells))
+	}
+	if !containsTestCell(cells, GeoCell(lat, lng)) {
+		t.Fatalf("fallback patch %v does not contain the centroid cell %q", cells, GeoCell(lat, lng))
+	}
+	if got := FallbackCellsForCentroid(lat, lng, 0, 1); len(got) != 7 {
+		t.Fatalf("k=1 patch has %d cells, want 7", len(got))
+	}
+	res8 := FallbackCellsForCentroid(lat, lng, 8, 0)
+	if len(res8) == 0 {
+		t.Fatal("resolution 8 fallback patch was empty")
+	}
+	for _, id := range res8 {
+		var c h3.Cell
+		if err := c.UnmarshalText([]byte(id)); err != nil || c.Resolution() != 8 {
+			t.Fatalf("fallback cell %q is not resolution 8: %v", id, err)
+		}
+	}
+	if got := FallbackCellsForCentroid(95, 78, 0, 0); got != nil {
+		t.Fatalf("out-of-range coordinate produced %v, want nil", got)
+	}
+}
+
+func containsTestCell(cells []string, want string) bool {
+	for _, c := range cells {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}

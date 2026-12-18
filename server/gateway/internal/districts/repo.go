@@ -253,6 +253,9 @@ func (r *Repo) Update(ctx context.Context, code string, in Input) (District, err
 }
 
 // SetActive flips is_active (the picker visibility switch) without touching the name or state.
+// Deactivating a district also pauses its child delivery zones that are LIVE / SOFT_LAUNCH, so
+// a deactivated district's zones stop resolving riders and dispatching orders. A PAUSED /
+// DRAFT / ARCHIVED zone is left as the operator had it.
 func (r *Repo) SetActive(ctx context.Context, code string, active bool) (District, error) {
 	if r.pool == nil {
 		return District{}, fmt.Errorf("districts: database not configured")
@@ -266,6 +269,14 @@ func (r *Repo) SetActive(ctx context.Context, code string, active bool) (Distric
 	}
 	if tag.RowsAffected() == 0 {
 		return District{}, ErrNotFound
+	}
+	if !active {
+		if _, err := r.pool.Exec(ctx, `
+			update delivery.zones
+			   set status = 'PAUSED', is_active = false, updated_at = now()
+			 where district_code = $1 and status in ('LIVE', 'SOFT_LAUNCH')`, code); err != nil {
+			return District{}, err
+		}
 	}
 	return r.Get(ctx, code)
 }

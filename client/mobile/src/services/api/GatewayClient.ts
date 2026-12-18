@@ -4015,8 +4015,12 @@ export interface DeliveryBlackmark {
 /** `GET /delivery/me/zone-boundary` — the real H3 zone border for the rider map. */
 export interface DeliveryZoneBoundary {
   zoneCode: string;
+  /** Lifecycle status: LIVE / SOFT_LAUNCH have a live border; DRAFT / PAUSED / ARCHIVED do not. */
+  status?: string;
   h3Cells: string[];
   polygon: { latitude: number; longitude: number }[];
+  /** Full multipolygon as [polygon][loop][point] — disjoint islands and inner holes included. */
+  multiPolygon?: { latitude: number; longitude: number }[][][];
   inZone: boolean;
   inBuffer: boolean;
   /** True when the zone had no stored H3 cells and the rider's own cell is the fallback. */
@@ -4047,6 +4051,8 @@ export interface DeliveryZoneResolution {
   zoneCode?: string;
   zoneName?: string;
   city?: string;
+  /** Only LIVE and SOFT_LAUNCH zones resolve; DRAFT / PAUSED / ARCHIVED never match. */
+  status?: string;
   polygon?: { latitude: number; longitude: number }[];
   nearestZones?: NearestDeliveryZone[];
 }

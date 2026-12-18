@@ -249,7 +249,11 @@ export function DistrictCoveragePage() {
     setToggling(row.districtCode);
     try {
       await toggleDistrict(row.districtCode, !row.isActive);
-      toast.success(`${row.districtCode} ${row.isActive ? "deactivated" : "activated"}`);
+      toast.success(`${row.districtCode} ${row.isActive ? "deactivated" : "activated"}`, {
+        description: row.isActive
+          ? "Its LIVE / SOFT_LAUNCH delivery zones were paused."
+          : "Any zero-cell zone was auto-filled from the district centroid.",
+      });
       reload();
     } catch (err) {
       toast.error("Could not update availability", {

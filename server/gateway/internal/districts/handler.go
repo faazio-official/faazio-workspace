@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -38,12 +39,23 @@ type Handler struct {
 	// reload refreshes internal/platform/geo after a write. Nil falls back to geo.Reload with no pool
 	// (a no-op), so tests can inject a counter.
 	reload func() error
+	// zoneSync fills a district's zero-cell delivery zones after it is reactivated (the delivery H3
+	// auto-generator). Nil is a no-op. Deactivation's child-zone pause sync lives in Repo.SetActive.
+	zoneSync func(ctx context.Context, districtCode string, active bool) error
 }
 
 // NewHandler builds the districts handler. reload is the geo cache refresh (usually a closure over
 // the shared pool); pass nil in tests that do not care about the mirror.
 func NewHandler(repo *Repo, audit contracts.AuditWriter, reload func() error) *Handler {
 	return &Handler{repo: repo, audit: audit, reload: reload}
+}
+
+// WithZoneSync wires the delivery H3 auto-generator so reactivating a district fills its
+// zero-cell zones (only a zero-cell zone is touched; PAUSED zones stay PAUSED for the
+// operator). Returns the handler for chaining.
+func (h *Handler) WithZoneSync(fn func(ctx context.Context, districtCode string, active bool) error) *Handler {
+	h.zoneSync = fn
+	return h
 }
 
 // Register mounts the districts routes.
@@ -192,6 +204,14 @@ func (h *Handler) toggle(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.Fail(w, http.StatusInternalServerError, "district_write_failed", "could not update district")
 		return
+	}
+	// Reactivating a district fills its zero-cell delivery zones (the coordinator's District ->
+	// Zones sync). Best-effort: the district is already active, so a failed fill is logged and
+	// left for the zone console's Auto-fill button instead of failing the toggle.
+	if *req.IsActive && h.zoneSync != nil {
+		if err := h.zoneSync(r.Context(), code, true); err != nil {
+			slog.Warn("districts: zero-cell zone auto-generate failed", "districtCode", code, "err", err)
+		}
 	}
 	h.persisted(r, "DISTRICT_TOGGLE", item, before)
 	httpx.JSON(w, http.StatusOK, item)

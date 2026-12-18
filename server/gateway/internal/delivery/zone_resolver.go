@@ -16,6 +16,8 @@ import (
 // (admins.states) names: the District -> many Zones lookup a live GPS fix resolves against.
 // H3Cells are the real resolution-7 cells covering the zone; Latitude/Longitude are the parent
 // district centroid (0133), used only as a coarse pre-filter and a last-resort distance.
+// Status is the lifecycle status (DRAFT / SOFT_LAUNCH / LIVE / PAUSED / ARCHIVED); only LIVE
+// and SOFT_LAUNCH zones are ever returned by the resolver.
 type Zone struct {
 	ZoneCode     string
 	ZoneName     string
@@ -26,6 +28,7 @@ type Zone struct {
 	H3Cells      []string
 	Latitude     *float64
 	Longitude    *float64
+	Status       string
 }
 
 // NearestZone is one tap-to-pick fallback entry: a real DB zone close to the fix. Never free
@@ -51,6 +54,7 @@ type ZoneResolution struct {
 	ZoneCode     string             `json:"zoneCode,omitempty"`
 	ZoneName     string             `json:"zoneName,omitempty"`
 	City         string             `json:"city,omitempty"`
+	Status       string             `json:"status,omitempty"`
 	Polygon      []map[string]float64 `json:"polygon,omitempty"`
 	NearestZones []NearestZone      `json:"nearestZones,omitempty"`
 }
@@ -150,6 +154,7 @@ func zoneMatch(zone Zone) ZoneResolution {
 		ZoneCode:     zone.ZoneCode,
 		ZoneName:     zone.ZoneName,
 		City:         zone.DistrictName,
+		Status:       zone.Status,
 		Polygon:      zoneOuterRing(zone),
 	}
 }

@@ -70,7 +70,25 @@ export function ZoneMapScreen({ navigation }: Props) {
       }));
   }, [orders]);
 
-  const zone = useMemo<LatLng[]>(() => boundary?.polygon ?? [], [boundary]);
+  // Every polygon of the zone's multipolygon (outer ring + its holes), so disjoint islands and
+  // inner holes draw exactly as the server computed them. An older payload without
+  // multiPolygon falls back to the single outer ring.
+  const zonePolygons = useMemo<{ outer: LatLng[]; holes: LatLng[][] }[]>(() => {
+    const mp = boundary?.multiPolygon;
+    if (mp && mp.length > 0) {
+      return mp
+        .filter((loops) => (loops[0]?.length ?? 0) > 0)
+        .map((loops) => ({ outer: loops[0] ?? [], holes: loops.slice(1) }));
+    }
+    const single = boundary?.polygon ?? [];
+    return single.length > 0 ? [{ outer: single, holes: [] }] : [];
+  }, [boundary]);
+  const zone = useMemo<LatLng[]>(
+    () => zonePolygons.flatMap((poly) => [...poly.outer, ...poly.holes.flat()]),
+    [zonePolygons],
+  );
+  const zoneStatus = boundary?.status ?? '';
+  const zoneLive = zoneStatus === '' || zoneStatus === 'LIVE' || zoneStatus === 'SOFT_LAUNCH';
   const inZone = boundary ? boundary.inZone || boundary.inBuffer : false;
 
   const fit = useCallback(() => {
@@ -117,14 +135,16 @@ export function ZoneMapScreen({ navigation }: Props) {
         toolbarEnabled={false}
         showsUserLocation={false}
       >
-        {zone.length > 0 ? (
+        {zonePolygons.map((poly, index) => (
           <Polygon
-            coordinates={zone}
-            strokeColor={inZone ? ZONE_STROKE : ZONE_OUTSIDE_STROKE}
+            key={`zone-poly-${index}`}
+            coordinates={poly.outer}
+            holes={poly.holes.length > 0 ? poly.holes : undefined}
+            strokeColor={zoneLive && inZone ? ZONE_STROKE : ZONE_OUTSIDE_STROKE}
             strokeWidth={2.5}
-            fillColor={inZone ? ZONE_FILL : ZONE_OUTSIDE_FILL}
+            fillColor={zoneLive && inZone ? ZONE_FILL : ZONE_OUTSIDE_FILL}
           />
-        ) : null}
+        ))}
         {position ? (
           <Marker coordinate={position} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
             <View style={styles.riderDot}>
@@ -190,6 +210,11 @@ export function ZoneMapScreen({ navigation }: Props) {
           </View>
         </View>
         <AppText style={styles.sheetTitle}>{zoneName}</AppText>
+        {zoneStatus && !zoneLive ? (
+          <View style={styles.outsidePill}>
+            <AppText style={styles.outsidePillText}>Zone {zoneStatus}</AppText>
+          </View>
+        ) : null}
         {boundary && !inZone ? (
           <View style={styles.outsidePill}>
             <AppText style={styles.outsidePillText}>Outside assigned zone</AppText>
