@@ -423,7 +423,7 @@ func (r *Repo) ZoneAuditLog(ctx context.Context, zoneID string, limit int) ([]Zo
 	}
 	rows, err := r.pool.Query(ctx, `
 		select action, coalesce(actor_id,''), coalesce(actor_role,''),
-		       coalesce(left(after::text, 240), ''), created_at
+		       coalesce(left("after"::text, 240), ''), created_at
 		  from admins.audit_logs
 		 where entity_id = $1 and action like 'DELIVERY_ZONE_%'
 		 order by created_at desc

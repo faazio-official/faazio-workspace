@@ -51,8 +51,8 @@ func TestStageAverageRealTimestamps(t *testing.T) {
 	}
 
 	skewed := stageAverage([]float64{-2, 6})
-	if skewed == nil || *skewed != 2.0 {
-		t.Errorf("stageAverage(-2, 6) = %v, want 2.0 (negative clamped to 0)", skewed)
+	if skewed == nil || *skewed != 3.0 {
+		t.Errorf("stageAverage(-2, 6) = %s, want 3.0 ((-2 clamped to 0 + 6) / 2)", fmtMinutes(skewed))
 	}
 }
 
@@ -154,7 +154,7 @@ func TestZoneHealthNoRowsAndRealTimestamps(t *testing.T) {
 		  (zone_code, zone_id, zone_name, district_code, state_code, is_active, status, resolution)
 		values ($1,$2,'Health Test Zone',$3,$4,true,'LIVE',7)`,
 		"Z-"+sfx, zoneID, district, state); err != nil {
-		t.Fatalf("seed zone: %v", err)
+		t.Fatalf("fatal error seeding the test zone: %v", err)
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `delete from delivery.delivery_orders where order_id=$1`, orderID)
@@ -164,86 +164,100 @@ func TestZoneHealthNoRowsAndRealTimestamps(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution)
 		values ($1,$2,7)`, cell, zoneID); err != nil {
-		t.Fatalf("seed zone cell: %v", err)
+		t.Fatalf("fatal error seeding the zone cell: %v", err)
 	}
-	// Phone is unique on delivery_boys, so the seeded rider takes a per-run number.
+	// Phone is unique on delivery_boys, so the seeded rider takes a per-run number. user_id stays
+	// the value the other delivery fixtures seed, so no identity link is invented.
 	phone := "+9198" + sfx[len(sfx)-8:]
 	if _, err := pool.Exec(ctx, `
 		insert into delivery.delivery_boys
 		  (rider_id, user_id, zone_id, phone, full_name, state_code, hub_zone, city, pincode,
 		   vehicle_type, max_capacity, status, is_available, current_load)
-		values ($1,'user-health',$2,$3,'Health Rider',$4,'HUB','Bengaluru','560001',
+		values ($1,'user-1',$2,$3,'Health Rider',$4,'HUB','Bengaluru','560001',
 		   'TWO_WHEELER',2,$5,true,0)`,
 		riderID, zoneID, phone, state, StatusActive); err != nil {
-		t.Fatalf("seed rider: %v", err)
+		t.Fatalf("fatal error seeding the zone rider: %v", err)
 	}
 
 	zone := AdminZone{ZoneID: zoneID, ZoneCode: "Z-" + sfx, DistrictCode: district, StateCode: state, Status: "LIVE"}
-	empty, err := repo.ZoneHealth(ctx, zone, zoneHealthWindowMinutes)
-	if err != nil {
-		t.Fatalf("ZoneHealth (no rows): %v", err)
-	}
-	if empty.LiveOrders != 0 || empty.UnassignedOrders != 0 || empty.BusyRiders != 0 || empty.Cancellations != 0 {
-		t.Errorf("empty zone counts = %+v, want all 0", empty)
-	}
-	if empty.O2AMinutes != nil || empty.KPTMinutes != nil || empty.FMMinutes != nil || empty.LMMinutes != nil {
-		t.Errorf("empty zone stage averages = %s/%s/%s/%s, want nil",
-			fmtMinutes(empty.O2AMinutes), fmtMinutes(empty.KPTMinutes),
-			fmtMinutes(empty.FMMinutes), fmtMinutes(empty.LMMinutes))
-	}
-	if empty.FreeRiders != 1 {
-		t.Errorf("free riders = %d, want 1 (the seeded available rider)", empty.FreeRiders)
-	}
+
+	// Each step is its own subtest, so a red run names the step that broke instead of only the
+	// test, and every failure carries the driver's error text (the CI log grep surfaces any line
+	// holding "fatal error", which is where the Postgres message lands).
+	t.Run("empty_read", func(t *testing.T) {
+		empty, err := repo.ZoneHealth(ctx, zone, zoneHealthWindowMinutes)
+		if err != nil {
+			t.Fatalf("fatal error in the zone health read (no rows): %v", err)
+		}
+		if empty.LiveOrders != 0 || empty.UnassignedOrders != 0 || empty.BusyRiders != 0 || empty.Cancellations != 0 {
+			t.Errorf("empty zone counts = %+v, want all 0", empty)
+		}
+		if empty.O2AMinutes != nil || empty.KPTMinutes != nil || empty.FMMinutes != nil || empty.LMMinutes != nil {
+			t.Errorf("empty zone stage averages = %s/%s/%s/%s, want nil",
+				fmtMinutes(empty.O2AMinutes), fmtMinutes(empty.KPTMinutes),
+				fmtMinutes(empty.FMMinutes), fmtMinutes(empty.LMMinutes))
+		}
+		if empty.FreeRiders != 1 {
+			t.Errorf("free riders = %d, want 1 (the seeded available rider)", empty.FreeRiders)
+		}
+		if empty.CODCollectedPaisa != 0 {
+			t.Errorf("codCollectedPaisa = %d, want 0 before any collection", empty.CODCollectedPaisa)
+		}
+	})
 
 	now := time.Now().UTC().Truncate(time.Second)
 	acceptedAt := now.Add(-30 * time.Minute)
-	arrivedAt := acceptedAt.Add(1 * time.Minute)     // FM = 1 min
+	arrivedAt := acceptedAt.Add(1 * time.Minute)    // FM = 1 min
 	pickupDoneAt := acceptedAt.Add(2 * time.Minute)
-	completedAt := pickupDoneAt.Add(3 * time.Minute)  // LM = 3 min
-	if _, err := pool.Exec(ctx, `
-		insert into delivery.delivery_orders
-		  (order_id, customer_order_id, store_id, rider_id, status, route_sequence, zone_id,
-		   payment_mode, collected_mode, collected_amount_paisa, payment_method, payment_required,
-		   payment_received, assigned_at, accepted_at, completed_at)
-		values ($1,$2,'store-health',$3,'ROUTE_COMPLETE'::delivery_order_status,'[]'::jsonb,$4,
-		   'COD_CASH','CASH',5000,'COD',true,true,$5,$6,$7)`,
-		orderID, "co-health-"+sfx, riderID, zoneID, acceptedAt, acceptedAt, completedAt); err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `
-		insert into delivery.delivery_stops
-		  (stop_id, delivery_order_id, sequence, stop_type, status, arrived_at, completed_at)
-		values ($1,$2,1,'PICKUP'::delivery_stop_type,'PICKED_UP'::delivery_stop_status,$3,$4)`,
-		"stop-p-"+sfx, orderID, arrivedAt, pickupDoneAt); err != nil {
-		t.Fatalf("seed pickup stop: %v", err)
-	}
+	completedAt := pickupDoneAt.Add(3 * time.Minute) // LM = 3 min
+	t.Run("seed_order", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `
+			insert into delivery.delivery_orders
+			  (order_id, customer_order_id, store_id, rider_id, status, route_sequence, zone_id,
+			   payment_mode, collected_mode, collected_amount_paisa, payment_method, payment_required,
+			   payment_received, assigned_at, accepted_at, completed_at)
+			values ($1,$2,'store-health',$3,'ROUTE_COMPLETE'::delivery_order_status,'[]'::jsonb,$4,
+			   'COD_CASH','CASH',5000,'COD',true,true,$5,$6,$7)`,
+			orderID, "co-health-"+sfx, riderID, zoneID, acceptedAt, acceptedAt, completedAt); err != nil {
+			t.Fatalf("fatal error seeding the delivery order: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			insert into delivery.delivery_stops
+			  (stop_id, delivery_order_id, sequence, stop_type, status, arrived_at, completed_at)
+			values ($1,$2,1,'PICKUP'::delivery_stop_type,'PICKED_UP'::delivery_stop_status,$3,$4)`,
+			"stop-p-"+sfx, orderID, arrivedAt, pickupDoneAt); err != nil {
+			t.Fatalf("fatal error seeding the pickup stop: %v", err)
+		}
+	})
 
-	filled, err := repo.ZoneHealth(ctx, zone, zoneHealthWindowMinutes)
-	if err != nil {
-		t.Fatalf("ZoneHealth (with timestamps): %v", err)
-	}
-	// The job is ROUTE_COMPLETE, so it is closed: the live count stays 0 while the stage
-	// averages read the timestamps that just landed.
-	if filled.LiveOrders != 0 {
-		t.Errorf("live orders = %d, want 0 for a closed job", filled.LiveOrders)
-	}
-	if filled.FMMinutes == nil || *filled.FMMinutes != 1 {
-		t.Errorf("fmMinutes = %v, want 1", filled.FMMinutes)
-	}
-	if filled.LMMinutes == nil || *filled.LMMinutes != 3 {
-		t.Errorf("lmMinutes = %v, want 3", filled.LMMinutes)
-	}
-	if filled.O2AMinutes != nil || filled.KPTMinutes != nil {
-		t.Errorf("o2a/kpt = %s/%s, want nil (no checkout.orders row in this zone)",
-			fmtMinutes(filled.O2AMinutes), fmtMinutes(filled.KPTMinutes))
-	}
-	if filled.CODCollectedPaisa != 5000 {
-		t.Errorf("codCollectedPaisa = %d, want 5000", filled.CODCollectedPaisa)
-	}
-	if len(filled.CODByRider) != 1 || filled.CODByRider[0].RiderID != riderID {
-		t.Errorf("codByRider = %+v, want one row for %s", filled.CODByRider, riderID)
-	}
-	if !filled.CODHandoverPending {
-		t.Error("COD must be flagged handover-pending: no cash-handover ledger exists yet")
-	}
+	t.Run("timestamp_read", func(t *testing.T) {
+		filled, err := repo.ZoneHealth(ctx, zone, zoneHealthWindowMinutes)
+		if err != nil {
+			t.Fatalf("fatal error in the zone health read (with timestamps): %v", err)
+		}
+		// The job is ROUTE_COMPLETE, so it is closed: the live count stays 0 while the stage
+		// averages read the timestamps that just landed.
+		if filled.LiveOrders != 0 {
+			t.Errorf("live orders = %d, want 0 for a closed job", filled.LiveOrders)
+		}
+		if filled.FMMinutes == nil || *filled.FMMinutes != 1 {
+			t.Errorf("fmMinutes = %s, want 1m", fmtMinutes(filled.FMMinutes))
+		}
+		if filled.LMMinutes == nil || *filled.LMMinutes != 3 {
+			t.Errorf("lmMinutes = %s, want 3m", fmtMinutes(filled.LMMinutes))
+		}
+		if filled.O2AMinutes != nil || filled.KPTMinutes != nil {
+			t.Errorf("o2a/kpt = %s/%s, want nil (no checkout.orders row in this zone)",
+				fmtMinutes(filled.O2AMinutes), fmtMinutes(filled.KPTMinutes))
+		}
+		if filled.CODCollectedPaisa != 5000 {
+			t.Errorf("codCollectedPaisa = %d, want 5000", filled.CODCollectedPaisa)
+		}
+		if len(filled.CODByRider) != 1 || filled.CODByRider[0].RiderID != riderID {
+			t.Errorf("codByRider = %+v, want one row for %s", filled.CODByRider, riderID)
+		}
+		if !filled.CODHandoverPending {
+			t.Error("COD must be flagged handover-pending: no cash-handover ledger exists yet")
+		}
+	})
 }
