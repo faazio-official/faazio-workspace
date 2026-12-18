@@ -5,7 +5,12 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, ChevronRight, Layers, Plus, RefreshCw, Truck } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
-import { ZONE_PALETTE, ZoneBaseMap, zoneColor } from "@/components/admin/ZoneBaseMap";
+import {
+  ZONE_PALETTE,
+  ZoneBaseMap,
+  zoneColor,
+  type BasemapMode,
+} from "@/components/admin/ZoneBaseMap";
 import { ManualAllocationBoard } from "@/components/delivery/ManualAllocationBoard";
 import { can } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/hooks/useSession";
@@ -130,6 +135,9 @@ export default function ZonesPage() {
   const [paintOn, setPaintOn] = useState(false);
   const [paintErase, setPaintErase] = useState(false);
   const [hexGrid, setHexGrid] = useState(true);
+  // Basemap under the zone overlays: default dark navy vector, light street vector, or Esri
+  // satellite raster tiles. Swapped in place on the live map, never a style rebuild.
+  const [basemap, setBasemap] = useState<BasemapMode>("dark");
   const [pasteOpen, setPasteOpen] = useState(false);
   const [zoom, setZoom] = useState(10);
   const [draftAreaKm2, setDraftAreaKm2] = useState<number | null>(null);
@@ -682,6 +690,7 @@ export default function ZonesPage() {
                   paintResolution={selected?.resolution ?? 7}
                   draftCells={draftCells}
                   onPaintCell={paintCell}
+                  basemap={basemap}
                 />
               ) : (
                 <>
@@ -729,7 +738,7 @@ export default function ZonesPage() {
                   </div>
                 </>
               )}
-              <div className="absolute left-3 top-3 flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300">
+              <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-full border border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300">
                 {(["colors", "status", "demand", "cash"] as const).map((mode) => (
                   <button
                     key={mode}
@@ -764,6 +773,33 @@ export default function ZonesPage() {
                 >
                   {hexGrid ? "Hex Grid" : "Borders Only"}
                 </button>
+                {config.indiaPmtilesUrl ? (
+                  <>
+                    <span className="mx-0.5 h-4 w-px bg-slate-700" />
+                    {(["dark", "street", "satellite"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={basemap === mode}
+                        onClick={() => setBasemap(mode)}
+                        className={
+                          basemap === mode
+                            ? "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-900"
+                            : "rounded-full px-2 py-0.5"
+                        }
+                        title={
+                          mode === "dark"
+                            ? "Dark vector basemap"
+                            : mode === "street"
+                              ? "Light street basemap"
+                              : "Esri World Imagery satellite tiles"
+                        }
+                      >
+                        {mode === "dark" ? "Dark" : mode === "street" ? "Street" : "Satellite"}
+                      </button>
+                    ))}
+                  </>
+                ) : null}
               </div>
               <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-700 bg-slate-900/85 px-3 py-1.5 text-[11px] text-slate-300">
                 {overlay === "colors" ? (
