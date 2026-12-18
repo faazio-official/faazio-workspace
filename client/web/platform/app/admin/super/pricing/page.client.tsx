@@ -358,7 +358,7 @@ export default function OrderPricingPage() {
                 <button
                   type="button"
                   onClick={() => setMode("DELIVERY")}
-                  className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                  className={`flex items-center justify-center gap-1.5 inline-flex h-[36px] items-center rounded-full px-3 text-[12px] font-medium transition-colors ${
                     mode === "DELIVERY"
                       ? "bg-statement-foreground text-statement"
                       : "text-statement-muted hover:text-statement-foreground"
@@ -370,7 +370,7 @@ export default function OrderPricingPage() {
                 <button
                   type="button"
                   onClick={() => setMode("PICKUP")}
-                  className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                  className={`flex items-center justify-center gap-1.5 inline-flex h-[36px] items-center rounded-full px-3 text-[12px] font-medium transition-colors ${
                     mode === "PICKUP"
                       ? "bg-statement-foreground text-statement"
                       : "text-statement-muted hover:text-statement-foreground"
@@ -393,7 +393,7 @@ export default function OrderPricingPage() {
                     step="1"
                     value={menuRupees}
                     onChange={(e) => setMenuRupees(e.target.value)}
-                    className="h-8 border-statement-rule bg-statement px-2 text-[12px] tabular-nums text-statement-foreground"
+                    className="h-[36px] border-statement-rule bg-statement px-2 text-[12px] tabular-nums text-statement-foreground"
                   />
                 </div>
                 <div className="space-y-1">
@@ -408,7 +408,7 @@ export default function OrderPricingPage() {
                     value={distanceKm}
                     onChange={(e) => setDistanceKm(e.target.value)}
                     disabled={mode === "PICKUP"}
-                    className="h-8 border-statement-rule bg-statement px-2 text-[12px] tabular-nums text-statement-foreground disabled:opacity-50"
+                    className="h-[36px] border-statement-rule bg-statement px-2 text-[12px] tabular-nums text-statement-foreground disabled:opacity-50"
                   />
                 </div>
                 <div className="space-y-1">
@@ -422,7 +422,7 @@ export default function OrderPricingPage() {
                     step="1"
                     value={couponRupees}
                     onChange={(e) => setCouponRupees(e.target.value)}
-                    className="h-8 border-statement-rule bg-statement px-2 text-[12px] tabular-nums text-statement-foreground"
+                    className="h-[36px] border-statement-rule bg-statement px-2 text-[12px] tabular-nums text-statement-foreground"
                   />
                 </div>
               </div>

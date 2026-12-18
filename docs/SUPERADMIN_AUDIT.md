@@ -37,14 +37,14 @@ every route below is audited on its own turn).
 | `/admin/super/coupons` (Offers & Ads / Coupons) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Coupon table with sector/status pills | — | Sector select had no explicit height (29px) → `h-[36px]`; no overflow, 0 clipped text | DONE |
 | `/admin/super/festival` (Offers & Ads / Festival) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | KPI strip (Campaigns / Live / Scheduled / Ended) + campaign table | — | 2 sector selects + per-campaign status select `h-8` (29px) → `h-[36px]`; 26px StatusPill entries are non-interactive spans, not targets; no overflow, 0 clipped text | DONE |
 | `/admin/super/ads` (Offers & Ads / Ads) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Ads board with placements and creatives | — | All interactive controls ≥36px; no overflow, 0 clipped text | DONE |
-| `/admin/super/sdui` (App Look / Home Layout) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/layouts` (App Look / Past Versions) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/payouts` (Payouts / Seller Payouts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
+| `/admin/super/sdui` (App Look / Home Layout) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Home Layout studio with screen tabs and district picker | — | Screen tabs measured 26px and district select 29px → `h-[36px]` tabs + select in `app/admin/super/sdui/page.client.tsx`; no overflow, 0 clipped text | DONE |
+| `/admin/super/layouts` (App Look / Past Versions) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Version history with per-vertical tabs | — | Vertical pills measured 28–30px → `inline-flex h-[36px]` in `app/admin/super/layouts/page.client.tsx`; no overflow, 0 clipped text | DONE |
+| `/admin/super/payouts` (Payouts / Seller Payouts) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Seller payout board with per-seller rows | — | District select measured 29px → `h-[36px]` in `src/components/payouts/SellerPayoutBoard.tsx`; no overflow, 0 clipped text | DONE |
 | `/admin/super/delivery/payouts` (Payouts / Rider Payouts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/delivery/tips` (Payouts / Rider Tips) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/district-payouts` (Payouts / District Payouts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/pricing` (Fees & Tax / Order Fees) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/gst-rates` (Fees & Tax / GST Rates) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
+| `/admin/super/pricing` (Fees & Tax / Order Fees) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Delivery / self-pickup pricing cards with fee editors | — | Pricing toggles measured 28px and number inputs 33px → `h-[36px]` in `app/admin/super/pricing/page.client.tsx`; no overflow, 0 clipped text | DONE |
+| `/admin/super/gst-rates` (Fees & Tax / GST Rates) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | GST rate table with editable slabs | — | All interactive controls ≥36px; no overflow, 0 clipped text | DONE |
 | `/admin/super/approvals` (Approvals) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/districts` (Settings / Districts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/zones` (Settings / Zones) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |

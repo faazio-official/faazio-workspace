@@ -789,7 +789,7 @@ export default function SuperSduiStudio() {
               type="button"
               onClick={() => setScreen(entry.key)}
               className={cn(
-                "rounded px-3 py-1.5 text-sm transition",
+                "inline-flex h-[36px] items-center rounded px-3 text-sm transition",
                 screen === entry.key
                   ? "bg-background font-medium"
                   : "text-muted-foreground hover:text-foreground",
@@ -801,7 +801,7 @@ export default function SuperSduiStudio() {
         </div>
 
         <Select value={district || "__all__"} onValueChange={changeDistrict}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger className="h-[36px] w-48">
             <SelectValue placeholder="All districts" />
           </SelectTrigger>
           <SelectContent>

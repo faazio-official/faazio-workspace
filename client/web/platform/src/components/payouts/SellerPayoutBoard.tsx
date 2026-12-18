@@ -159,7 +159,7 @@ export function SellerPayoutBoard({
             </Label>
             <select
               id="seller-district"
-              className="h-9 rounded-md border border-border bg-background px-3 text-[13px]"
+              className="h-[36px] rounded-md border border-border bg-background px-3 text-[13px]"
               value={district}
               onChange={(e) => setDistrict(e.target.value)}
             >
