@@ -209,7 +209,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     status: upstream.status,
     headers,
   });
-  if (rotated) setAuthCookies(out, rotated, slot, rememberPersisted(req, slot));
+  if (rotated) {
+    setAuthCookies(out, rotated, slot, rememberPersisted(req, slot));
+    // The token was rotated mid-request (a 401 token_stale from a grant edit, or a plain
+    // expiry): tell the browser the live session moved, so it re-reads its capabilities and
+    // re-renders the sidebar without a manual sign-out.
+    headers["X-Portal-Refreshed"] = "1";
+  }
   return withRequestID(out, id);
 }
 

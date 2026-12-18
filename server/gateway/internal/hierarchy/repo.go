@@ -132,10 +132,27 @@ type HistoryEntry struct {
 type Repo struct {
 	pool   *db.Pool
 	hasher PasswordHasher
+	// onGrantChange is called after a grant write commits, so the auth middleware's
+	// grant_version snapshot (Valkey, 2 s) is dropped the instant the row moved and the
+	// target admin's next request answers 401 token_stale instead of honouring the old grant.
+	onGrantChange func(userID string)
 }
 
 // NewRepo builds the store. A nil hasher makes creation impossible (listing still works).
 func NewRepo(pool *db.Pool, hasher PasswordHasher) *Repo { return &Repo{pool: pool, hasher: hasher} }
+
+// OnGrantChange registers the cache-invalidation callback run after every committed grant write.
+func (r *Repo) OnGrantChange(fn func(userID string)) *Repo {
+	r.onGrantChange = fn
+	return r
+}
+
+// grantChanged tells the composition root that one login's grant moved.
+func (r *Repo) grantChanged(userID string) {
+	if r.onGrantChange != nil && userID != "" {
+		r.onGrantChange(userID)
+	}
+}
 
 func (r *Repo) ready() error {
 	if r.pool == nil {
@@ -431,6 +448,7 @@ func (r *Repo) Create(ctx context.Context, actor auth.Identity, p CreateParams) 
 	if err := tx.Commit(ctx); err != nil {
 		return Admin{}, err
 	}
+	r.grantChanged(id)
 	return r.Get(ctx, actor, id)
 }
 
@@ -561,6 +579,7 @@ func (r *Repo) Update(ctx context.Context, actor auth.Identity, userID string, u
 	if err := tx.Commit(ctx); err != nil {
 		return Admin{}, err
 	}
+	r.grantChanged(userID)
 	return r.Get(ctx, actor, userID)
 }
 
@@ -594,7 +613,11 @@ func (r *Repo) Delete(ctx context.Context, actor auth.Identity, userID string) e
 		map[string]any{"deleted": false}, map[string]any{"deleted": true}); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	r.grantChanged(userID)
+	return nil
 }
 
 // History returns the append-only grant change log for one visible subject, newest first.
@@ -833,6 +856,15 @@ func normalizeCreate(actor auth.Identity, p *CreateParams) error {
 		p.Districts, p.Zones = nil, nil
 	case auth.RoleDistrictSubAdmin:
 		if actor.Role == auth.RoleDistrictAdmin {
+			// Both guardrails apply: the owner's canManageSubAdmins switch AND the
+			// hierarchy.districtTeam.allow capability. A district admin whose switch is
+			// toggled off (or who lost the capability) can no longer mint sub admins.
+			if !actor.DelegationFlags.CanManageSubAdmins {
+				return fmt.Errorf("%w: district sub admin delegation is disabled", ErrForbidden)
+			}
+			if !actor.HasCapability("hierarchy.districtTeam.allow") {
+				return fmt.Errorf("%w: hierarchy.districtTeam.allow is required", ErrForbidden)
+			}
 			if !geo.IsValid(actor.DistrictCode) {
 				return &ValidationError{Code: "unknown_district", Message: "the caller has no valid district"}
 			}
@@ -1033,6 +1065,13 @@ func manageBasis(actor auth.Identity, subject Admin) string {
 		switch subject.Role {
 		case auth.RoleDistrictSubAdmin, auth.RoleZonalAdmin, auth.RoleZonalSubAdmin:
 			if subject.DistrictCode != "" && subject.DistrictCode == actor.DistrictCode {
+				// Managing a district sub admin sits behind the same two guardrails as
+				// creating one: the canManageSubAdmins switch AND the districtTeam.allow
+				// capability, so toggling either off also closes the edit path.
+				if subject.Role == auth.RoleDistrictSubAdmin &&
+					(!actor.DelegationFlags.CanManageSubAdmins || !actor.HasCapability("hierarchy.districtTeam.allow")) {
+					return ""
+				}
 				return "district"
 			}
 		}

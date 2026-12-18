@@ -31,13 +31,17 @@ type DualControl struct {
 	Capability string
 }
 
-// dualControlRoutes is the v1 maker–checker surface: rider payouts (per-order and per-cycle) and the
-// rider blacklist. Seller/listing admin deletes have no dedicated admin route yet, so they are not
-// listed here; when one is added it must be added to this map and to authz.
+// dualControlRoutes is the maker–checker surface: rider payouts (per-order and the settle route),
+// the rider blacklist, the seller payout mark-paid and the two destructive deletes that used to
+// execute alone (seller delete and a permanent listing delete). Every route here must also be in
+// the authz map: the gate parks the request before the handler runs.
 var dualControlRoutes = map[string]DualControl{
 	"POST /admin/seller/payouts/{sellerId}/mark-paid":  {Action: "payout.seller.markPaid", Capability: "payouts.markPaid"},
 	"POST /admin/delivery/payouts/{orderId}/mark-paid": {Action: "payout.rider.markPaid", Capability: "deliveryPayouts.markPaid"},
+	"POST /delivery/payouts/{orderId}/settle":          {Action: "payout.rider.settle", Capability: "deliveryPayouts.markPaid"},
 	"PUT /delivery/boys/{id}/blacklist":                {Action: "rider.blacklist", Capability: "riders.blacklist"},
+	"DELETE /sellers/{id}":                             {Action: "seller.delete", Capability: "sellers.delete"},
+	"DELETE /categories/{id}/permanent":                {Action: "catalog.delete", Capability: "catalog.delete"},
 }
 
 // Gate parks a dual-control request as a pending approval and replays it, unchanged, when a second
@@ -94,9 +98,17 @@ func (g *Gate) Middleware() func(http.Handler) http.Handler {
 			}
 			_ = r.Body.Close()
 			// Amount limits (0179 §6): a requester may not even enter the queue above its own cap.
+			// A payout route must state amountPaisa so the cap can be checked — an amount-less
+			// payout body used to slip past the limit silently.
 			if g.limits != nil {
 				if limit, found := g.limits.GrantLimit(r.Context(), actor.UserID, "maxPayoutAmount"); found && limit > 0 {
-					if amount, ok := payoutAmount(body); ok && amount > limit {
+					amount, ok := payoutAmount(body)
+					if isPayoutAction(dc.Action) && !ok {
+						httpx.Fail(w, http.StatusUnprocessableEntity, "amount_required",
+							"state amountPaisa so the payout limit on your grant can be checked")
+						return
+					}
+					if ok && amount > limit {
 						httpx.Fail(w, http.StatusForbidden, "amount_limit_exceeded",
 							"this amount exceeds the payout limit on your grant")
 						return
@@ -199,6 +211,12 @@ func matchPattern(pattern, path string) bool {
 		}
 	}
 	return true
+}
+
+// isPayoutAction reports whether a dual-control action moves money (a payout mark-paid or the
+// rider settle route), so the amount cap is the guardrail that applies to it.
+func isPayoutAction(action string) bool {
+	return strings.Contains(action, "payout")
 }
 
 // payoutAmount extracts an integer amountPaisa from a payout body, if present.

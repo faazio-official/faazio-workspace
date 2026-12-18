@@ -220,6 +220,11 @@ func NewRouter(d Deps) http.Handler {
 	if d.Config.PortalJWTSecret != "" {
 		authConfig.Portal = auth.NewPortalVerifier([]byte(d.Config.PortalJWTSecret), d.Cache).
 			WithCutoff(portalRepo)
+		// Instant permission propagation: the middleware compares the token's grant_version
+		// against the live admins.portal_users row (2 s Valkey snapshot, invalidated by the
+		// hierarchy write below) and answers 401 token_stale when it moved, so a revoked
+		// capability blocks the very next request instead of waiting out the 15-minute TTL.
+		authConfig.GrantState = portal.NewGrantState(portalRepo, d.Cache)
 	}
 	r.Use(auth.Middleware(authConfig))
 	// Seller sub-users with the VIEWER role are read-only server-side (all contexts, not just

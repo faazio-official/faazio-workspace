@@ -2,525 +2,78 @@
 // Regenerate with: node scripts/gen-capabilities.mjs (or npm run gen:capabilities)
 
 export const CAPABILITIES = [
-  {
-    "key": "hierarchy.subAdmins.manage",
-    "label": "Manage super sub admins",
-    "description": "Create, pause, edit and remove super sub admins (global scope).",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "hierarchy.zonalAdmins.manage",
-    "label": "Manage super zonal admins",
-    "description": "Create, pause, edit and remove super zonal admins.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "hierarchy.zonalDistricts.assign",
-    "label": "Assign zonal districts",
-    "description": "Choose which districts a super zonal admin covers.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "hierarchy.districtTeam.allow",
-    "label": "Allow district sub-admins",
-    "description": "Let a district admin create and manage their own district sub-admins.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "hierarchy.delegation.manage",
-    "label": "Manage delegation policy",
-    "description": "Owner-only: edit which capabilities and delegation flags may be delegated.",
-    "scope": "global",
-    "risk": "owner-only"
-  },
-  {
-    "key": "approvals.read",
-    "label": "View approvals",
-    "description": "See the maker–checker approval queue.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "approvals.decide",
-    "label": "Decide approvals",
-    "description": "Approve or reject a parked destructive action (never your own).",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "portalUsers.read",
-    "label": "View credentials",
-    "description": "View portal logins.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "portalUsers.manage",
-    "label": "Manage credentials",
-    "description": "Create, edit, pause and delete portal logins.",
-    "scope": "global",
-    "risk": "destructive"
-  },
-  {
-    "key": "districtAdmins.read",
-    "label": "View district admins",
-    "description": "View district admin logins and their districts.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "districtAdmins.manage",
-    "label": "Manage district admins",
-    "description": "Create and manage district admin logins.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "appConfig.read",
-    "label": "View app config",
-    "description": "View platform app configuration.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "appConfig.manage",
-    "label": "Edit app config",
-    "description": "Owner-only: edit platform app configuration.",
-    "scope": "global",
-    "risk": "owner-only"
-  },
-  {
-    "key": "audit.read",
-    "label": "View audit log",
-    "description": "Read the audit trail within scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "audit.purge",
-    "label": "Purge audit log",
-    "description": "Owner-only: purge audit rows.",
-    "scope": "global",
-    "risk": "owner-only"
-  },
-  {
-    "key": "districts.read",
-    "label": "View districts",
-    "description": "View district master data.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "districts.manage",
-    "label": "Manage districts",
-    "description": "Create, toggle and retire districts.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "coverage.read",
-    "label": "View coverage",
-    "description": "View district vertical availability.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "coverage.manage",
-    "label": "Manage coverage",
-    "description": "Edit district vertical availability.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "orders.read",
-    "label": "View orders",
-    "description": "View orders in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "orders.manage",
-    "label": "Manage orders",
-    "description": "Advance order status and review pricing.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "customers.read",
-    "label": "View customers",
-    "description": "View the customer directory in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "delivery.read",
-    "label": "View delivery",
-    "description": "View rider dispatch and delivery operations.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "delivery.dispatch",
-    "label": "Dispatch riders",
-    "description": "Allocate orders to riders manually.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "riders.read",
-    "label": "View riders",
-    "description": "View rider profiles and live status.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "riders.manage",
-    "label": "Manage riders",
-    "description": "Activate, suspend and verify rider registrations.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "riders.blacklist",
-    "label": "Blacklist riders",
-    "description": "Blacklist a rider. Dual control required.",
-    "scope": "district",
-    "risk": "destructive"
-  },
-  {
-    "key": "deliveryPayouts.read",
-    "label": "View delivery payouts",
-    "description": "View rider payout queues and summaries.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "deliveryPayouts.markPaid",
-    "label": "Mark delivery payouts paid",
-    "description": "Mark a rider payout paid. Dual control required.",
-    "scope": "district",
-    "risk": "destructive"
-  },
-  {
-    "key": "sellers.read",
-    "label": "View sellers",
-    "description": "View sellers, KYC and ledgers in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "sellers.review",
-    "label": "Review sellers",
-    "description": "Verify KYC/documents and approve seller fee requests.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "sellers.manage",
-    "label": "Manage sellers",
-    "description": "Edit seller records, status and platform fees.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "items.override",
-    "label": "Override item listings",
-    "description": "Disable or re-enable a seller's listed item platform-wide; sellers cannot undo it.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "sellers.delete",
-    "label": "Delete sellers",
-    "description": "Delete a seller. Dual control required.",
-    "scope": "district",
-    "risk": "destructive"
-  },
-  {
-    "key": "payouts.read",
-    "label": "View seller payouts",
-    "description": "View seller payout cycles and invoices.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "payouts.markPaid",
-    "label": "Mark seller payouts paid",
-    "description": "Mark a seller payout paid. Dual control required.",
-    "scope": "district",
-    "risk": "destructive"
-  },
-  {
-    "key": "enquiries.read",
-    "label": "View seller enquiries",
-    "description": "View sell-with-us enquiries.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "enquiries.manage",
-    "label": "Manage seller enquiries",
-    "description": "Assign and update sell-with-us enquiries.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "support.read",
-    "label": "View support",
-    "description": "View support calls and tickets.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "support.manage",
-    "label": "Manage support",
-    "description": "Join, end and fall back support calls.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "sellers.activity.read",
-    "label": "View seller activity",
-    "description": "View seller draft activity.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "catalog.read",
-    "label": "View catalog",
-    "description": "View products, categories and listings in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "catalog.manage",
-    "label": "Manage catalog",
-    "description": "Edit products and listings in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "catalog.delete",
-    "label": "Delete listings",
-    "description": "Delete a listing permanently. Dual control required.",
-    "scope": "district",
-    "risk": "destructive"
-  },
-  {
-    "key": "categories.manage",
-    "label": "Manage categories",
-    "description": "Create and edit the global category tree.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "pricing.read",
-    "label": "View pricing",
-    "description": "View pricing and platform fee history.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "pricing.manage",
-    "label": "Manage pricing",
-    "description": "Edit order pricing and GST configuration.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "tax.read",
-    "label": "View tax",
-    "description": "View GST rates.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "tax.manage",
-    "label": "Manage tax",
-    "description": "Edit GST rates and tax categories.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "promo.read",
-    "label": "View promotions",
-    "description": "View coupons and campaigns.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "promo.manage",
-    "label": "Manage promotions",
-    "description": "Create and edit coupons and campaigns.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "ads.read",
-    "label": "View ads",
-    "description": "View ad slots, orders and the rate card.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "ads.manage",
-    "label": "Manage ads",
-    "description": "Edit ad slots, orders and the rate card.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "festival.read",
-    "label": "View festival",
-    "description": "View the festival calendar.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "festival.manage",
-    "label": "Manage festival",
-    "description": "Edit the festival calendar.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "reviews.moderate",
-    "label": "Moderate reviews",
-    "description": "Moderate product and store reviews.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "content.read",
-    "label": "View content",
-    "description": "View banners and district content.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "content.manage",
-    "label": "Manage content",
-    "description": "Publish banners and district content.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "sdui.read",
-    "label": "View app layout",
-    "description": "View SDUI layouts and versions.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "sdui.manage",
-    "label": "Manage app layout",
-    "description": "Publish or roll back SDUI layouts.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "rewards.manage",
-    "label": "Manage rewards",
-    "description": "Manage FaazioCoins reward configuration.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "reports.read",
-    "label": "View reports",
-    "description": "View analytics and reports in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "analytics.read",
-    "label": "View analytics",
-    "description": "View analytics series and ranks in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "userTrail.read",
-    "label": "View user trail",
-    "description": "View the customer activity trail.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "productViews.read",
-    "label": "View product visits",
-    "description": "View product view counters.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "alerts.read",
-    "label": "View alerts",
-    "description": "View the admin alert feed.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "alerts.manage",
-    "label": "Acknowledge alerts",
-    "description": "Acknowledge admin alerts.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "notifications.manage",
-    "label": "Manage notifications",
-    "description": "Send and inspect portal notifications.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "weather.read",
-    "label": "View weather usage",
-    "description": "View weather API usage.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "weather.manage",
-    "label": "Override weather",
-    "description": "Set a manual weather override.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "geo.read",
-    "label": "View geography",
-    "description": "View states, districts and apps.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "blood.manage",
-    "label": "Manage blood bank",
-    "description": "Manage donor requests in scope.",
-    "scope": "district",
-    "risk": "normal"
-  },
-  {
-    "key": "storefronts.manage",
-    "label": "Manage storefront visibility",
-    "description": "Toggle seller storefront customer visibility.",
-    "scope": "global",
-    "risk": "normal"
-  },
-  {
-    "key": "sellerDrafts.manage",
-    "label": "Manage sell-with-us drafts",
-    "description": "View and dismiss seller application drafts.",
-    "scope": "global",
-    "risk": "normal"
-  }
-] as const;
+  {"key":"hierarchy.subAdmins.manage","label":"Manage super assistants","description":"Create, pause, edit and remove super assistant logins.","example":"Example: add a super assistant who can review sellers but not change settings.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/hierarchy","/admin/super/credentials"]},
+  {"key":"hierarchy.zonalAdmins.manage","label":"Manage district-set super admins","description":"Create, pause, edit and remove super admins limited to a set of districts.","example":"Example: give a regional manager access to only their four districts.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/hierarchy"]},
+  {"key":"hierarchy.zonalDistricts.assign","label":"Assign districts to a super admin","description":"Choose which districts a district-set super admin covers.","example":"Example: move a district from one regional manager's set to another.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/hierarchy"],"dependsOn":["hierarchy.zonalAdmins.manage"]},
+  {"key":"hierarchy.districtTeam.allow","label":"Allow district teams","description":"Lets a district admin create and manage their own assistant accounts.","example":"Example: let a district admin add a helper who can watch orders.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/hierarchy","/admin/district/team"]},
+  {"key":"hierarchy.delegation.manage","label":"Manage delegation policy","description":"Owner only: edit which permissions and team switches may be delegated.","example":"Example: change what a district admin may hand to an assistant.","category":"Team, Access & Security","scope":"global","risk":"owner-only","riskBadge":"owner_only","dualControl":false,"pages":["/admin/super/hierarchy"]},
+  {"key":"approvals.read","label":"View approvals","description":"See the maker-checker approval queue.","example":"Example: open the queue to see payouts waiting for a second admin.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/approvals"]},
+  {"key":"approvals.decide","label":"Decide approvals","description":"Approve or reject a parked action (never your own).","example":"Example: approve a colleague's rider blacklist request.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/approvals"]},
+  {"key":"portalUsers.read","label":"View logins","description":"View admin and portal logins, including their devices.","example":"Example: see which devices an admin is signed in on.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/credentials","/admin/super/hierarchy","/admin/district/team"]},
+  {"key":"portalUsers.manage","label":"Manage logins","description":"Create, edit, pause, sign out and delete portal logins.","example":"Example: reset a district admin's password or sign them out everywhere.","category":"Team, Access & Security","scope":"global","risk":"destructive","riskBadge":"standard","dualControl":false,"pages":["/admin/super/credentials","/admin/super/hierarchy"]},
+  {"key":"districtAdmins.read","label":"View district admins","description":"View district admin logins and their districts.","example":"Example: check who runs a district before reassigning it.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/district-admins","/admin/super/hierarchy"]},
+  {"key":"districtAdmins.manage","label":"Manage district admins","description":"Create and manage district admin logins and payout accounts.","example":"Example: invite a new district admin for a district.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/district-admins","/admin/super/district-payouts"]},
+  {"key":"appConfig.read","label":"View app config","description":"View platform app configuration and legal documents.","example":"Example: check which payment settings the app is using.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/app-config","/admin/super/legal"]},
+  {"key":"appConfig.manage","label":"Edit app config","description":"Owner only: edit platform app configuration and legal text.","example":"Example: change the UPI QR shown on delivery receipts.","category":"Team, Access & Security","scope":"global","risk":"owner-only","riskBadge":"owner_only","dualControl":false,"pages":["/admin/super/app-config","/admin/super/legal"]},
+  {"key":"audit.read","label":"View audit log","description":"Read the audit trail within scope.","example":"Example: see who paused a seller last week.","category":"Team, Access & Security","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/audit","/admin/district/audit"]},
+  {"key":"audit.purge","label":"Purge audit log","description":"Owner only: permanently clear audit rows older than a date.","example":"Example: clear audit entries before a retention cut-off.","category":"Team, Access & Security","scope":"global","risk":"owner-only","riskBadge":"owner_only","dualControl":false,"pages":["/admin/super/audit"]},
+  {"key":"districts.read","label":"View districts","description":"View districts, zones and unserved hotspots.","example":"Example: open a district to see its zones.","category":"Geography & Coverage","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/districts","/admin/super/zones"]},
+  {"key":"districts.manage","label":"Manage districts","description":"Create, toggle, retire and redraw districts and zones.","example":"Example: split a large zone into two riders' areas.","category":"Geography & Coverage","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/districts","/admin/super/zones"]},
+  {"key":"coverage.read","label":"View coverage","description":"View which apps (Mart, Food, Pharmacy) are switched on per district.","example":"Example: check whether Pharmacy is live in a district.","category":"Geography & Coverage","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/coverage"]},
+  {"key":"orders.read","label":"View orders","description":"View orders and customers in scope.","example":"Example: open an order to see its items and delivery status.","category":"Orders & Dispatch","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/orders","/admin/district/orders","/admin/super/users","/admin/district/customers"]},
+  {"key":"orders.manage","label":"Manage orders","description":"Advance an order's status and review its pricing.","example":"Example: move a stuck order forward or cancel it for the customer.","category":"Orders & Dispatch","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/orders","/admin/district/orders"]},
+  {"key":"customers.read","label":"View customers","description":"View the customer directory in scope.","example":"Example: look up a customer's orders and contact details.","category":"Customers, Offers & App","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/users","/admin/district/customers"]},
+  {"key":"delivery.read","label":"View delivery","description":"View rider dispatch and delivery operations.","example":"Example: see which orders are waiting for a rider.","category":"Orders & Dispatch","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/delivery/manual-allocation","/admin/district/delivery/manual-allocation"]},
+  {"key":"delivery.dispatch","label":"Dispatch riders","description":"Allocate orders to riders manually and set the payout mode.","example":"Example: assign a waiting order to the nearest online rider.","category":"Orders & Dispatch","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/delivery/manual-allocation","/admin/district/delivery/manual-allocation"]},
+  {"key":"riders.read","label":"View riders","description":"View rider profiles, applications and live status.","example":"Example: check whether a rider is online in a zone.","category":"Riders & Delivery","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/delivery-boys","/admin/district/delivery-boys","/admin/super/delivery/controls","/admin/district/delivery/controls"]},
+  {"key":"riders.manage","label":"Manage riders","description":"Activate, suspend and verify rider registrations.","example":"Example: approve a rider's KYC photo or pause their account.","category":"Riders & Delivery","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/delivery-boys","/admin/district/delivery-boys"]},
+  {"key":"riders.blacklist","label":"Blacklist riders","description":"Blacklist a rider, create blackmarks and revoke them.","example":"Example: blacklist a rider after a report (needs a second admin).","category":"Riders & Delivery","scope":"district","risk":"destructive","riskBadge":"approval_required","dualControl":true,"pages":["/admin/super/delivery-boys","/admin/district/delivery-boys"]},
+  {"key":"deliveryPayouts.read","label":"View rider payouts","description":"View rider payout queues, tips and summaries.","example":"Example: see what each completed delivery owes the rider.","category":"Riders & Delivery","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/delivery/payouts","/admin/district/delivery/payouts","/admin/super/delivery/tips"]},
+  {"key":"deliveryPayouts.markPaid","label":"Mark rider payouts paid","description":"Mark a rider payout paid (needs a second admin).","example":"Example: record that a rider's payout was handed over (needs a second admin).","category":"Riders & Delivery","scope":"district","risk":"destructive","riskBadge":"approval_required","dualControl":true,"pages":["/admin/super/delivery/payouts","/admin/district/delivery/payouts"]},
+  {"key":"sellers.read","label":"View sellers","description":"View sellers, KYC documents and ledgers in scope.","example":"Example: open a seller's file to check their KYC and fees.","category":"Sellers & Applications","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sellers","/admin/super/sellers/[id]","/admin/super/fee-change-requests","/admin/super/seller-change-requests","/admin/district/sellers","/admin/district/fee-change-requests"]},
+  {"key":"sellers.review","label":"Review sellers","description":"Verify KYC and documents and approve seller fee requests.","example":"Example: approve a seller's shop photo or bank change.","category":"Sellers & Applications","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sellers","/admin/super/seller-change-requests","/admin/district/sellers"]},
+  {"key":"sellers.manage","label":"Manage sellers","description":"Edit seller records, status and platform fees.","example":"Example: change a seller's commission percentage.","category":"Sellers & Applications","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sellers","/admin/super/seller-change-requests","/admin/district/sellers"]},
+  {"key":"items.override","label":"Turn off a seller's item","description":"Disable or re-enable a seller's listed item platform-wide; the seller cannot undo it.","example":"Example: switch off a product found unsafe until the seller fixes it.","category":"Catalog & Items","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/products","/admin/super/menus","/admin/district/products","/admin/district/products/queue"]},
+  {"key":"sellers.delete","label":"Delete sellers","description":"Delete a seller (needs a second admin).","example":"Example: delete a closed seller account after a second admin approves.","category":"Sellers & Applications","scope":"district","risk":"destructive","riskBadge":"approval_required","dualControl":true,"pages":["/admin/super/sellers","/admin/super/sellers/[id]","/admin/district/sellers"]},
+  {"key":"payouts.read","label":"View seller payouts","description":"View seller payout cycles, settlements and invoices.","example":"Example: open a month's seller payout to see its breakdown.","category":"Money, Fees & Tax","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/payouts"]},
+  {"key":"payouts.markPaid","label":"Mark seller payouts paid","description":"Mark a seller payout paid (needs a second admin).","example":"Example: record a seller payout as sent after a second admin approves.","category":"Money, Fees & Tax","scope":"district","risk":"destructive","riskBadge":"approval_required","dualControl":true,"pages":["/admin/super/payouts"]},
+  {"key":"enquiries.read","label":"View seller enquiries","description":"View the sell-with-us enquiry queue and fee change requests.","example":"Example: read a new seller's fee change request.","category":"Sellers & Applications","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/fee-change-requests","/admin/district/fee-change-requests"]},
+  {"key":"support.read","label":"View support","description":"View support tickets and return requests.","example":"Example: open a customer's ticket to see what went wrong.","category":"Team, Access & Security","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/district/support"]},
+  {"key":"support.manage","label":"Manage support","description":"Change ticket and return status and handle support calls.","example":"Example: mark a return approved and notify the customer.","category":"Team, Access & Security","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/district/support"]},
+  {"key":"sellers.activity.read","label":"View seller activity","description":"View seller application drafts and their progress.","example":"Example: see which sellers started signing up but never finished.","category":"Sellers & Applications","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sell-with-us-drafts"]},
+  {"key":"catalog.read","label":"View catalog","description":"View products, menus, categories and listings in scope.","example":"Example: open the products board to see what sellers listed.","category":"Catalog & Items","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/products","/admin/super/menus","/admin/super/categories","/admin/super/food-master","/admin/district/products","/admin/district/products/queue","/admin/district/addons/queue"]},
+  {"key":"catalog.delete","label":"Delete listings","description":"Delete a listing permanently (needs a second admin).","example":"Example: remove a duplicated category after a second admin approves.","category":"Catalog & Items","scope":"district","risk":"destructive","riskBadge":"approval_required","dualControl":true,"pages":["/admin/super/categories","/admin/district/products"]},
+  {"key":"categories.manage","label":"Manage categories","description":"Create and edit the global category tree and its layout.","example":"Example: add a new top-level category or reorder the home rail.","category":"Catalog & Items","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/categories"]},
+  {"key":"pricing.read","label":"View pricing","description":"View order pricing, platform fees and fee history.","example":"Example: check what commission a seller is on.","category":"Money, Fees & Tax","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/pricing","/admin/district/pricing-audit"]},
+  {"key":"pricing.manage","label":"Edit prices & fees","description":"Edit order pricing and the platform fee configuration.","example":"Example: change the delivery fee charged on small orders.","category":"Money, Fees & Tax","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/pricing","/admin/district/pricing-audit"]},
+  {"key":"tax.read","label":"View tax","description":"View GST rates and tax categories.","example":"Example: look up which GST rate a category is on.","category":"Money, Fees & Tax","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/gst-rates"]},
+  {"key":"tax.manage","label":"Manage tax","description":"Edit GST rates and tax categories.","example":"Example: change a category's GST rate from 5% to 12%.","category":"Money, Fees & Tax","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/gst-rates"]},
+  {"key":"promo.read","label":"View offers","description":"View coupons, campaigns and their status.","example":"Example: see which coupons are live today.","category":"Customers, Offers & App","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/coupons","/admin/district/coupons"]},
+  {"key":"promo.manage","label":"Manage offers","description":"Create and edit coupons and campaigns, and toggle them on or off.","example":"Example: pause a discount code that is being abused.","category":"Customers, Offers & App","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/coupons","/admin/district/coupons"]},
+  {"key":"ads.read","label":"View ads","description":"View ad slots, ad orders and the rate card.","example":"Example: check how much an ad slot costs per click.","category":"Customers, Offers & App","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/ads"]},
+  {"key":"ads.manage","label":"Manage ads","description":"Edit ad slots and the ad rate card.","example":"Example: switch an ad slot on or change its price.","category":"Customers, Offers & App","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/ads"]},
+  {"key":"festival.read","label":"View festival calendar","description":"View the festival sale calendar.","example":"Example: see which festival sales are scheduled.","category":"Customers, Offers & App","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/festival","/admin/district/festival"]},
+  {"key":"festival.manage","label":"Manage festival calendar","description":"Add and remove festival sale dates.","example":"Example: schedule a Diwali sale for a district.","category":"Customers, Offers & App","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/festival","/admin/district/festival"]},
+  {"key":"reviews.moderate","label":"Moderate reviews","description":"Approve or hide product and store reviews.","example":"Example: hide a review that contains a phone number.","category":"Catalog & Items","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/products","/admin/district/products"]},
+  {"key":"content.manage","label":"Manage content","description":"Publish banners and media, and set a media item's status.","example":"Example: publish the Diwali home banner.","category":"Customers, Offers & App","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/district/content"]},
+  {"key":"sdui.read","label":"View app layout","description":"View the app's home layouts and past versions.","example":"Example: preview what customers see on the home screen today.","category":"Customers, Offers & App","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sdui","/admin/super/layouts"]},
+  {"key":"sdui.manage","label":"Manage app layout","description":"Publish, roll back and reset the app's home layouts.","example":"Example: roll the home screen back to last week's version.","category":"Customers, Offers & App","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sdui","/admin/super/layouts"]},
+  {"key":"rewards.manage","label":"Manage rewards","description":"Manage FaazioCoins earn rules, referrals and reward rates.","example":"Example: change how many coins a customer earns per order.","category":"Customers, Offers & App","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/rewards","/admin/super/referrals"]},
+  {"key":"reports.read","label":"View reports","description":"View reward ledger, achievers and report boards.","example":"Example: open the rewards ledger for a month.","category":"Overview & Insights","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/analytics","/admin/super/velocity","/admin/district/analytics"]},
+  {"key":"analytics.read","label":"View analytics","description":"View sales analytics series, ranks and routing summaries.","example":"Example: check this week's sales trend for a district.","category":"Overview & Insights","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/analytics","/admin/super/velocity","/admin/district/analytics"]},
+  {"key":"userTrail.read","label":"View customer activity","description":"View what customers viewed and searched.","example":"Example: see which products a customer looked at before ordering.","category":"Overview & Insights","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/users"]},
+  {"key":"productViews.read","label":"View product visits","description":"View how many times a product was opened.","example":"Example: see today's visit count for one product.","category":"Overview & Insights","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/product-views"]},
+  {"key":"alerts.read","label":"View alerts","description":"View the admin alert feed.","example":"Example: see which orders have been waiting too long.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super","/admin/district"]},
+  {"key":"alerts.manage","label":"Acknowledge alerts","description":"Acknowledge admin alerts.","example":"Example: dismiss a stale-order alert once it is handled.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super","/admin/district"]},
+  {"key":"notifications.read","label":"View portal notifications","description":"View the portal notifications feed and the alert bell.","example":"Example: read the alert bell on the district dashboard.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/notifications","/admin/district"]},
+  {"key":"notifications.manage","label":"Send portal notifications","description":"Inspect and send portal notifications.","example":"Example: send a notification to the admin audience.","category":"Team, Access & Security","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/notifications"]},
+  {"key":"weather.read","label":"View weather usage","description":"View weather API usage and the current override.","example":"Example: check how many weather calls are left this month.","category":"Geography & Coverage","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/coverage"]},
+  {"key":"weather.manage","label":"Override weather","description":"Set a manual rain override for surge pricing.","example":"Example: force rain surge on when the radar is wrong.","category":"Geography & Coverage","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/coverage"]},
+  {"key":"geo.read","label":"View geography","description":"View states, districts, jillas and zones for the pickers.","example":"Example: load the district picker when assigning a new admin.","category":"Geography & Coverage","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/hierarchy","/admin/district/team","/admin/super/districts"]},
+  {"key":"blood.manage","label":"Manage blood bank","description":"Moderate donor requests and the blood bank board.","example":"Example: remove a fulfilled donor request from the board.","category":"Geography & Coverage","scope":"district","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/district/blood"]},
+  {"key":"storefronts.manage","label":"Manage shop visibility","description":"Show or hide a seller's shop in the customer app.","example":"Example: hide a closed shop from the customer app.","category":"Sellers & Applications","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sellers","/admin/district/sellers"]},
+  {"key":"sellerDrafts.manage","label":"Manage seller drafts","description":"View and dismiss unfinished seller applications.","example":"Example: clear a spam sign-up draft.","category":"Sellers & Applications","scope":"global","risk":"normal","riskBadge":"standard","dualControl":false,"pages":["/admin/super/sell-with-us-drafts"]},
+];
 
 export type CapabilityKey = (typeof CAPABILITIES)[number]["key"];
 
@@ -528,184 +81,14 @@ export const CAPABILITY_KEYS = CAPABILITIES.map((c) => c.key) as CapabilityKey[]
 
 /** Role baseline resolved by the gateway (internal/platform/auth); "*" means every capability. */
 export const ROLE_BASELINE = {
-  "SUPER_ADMIN": [
-    "*"
-  ],
-  "SUPER_SUB_ADMIN": [
-    "approvals.read",
-    "approvals.decide",
-    "portalUsers.read",
-    "districtAdmins.read",
-    "districts.read",
-    "audit.read",
-    "coverage.read",
-    "coverage.manage",
-    "orders.read",
-    "orders.manage",
-    "customers.read",
-    "delivery.read",
-    "delivery.dispatch",
-    "riders.read",
-    "riders.manage",
-    "riders.blacklist",
-    "deliveryPayouts.read",
-    "deliveryPayouts.markPaid",
-    "sellers.read",
-    "sellers.review",
-    "sellers.manage",
-    "sellers.delete",
-    "payouts.read",
-    "payouts.markPaid",
-    "enquiries.read",
-    "enquiries.manage",
-    "support.read",
-    "support.manage",
-    "sellers.activity.read",
-    "catalog.read",
-    "catalog.manage",
-    "catalog.delete",
-    "categories.manage",
-    "pricing.read",
-    "pricing.manage",
-    "tax.read",
-    "tax.manage",
-    "promo.read",
-    "promo.manage",
-    "ads.read",
-    "ads.manage",
-    "festival.read",
-    "festival.manage",
-    "reviews.moderate",
-    "content.read",
-    "content.manage",
-    "sdui.read",
-    "sdui.manage",
-    "rewards.manage",
-    "reports.read",
-    "analytics.read",
-    "userTrail.read",
-    "productViews.read",
-    "alerts.read",
-    "alerts.manage",
-    "notifications.manage",
-    "weather.read",
-    "weather.manage",
-    "geo.read",
-    "blood.manage",
-    "storefronts.manage",
-    "sellerDrafts.manage",
-    "appConfig.read"
-  ],
-  "SUPER_ZONAL_ADMIN": [
-    "approvals.read",
-    "approvals.decide",
-    "audit.read",
-    "coverage.read",
-    "orders.read",
-    "orders.manage",
-    "customers.read",
-    "delivery.read",
-    "delivery.dispatch",
-    "riders.read",
-    "riders.manage",
-    "riders.blacklist",
-    "deliveryPayouts.read",
-    "deliveryPayouts.markPaid",
-    "sellers.read",
-    "sellers.review",
-    "sellers.manage",
-    "sellers.delete",
-    "payouts.read",
-    "payouts.markPaid",
-    "enquiries.read",
-    "enquiries.manage",
-    "support.read",
-    "support.manage",
-    "sellers.activity.read",
-    "catalog.read",
-    "catalog.manage",
-    "catalog.delete",
-    "pricing.read",
-    "pricing.manage",
-    "tax.read",
-    "tax.manage",
-    "promo.read",
-    "promo.manage",
-    "festival.read",
-    "festival.manage",
-    "reviews.moderate",
-    "content.read",
-    "content.manage",
-    "reports.read",
-    "analytics.read",
-    "blood.manage"
-  ],
-  "DISTRICT_ADMIN": [
-    "orders.read",
-    "customers.read",
-    "delivery.read",
-    "delivery.dispatch",
-    "riders.read",
-    "sellers.read",
-    "sellers.review",
-    "enquiries.read",
-    "enquiries.manage",
-    "support.read",
-    "support.manage",
-    "catalog.read",
-    "pricing.read",
-    "tax.read",
-    "promo.read",
-    "festival.read",
-    "content.read",
-    "reports.read",
-    "analytics.read",
-    "audit.read",
-    "coverage.read",
-    "blood.manage"
-  ],
+  "SUPER_ADMIN": ["*"],
+  "SUPER_SUB_ADMIN": ["approvals.read","approvals.decide","portalUsers.read","districtAdmins.read","districts.read","audit.read","coverage.read","geo.read","orders.read","orders.manage","customers.read","delivery.read","delivery.dispatch","riders.read","riders.manage","riders.blacklist","deliveryPayouts.read","deliveryPayouts.markPaid","sellers.read","sellers.review","sellers.manage","sellers.delete","payouts.read","payouts.markPaid","enquiries.read","support.read","support.manage","sellers.activity.read","catalog.read","catalog.delete","categories.manage","pricing.read","pricing.manage","tax.read","tax.manage","promo.read","promo.manage","ads.read","ads.manage","festival.read","festival.manage","reviews.moderate","content.manage","sdui.read","sdui.manage","rewards.manage","reports.read","analytics.read","userTrail.read","productViews.read","alerts.read","alerts.manage","notifications.read","notifications.manage","weather.read","weather.manage","blood.manage","storefronts.manage","sellerDrafts.manage","appConfig.read"],
+  "SUPER_ZONAL_ADMIN": ["approvals.read","approvals.decide","audit.read","coverage.read","geo.read","orders.read","orders.manage","customers.read","delivery.read","delivery.dispatch","riders.read","riders.manage","riders.blacklist","deliveryPayouts.read","deliveryPayouts.markPaid","sellers.read","sellers.review","sellers.manage","sellers.delete","payouts.read","payouts.markPaid","enquiries.read","support.read","support.manage","sellers.activity.read","catalog.read","catalog.delete","pricing.read","pricing.manage","tax.read","tax.manage","promo.read","promo.manage","festival.read","festival.manage","reviews.moderate","content.manage","notifications.read","reports.read","analytics.read","blood.manage"],
+  "DISTRICT_ADMIN": ["orders.read","customers.read","delivery.read","delivery.dispatch","riders.read","sellers.read","sellers.review","enquiries.read","support.read","support.manage","catalog.read","pricing.read","tax.read","promo.read","festival.read","content.manage","reports.read","analytics.read","audit.read","coverage.read","geo.read","blood.manage","notifications.read","alerts.read","hierarchy.districtTeam.allow"],
   "DISTRICT_SUB_ADMIN": [],
-  "JILLA_ADMIN": [
-    "orders.read",
-    "customers.read",
-    "delivery.read",
-    "delivery.dispatch",
-    "riders.read",
-    "sellers.read",
-    "sellers.review",
-    "enquiries.read",
-    "enquiries.manage",
-    "support.read",
-    "support.manage",
-    "catalog.read",
-    "pricing.read",
-    "tax.read",
-    "promo.read",
-    "festival.read",
-    "content.read",
-    "reports.read",
-    "analytics.read",
-    "audit.read",
-    "coverage.read",
-    "coverage.manage",
-    "blood.manage",
-    "geo.read",
-    "districtAdmins.read"
-  ],
+  "JILLA_ADMIN": ["orders.read","customers.read","delivery.read","delivery.dispatch","riders.read","sellers.read","sellers.review","enquiries.read","support.read","support.manage","catalog.read","pricing.read","tax.read","promo.read","festival.read","content.manage","reports.read","analytics.read","audit.read","coverage.read","blood.manage","geo.read","notifications.read","districtAdmins.read"],
   "JILLA_SUB_ADMIN": [],
-  "ZONAL_ADMIN": [
-    "orders.read",
-    "customers.read",
-    "delivery.read",
-    "riders.read",
-    "sellers.read",
-    "enquiries.read",
-    "support.read",
-    "catalog.read",
-    "pricing.read",
-    "reports.read",
-    "analytics.read"
-  ],
+  "ZONAL_ADMIN": ["orders.read","customers.read","delivery.read","riders.read","sellers.read","enquiries.read","support.read","catalog.read","pricing.read","reports.read","analytics.read","geo.read","notifications.read"],
   "ZONAL_SUB_ADMIN": [],
   "SELLER": []
 } as const;

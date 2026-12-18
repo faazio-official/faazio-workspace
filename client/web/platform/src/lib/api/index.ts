@@ -260,6 +260,20 @@ export async function signIn(
   return { user, slot, alreadyLoggedIn };
 }
 
+/**
+ * Re-read the live session after the gateway rotated the access token (a 401 token_stale from a
+ * grant edit, or a plain expiry). Only the session slice is replaced — the boards keep their rows
+ * — so the sidebar and every `can()` guard pick up the new permission set on the spot.
+ */
+export async function refreshSessionAfterRotation(): Promise<AuthUser | null> {
+  const outcome = await restorePortalSession();
+  if (outcome.status === "ok") {
+    state().set(() => ({ session: outcome.user, sessionStatus: "signed-in" }));
+    return outcome.user;
+  }
+  return null;
+}
+
 export interface SessionRestore {
   status: "signed-in" | "signed-out" | "reconnecting";
   user: AuthUser | null;

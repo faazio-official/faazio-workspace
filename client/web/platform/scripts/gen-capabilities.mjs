@@ -15,27 +15,44 @@ const outPath = resolve(here, "../src/lib/auth/capabilities.generated.ts");
 
 const registry = JSON.parse(readFileSync(registryPath, "utf8"));
 
-const quote = (v) => JSON.stringify(v);
+const badgeOf = (c) =>
+  c.riskBadge ?? (c.risk === "owner-only" ? "owner_only" : c.dualControl ? "approval_required" : "standard");
+
+// One compact line per capability: key, plain-English label, description, example, the console
+// section it belongs to, scope/risk, the badge the editor renders and the exact admin pages it
+// unlocks. The raw key stays the identity; every other field is presentation.
 const caps = registry.capabilities.map((c) => ({
   key: c.key,
   label: c.label,
   description: c.description,
+  example: c.example ?? "",
+  category: c.category ?? "Other",
   scope: c.scope,
   risk: c.risk,
+  riskBadge: badgeOf(c),
+  dualControl: Boolean(c.dualControl),
+  pages: Array.isArray(c.pages) ? c.pages : [],
+  ...(c.dependsOn ? { dependsOn: c.dependsOn } : {}),
 }));
 
 const lines = [];
 lines.push("// GENERATED FILE — do not edit. Source of truth: server/gateway/internal/platform/auth/capabilities.json");
 lines.push("// Regenerate with: node scripts/gen-capabilities.mjs (or npm run gen:capabilities)");
 lines.push("");
-lines.push(`export const CAPABILITIES = ${JSON.stringify(caps, null, 2)} as const;`);
+lines.push("export const CAPABILITIES = [");
+for (const c of caps) lines.push(`  ${JSON.stringify(c)},`);
+lines.push("];");
 lines.push("");
 lines.push("export type CapabilityKey = (typeof CAPABILITIES)[number][\"key\"];");
 lines.push("");
 lines.push("export const CAPABILITY_KEYS = CAPABILITIES.map((c) => c.key) as CapabilityKey[];");
 lines.push("");
 lines.push("/** Role baseline resolved by the gateway (internal/platform/auth); \"*\" means every capability. */");
-lines.push(`export const ROLE_BASELINE = ${JSON.stringify(registry.roles, null, 2)} as const;`);
+lines.push(`export const ROLE_BASELINE = {`);
+for (const [role, keys] of Object.entries(registry.roles)) {
+  lines.push(`  ${JSON.stringify(role)}: ${JSON.stringify(keys)},`);
+}
+lines.push("} as const;");
 lines.push("");
 lines.push("export type PortalRole = keyof typeof ROLE_BASELINE;");
 lines.push("");

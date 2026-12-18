@@ -9,8 +9,9 @@ import { ThemeProvider } from "@/lib/hooks/useTheme";
 import { MotionProvider } from "@/components/motion/MotionProvider";
 import { SeedModeBanner } from "@/components/patterns/SeedModeBanner";
 import { OfflineGuard } from "@/components/layout/OfflineGuard";
-import { restoreSession, type SessionRestore } from "@/lib/api";
+import { restoreSession, refreshSessionAfterRotation, type SessionRestore } from "@/lib/api";
 import { usePortalStore } from "@/lib/api/store";
+import { onPortalSessionRefreshed } from "@/lib/portal/sessionEvents";
 import { hydrateFromGateway } from "@/lib/api/sync";
 import { PortalAutoRefresh, revalidatePortal } from "@/lib/api/revalidate";
 import { notifyAuthResolved } from "@/lib/appContext";
@@ -90,9 +91,16 @@ export function Providers({ children }: { children: ReactNode }) {
         if (result.status === "signed-in" && !cancelled) void revalidatePortal();
       });
     });
+    // The proxy rotated the access token (a grant edit answered 401 token_stale, or an expiry):
+    // re-read the live session so a revoked capability drops its menu item the same moment the
+    // API starts refusing it — no manual logout.
+    const detachRefreshed = onPortalSessionRefreshed(() => {
+      if (!cancelled) void refreshSessionAfterRotation();
+    });
     return () => {
       cancelled = true;
       detachVisibility();
+      detachRefreshed();
     };
   }, []);
 

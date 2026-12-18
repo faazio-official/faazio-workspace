@@ -361,6 +361,20 @@ func PortalSessionCutoff(userID string) string {
 	return "faazio:v1:auth:cutoff:" + userID
 }
 
+// TTLPortalGrant bounds the live grant snapshot the auth middleware reads on every portal request
+// (grant_version + active). 2 s is short enough that a missed invalidation still lands almost at
+// once, and long enough that one page's parallel reads collapse to a single Postgres row. A
+// hierarchy edit deletes the key outright, so a revoked capability blocks the very next call.
+const TTLPortalGrant = 2 * time.Second
+
+// PortalGrant is the live grant_version + active snapshot for one portal login. The access token
+// carries the grant_version it was minted with; the middleware compares the two and answers 401
+// token_stale when the live row moved, so the portal refreshes silently instead of trusting a
+// token minted before the edit.
+func PortalGrant(userID string) string {
+	return "faazio:v1:auth:grant:" + userID
+}
+
 // QueryKey hashes a caller's query shape (a filter, a page parameter, an admin's scope) into one
 // short key segment. The reads below are PII-bearing or auth-scoped, so the key has to distinguish
 // every caller-visible variant without ever carrying a raw identifier or filter value.

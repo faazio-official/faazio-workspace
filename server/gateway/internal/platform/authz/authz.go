@@ -53,12 +53,15 @@ func build() map[string]string {
 	add("districts.manage",
 		"POST /admin/districts", "PUT /admin/districts/{code}", "DELETE /admin/districts/{code}",
 		"DELETE /admin/districts/{code}/permanent", "POST /admin/districts/{code}/restore",
-		"PATCH /admin/districts/{code}/toggle", "GET /admin/district-verticals/views",
+		"PATCH /admin/districts/{code}/toggle",
 		// 0246 H3 zones console: every zone mutation is district-scoped in the handler.
 		"POST /admin/zones", "PUT /admin/zones/{zoneId}/boundary",
 		"POST /admin/zones/{zoneId}/split", "POST /admin/zones/merge",
 		"POST /admin/zones/{zoneId}/rollback/{version}",
 		"PATCH /admin/zones/{zoneId}/status", "PATCH /admin/zones/{zoneId}/controls")
+	// The district-vertical coverage read is a read: it maps to coverage.read, so holding
+	// coverage.read actually opens a board (the coverage key is no longer grant-only).
+	add("coverage.read", "GET /admin/district-verticals/views")
 
 	add("districtAdmins.read", "GET /district-admins")
 	add("districtAdmins.manage",
@@ -148,13 +151,17 @@ func build() map[string]string {
 	add("weather.read", "GET /admin/weather/usage")
 	add("weather.manage", "PUT /admin/weather/override")
 
-	add("notifications.manage", "GET /admin/notifications")
+	add("notifications.read", "GET /admin/notifications")
+	add("notifications.manage", "POST /notifications/drain")
 	add("productViews.read", "GET /admin/product-views")
 	add("userTrail.read", "GET /admin/user-trail")
 
 	// 0179 hierarchy + approvals queue.
 	add("portalUsers.read", "GET /admin/hierarchy/admins", "GET /admin/hierarchy/admins/{id}",
-		"GET /admin/hierarchy/capabilities", "GET /admin/hierarchy/geo")
+		"GET /admin/hierarchy/capabilities")
+	// The geo picker is a geography read, not a login-board read: it maps to geo.read, so the
+	// key a Super Admin is shown for the district picker is the key the picker enforces.
+	add("geo.read", "GET /admin/hierarchy/geo")
 	add("portalUsers.manage",
 		"POST /admin/hierarchy/admins", "PATCH /admin/hierarchy/admins/{id}",
 		"DELETE /admin/hierarchy/admins/{id}")
@@ -209,7 +216,7 @@ func build() map[string]string {
 		"GET /admin/products/{id}/stats")
 
 	add("sellerDrafts.manage", "GET /seller-drafts", "DELETE /seller-drafts/{userId}")
-	add("enquiries.manage", "GET /seller/fee-change-requests")
+	add("enquiries.read", "GET /seller/fee-change-requests")
 	// Bank / COD / shop-detail change review (0212): reading the queue is a seller read, deciding it
 	// moves a payout destination, so it needs the manage capability.
 	add("sellers.read", "GET /admin/seller-change-requests")
@@ -229,8 +236,9 @@ func build() map[string]string {
 	add("sellers.delete",
 		"GET /sellers/{id}/deletion-preview", "DELETE /sellers/{id}", "POST /sellers/{id}/cancel-deletion")
 
+	add("support.read", "GET /support/tickets")
 	add("support.manage", "PUT /support/tickets/{id}", "PUT /returns/{id}")
-	add("blood.manage", "DELETE /blood-requests/{id}")
+	add("blood.manage", "GET /blood-requests", "DELETE /blood-requests/{id}")
 
 	add("payouts.read", "GET /settlements")
 	add("deliveryPayouts.markPaid", "POST /delivery/payouts/{orderId}/settle")

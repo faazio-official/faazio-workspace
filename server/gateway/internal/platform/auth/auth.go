@@ -168,8 +168,20 @@ type Config struct {
 	Firebase  *FirebaseVerifier
 	// Portal verifies gateway-native portal tokens (HS256, iss/aud pinned; role + scope checked). Distinct
 	// from JWTSecret so a portal token can never pass the legacy GoTrue verifier.
-	Portal   *PortalVerifier
-	Resolver UserResolver
+	Portal *PortalVerifier
+	// GrantState reads the live grant_version + active flag of a portal login so a grant edit
+	// (capability, scope, pause, delete) refuses the very next request with 401 token_stale
+	// instead of honouring a token minted before the edit for its full 15-minute life. Nil
+	// degrades to "trust the token until it expires".
+	GrantState GrantStateReader
+	Resolver   UserResolver
+}
+
+// GrantStateReader returns the live admins.portal_users state for one portal login. The second
+// and third results are active and found; an error or a missing row leaves the token usable (the
+// next mint re-reads the row anyway), so a transient DB blip never signs an operator out.
+type GrantStateReader interface {
+	GrantState(ctx context.Context, userID string) (grantVersion int, active bool, found bool, err error)
 }
 
 // authenticatedNoStore is the header block a tenant-scoped authenticated reply carries out of the
@@ -281,6 +293,20 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 				_, _ = w.Write([]byte(`{"error":"password change required","code":"password_change_required"}`))
 				return
 			}
+			// Instant permission propagation: a portal token carries the grant_version it was
+			// minted with. When the live row has moved on (a capability, scope, expiry or pause
+			// edit), or the login is no longer active, the request answers 401 token_stale so the
+			// portal refreshes its token silently and re-renders the sidebar from the new
+			// effective set — instead of honouring a revoked capability until the 15-minute TTL.
+			if id.Portal && id.UserID != "" && cfg.GrantState != nil {
+				if version, active, found, gerr := cfg.GrantState.GrantState(r.Context(), id.UserID); gerr == nil && found {
+					if !active || version > id.GrantVersion {
+						w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token", error_description="token_stale"`)
+						tokenStale(w)
+						return
+					}
+				}
+			}
 			if id.UserID != "" || id.Role != "" || id.SellerID != "" {
 				ctx := context.WithValue(r.Context(), identityKey{}, id)
 				if id.UserID != "" {
@@ -307,9 +333,11 @@ func Require(next http.Handler) http.Handler {
 			if id, found := IdentityFromContext(r.Context()); !found {
 				forbiddenCapability(w, required)
 				return
-			} else if id.Role != RoleSeller && !id.HasCapability(required) {
-				// Sellers keep their own per-handler ownership checks: every seller-scoped route is
-				// authorized by the JWT seller_id, and a seller holds no portal capability baseline.
+			} else if IsAdminRole(id.Role) && !id.HasCapability(required) {
+				// Only the admin hierarchy is authorized by the capability map. Sellers keep
+				// their per-handler ownership checks on the JWT seller_id, and a shopper (no
+				// portal role) still reads its own tickets, returns and public offers — both
+				// carry no capability baseline, so the map must not lock them out.
 				forbiddenCapability(w, required)
 				return
 			}
@@ -416,6 +444,17 @@ func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
 	_, _ = w.Write([]byte(`{"error":"authentication required","code":"unauthorized"}`))
+}
+
+// tokenStale reports that the presented token is authentic but was minted before the caller's
+// grant changed. It is a 401 (not a 403) on purpose: the portal's proxy rotates the refresh
+// token on any 401 and replays the request once with the fresh claims, so the restricted endpoint
+// is refused on the very next call and then allowed with the new capability set. The code is not
+// in the client's dead-session set, so the browser is never bounced to the login wall.
+func tokenStale(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write([]byte(`{"error":"your permissions changed, retrying with the new access","code":"token_stale"}`))
 }
 
 func forbidden(w http.ResponseWriter) {

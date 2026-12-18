@@ -467,6 +467,7 @@ export function AdminCreateDrawer({
                     catalog={catalog}
                     role={form.role}
                     value={form.capabilities}
+                    original={editing?.capabilities}
                     onChange={(next) => setForm({ ...form, capabilities: next })}
                   />
                 ) : (
@@ -474,20 +475,35 @@ export function AdminCreateDrawer({
                 )}
 
                 <div className="space-y-3 rounded-lg border border-border px-3 py-3">
-                  <p className="flex items-center gap-1.5 text-[12px] font-medium">
-                    <ShieldCheck className="size-3.5 text-muted-foreground" /> Guardrails
-                  </p>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[12.5px]">Can add sub-admins</span>
+                  <div>
+                    <p className="flex items-center gap-1.5 text-[12px] font-medium">
+                      <ShieldCheck className="size-3.5 text-muted-foreground" /> Safety limits
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      What this admin can do without asking another admin.
+                    </p>
+                  </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Label htmlFor="adm-subadmins" className="text-[12.5px]">
+                        Can invite team members
+                      </Label>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        Lets this admin create helper accounts under them.
+                      </p>
+                    </div>
                     <Switch
+                      id="adm-subadmins"
                       checked={form.canManageSubAdmins}
                       onCheckedChange={(on) => setForm({ ...form, canManageSubAdmins: on })}
-                      aria-label="Can add sub-admins"
+                      aria-label="Can invite team members"
                     />
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
-                      <Label htmlFor="adm-quota">Max sub-admins</Label>
+                      <Label htmlFor="adm-quota" className="text-[12.5px]">
+                        Max team members
+                      </Label>
                       <Input
                         id="adm-quota"
                         type="number"
@@ -495,9 +511,14 @@ export function AdminCreateDrawer({
                         value={form.maxSubAdmins}
                         onChange={(e) => setForm({ ...form, maxSubAdmins: e.target.value })}
                       />
+                      <p className="text-[11px] text-muted-foreground">
+                        Most helper accounts they can add (e.g., 3).
+                      </p>
                     </div>
                     <div className="space-y-1.5">
-                      <Label htmlFor="adm-cap">Payout cap (₹)</Label>
+                      <Label htmlFor="adm-cap" className="text-[12.5px]">
+                        Single payout limit (₹)
+                      </Label>
                       <Input
                         id="adm-cap"
                         type="number"
@@ -505,16 +526,24 @@ export function AdminCreateDrawer({
                         value={form.maxPayoutAmount}
                         onChange={(e) => setForm({ ...form, maxPayoutAmount: e.target.value })}
                       />
+                      <p className="text-[11px] text-muted-foreground">
+                        Highest payout they can approve alone (e.g., ₹50,000).
+                      </p>
                     </div>
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="adm-expiry">Access expires</Label>
+                    <Label htmlFor="adm-expiry" className="text-[12.5px]">
+                      Access ends on
+                    </Label>
                     <Input
                       id="adm-expiry"
                       type="datetime-local"
                       value={form.expiresAt}
                       onChange={(e) => setForm({ ...form, expiresAt: e.target.value })}
                     />
+                    <p className="text-[11px] text-muted-foreground">
+                      Auto-pauses their login after this date (leave blank for permanent).
+                    </p>
                   </div>
                 </div>
               </div>

@@ -64,8 +64,17 @@ export interface CapabilityMeta {
   key: string;
   label: string;
   description: string;
+  /** One concrete sentence showing what the permission lets an admin do. */
+  example?: string;
+  /** The console section the permission belongs to (title case, from the registry). */
+  category?: string;
   scope: string;
   risk: "normal" | "destructive" | "owner-only";
+  /** The plain-English badge the editor renders. */
+  riskBadge?: "standard" | "approval_required" | "owner_only";
+  dualControl?: boolean;
+  /** The admin pages this permission unlocks. */
+  pages?: string[];
   dependsOn?: string[];
 }
 

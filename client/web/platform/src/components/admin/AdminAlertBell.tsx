@@ -172,14 +172,19 @@ export function AdminAlertBell() {
   if (items.length === 0) return null;
 
   const riderCount = items.filter((item) => item.href.includes("riderId=")).length;
+  const orderCount = items.length - riderCount;
+  const headline =
+    riderCount > 0 && orderCount > 0
+      ? `${riderCount} rider application${riderCount === 1 ? "" : "s"} · ${orderCount} order${orderCount === 1 ? "" : "s"}`
+      : riderCount > 0
+        ? `${riderCount} rider application${riderCount === 1 ? "" : "s"} to review`
+        : `${orderCount} order${orderCount === 1 ? "" : "s"} need${orderCount === 1 ? "s" : ""} attention`;
 
   return (
     <div className="rounded-lg border border-amber-300/70 bg-amber-50 p-3 text-sm dark:border-amber-500/40 dark:bg-amber-950/40">
       <div className="mb-2 flex items-center gap-2 font-medium">
         <BellRing className="h-4 w-4" aria-hidden />
-        {riderCount > 0
-          ? `${riderCount} rider application${riderCount === 1 ? "" : "s"} to review`
-          : `${items.length} order${items.length === 1 ? "" : "s"} need attention`}
+        {headline}
       </div>
       <ul className="space-y-1">
         {items.slice(0, 5).map((item) => (

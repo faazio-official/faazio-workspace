@@ -39,8 +39,31 @@ type Capability struct {
 	Description string   `json:"description"`
 	Scope       string   `json:"scope"`
 	Risk        string   `json:"risk"`
+	// Category is the plain-English console section this capability belongs to (title case), so the
+	// grant editor can group every key under the board an operator already recognises.
+	Category string `json:"category,omitempty"`
+	// Example is one concrete sentence showing what turning the permission on lets an admin do.
+	Example string `json:"example,omitempty"`
+	// RiskBadge is the plain badge the editor renders: "standard" | "approval_required" |
+	// "owner_only". Derived from Risk + DualControl so the UI never guesses.
+	RiskBadge string `json:"riskBadge,omitempty"`
+	// Pages are the admin routes this permission unlocks (the exact console pages), so a Super
+	// Admin sees which screens they are turning on or off before they save.
+	Pages       []string `json:"pages,omitempty"`
 	DualControl bool     `json:"dualControl,omitempty"`
 	DependsOn   []string `json:"dependsOn,omitempty"`
+}
+
+// Badge resolves the plain-English risk badge for a capability.
+func (c Capability) Badge() string {
+	switch {
+	case c.Risk == RiskOwnerOnly:
+		return "owner_only"
+	case c.DualControl:
+		return "approval_required"
+	default:
+		return "standard"
+	}
 }
 
 // Delegable reports whether a grant may hand this capability to a sub admin.

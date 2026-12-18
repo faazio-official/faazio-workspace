@@ -8,6 +8,7 @@ import { useConnectivityStore } from "@/lib/connectivityStore";
 import { activeAccountSlot } from "@/lib/portal/accountSlots";
 import { logoutPortal } from "@/lib/portal/auth";
 import { noteServerSlotCleared, onAccountScopedCacheReset } from "@/lib/portal/slotEvents";
+import { notifyPortalSessionRefreshed } from "@/lib/portal/sessionEvents";
 import { notifyPortalWrite } from "./freshness";
 
 export class ApiError extends Error {
@@ -200,6 +201,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     throw new ApiError(0, "offline", "Gateway is not configured");
   }
   let res = await attempt(path, options);
+  // The proxy rotated the access token mid-request — a grant edit (401 token_stale) or a plain
+  // expiry. Tell the console so it re-reads the live session and re-renders the sidebar from the
+  // new permission set, without waiting for the next focus or a manual sign-out.
+  if (res.headers.get("x-portal-refreshed") === "1") notifyPortalSessionRefreshed();
   const method = (options.method ?? "GET").toUpperCase();
   const idempotent = method === "GET" || method === "HEAD";
   if (res.status === 503 && idempotent) {
