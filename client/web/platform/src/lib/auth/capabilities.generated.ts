@@ -90,7 +90,7 @@ export const ROLE_BASELINE = {
   "JILLA_SUB_ADMIN": [],
   "ZONAL_ADMIN": ["orders.read","customers.read","delivery.read","riders.read","sellers.read","enquiries.read","support.read","catalog.read","pricing.read","reports.read","analytics.read","geo.read","notifications.read"],
   "ZONAL_SUB_ADMIN": [],
-  "SELLER": []
+  "SELLER": [],
 } as const;
 
 export type PortalRole = keyof typeof ROLE_BASELINE;
