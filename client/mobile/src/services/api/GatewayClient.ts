@@ -3925,6 +3925,8 @@ export interface DeliveryPartnerRider {
   fullName: string;
   stateCode: string;
   hubZone: string;
+  /** 0241: the admins.district_master code resolved at registration (legacy rows may omit it). */
+  districtCode?: string;
   address?: string;
   city: string;
   pincode: string;

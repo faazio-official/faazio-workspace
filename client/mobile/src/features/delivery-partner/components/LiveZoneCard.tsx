@@ -296,7 +296,7 @@ export function LiveZoneCard({
           pitchEnabled={false}
           toolbarEnabled={false}
           showsUserLocation={false}
-          showsPointsOfInterest={false}
+          showsPointsOfInterests={false}
           showsBuildings={false}
           showsCompass={false}
           pointerEvents="none"
@@ -422,7 +422,11 @@ const styles = StyleSheet.create({
     backgroundColor: DELIVERY.surfaceAlt,
   },
   mapOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.55)',
