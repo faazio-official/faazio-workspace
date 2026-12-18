@@ -24,14 +24,21 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
 
 ### DEF-002 — Nothing in the database prevents two PAID rows for one order (concurrency)
 - Application: database (`server/supabase/migrations/0012_payments_pickup.sql`).
-- Evidence: only `payments_order_idx` and `payments_user_created_idx` exist; no unique index on
+- Evidence: only `payments_order_idx` and `payments_user_created_idx` existed; no unique index on
   `(order_id)` where `status = 'PAID'`.
 - Expected: the idempotency guarantee holds under concurrency, not only sequentially.
-- Actual: two simultaneous `payOrder` calls now pass the existence check together and both insert.
+- Actual (before this session): two simultaneous `payOrder` calls passed the existence check
+  together and both inserted.
 - Severity: **High** (money under double-tap / retry race). Dependent: all of DEF-001's list.
-- Verification: a concurrency test (two goroutines, same order) plus a migration adding a partial
-  unique index. **Not implemented yet** — see roadmap Phase 4 in
-  [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md).
+- Fix applied: migration `server/supabase/migrations/0251_payments_one_paid_per_order.sql` creates
+  `payments_one_paid_per_order_uidx` (partial unique index on `order_id` where `status='PAID'`);
+  `payOrder` catches the 23505 and answers with the receipt that committed instead of a 500.
+  The migration warns and skips the index when the database already holds duplicates (find them
+  with `select order_id, count(*) from checkout.payments where status = 'PAID' group by order_id
+  having count(*) > 1;`) — it never aborts a deploy, and it is idempotent so it can be re-run.
+- Verification: `TestPayOrderConcurrentRetryRecordsOnePayment` (two goroutines, same order; one
+  PAID row, both 201 with the same receipt id). Not run here — `FIXED_PENDING_RUNTIME`; the
+  migration itself is `UNVERIFIED` until it is applied to a database.
 
 ### DEF-003 — The E2E gate runs its gateway-backed spec against production
 - Application: CI (`e2e/`), feature: seller-application envelope probe.

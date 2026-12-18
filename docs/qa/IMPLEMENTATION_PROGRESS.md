@@ -47,9 +47,22 @@ Read this first when resuming. Update it before ending any session.
   `TestPayOrderMalformedBodyRejected`, `TestInsertPaymentPaidIsAtomic`.
 - `docs/qa/DEFECT_REGISTER.md` updated; both defects are `FIXED_PENDING_RUNTIME`.
 
+### Session 2026-02c — DEF-002 (third sequential step)
+
+- Migration `server/supabase/migrations/0251_payments_one_paid_per_order.sql` adds
+  `payments_one_paid_per_order_uidx` — a partial unique index on `checkout.payments (order_id)`
+  where `status = 'PAID'`. It warns and skips the index (never aborts a deploy) when duplicates
+  already exist, so it is safe to re-run after reconciling them.
+- `payOrder` catches the 23505 from `InsertPaymentPaid` and answers with the receipt that
+  committed instead of a 500.
+- New test `TestPayOrderConcurrentRetryRecordsOnePayment` in `payment_ledger_test.go`: two
+  concurrent POSTs, one PAID row, both 201 with the same receipt id.
+- `docs/qa/DEFECT_REGISTER.md` DEF-002 updated (`FIXED_PENDING_RUNTIME`; the migration itself is
+  `UNVERIFIED` until it is applied).
+
 ### Tests executed
 
-None. **Tests written:** 3 (one rewritten, two new) + 1 Makefile target. **Passed/failed:** unknown.
+None. **Tests written:** 4 (one rewritten, three new) + 1 Makefile target. **Passed/failed:** unknown.
 
 ### Next action (exact)
 
@@ -58,18 +71,18 @@ None. **Tests written:** 3 (one rewritten, two new) + 1 Makefile target. **Passe
    the gateway-backed envelope probe reports a skip, not a pass).
 2. In a terminal, run:
    `cd server/gateway && go build ./... && go vet ./... && go test -count=1 -run 'PayOrder|PlaceOrder|InsertPaymentPaid' ./internal/checkout/...`
-   with a migrated + seeded throwaway database. Fix any compile error before anything else.
-   (In particular: `TestInsertPaymentPaidIsAtomic` reads `payment_status` after a UPI placement —
-   if that placement already sets `PAID`, the test skips rather than passing vacuously.)
-3. Red/green check for DEF-001/DEF-004/DEF-005: revert `handler.go` + `repo.go` only, confirm
-   the three `payOrder` tests fail, restore, confirm they pass.
+   against a migrated + seeded throwaway database. The 0251 migration must be applied first or
+   `TestPayOrderConcurrentRetryRecordsOnePayment` fails on `PAID rows = 2`.
+3. Red/green check for DEF-001/DEF-004/DEF-005/DEF-002: revert `handler.go` + `repo.go` only,
+   confirm the `payOrder` tests fail, restore, confirm they pass. Then drop the index
+   (`drop index checkout.payments_one_paid_per_order_uidx;`) and confirm the concurrency test
+   fails again — that is the migration's proof.
+4. Before the 0251 migration reaches production, run the duplicate query it names:
+   `select order_id, count(*) from checkout.payments where status = 'PAID' group by order_id
+   having count(*) > 1;` — a row means the index was skipped and the duplicate needs reconciling.
 
 ### Not done (in priority order)
 
-- DEF-002: concurrency test for two simultaneous payments + a partial unique index migration
-  (**needs a duplicate pre-check against existing data**: `select order_id, count(*) from
-  checkout.payments where status='PAID' group by order_id having count(*) > 1` — a duplicate
-  would abort the migration, so it must run before the migration is applied).
 - DEF-006: two-buyer concurrency test for the last unit of stock.
 - Cross-application Food simulation (Phase 6): one Go integration test that registers the checkout
   and delivery handlers and drives customer → seller → rider → completion.

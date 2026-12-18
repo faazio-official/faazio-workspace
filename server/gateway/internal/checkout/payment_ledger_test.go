@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +121,79 @@ func TestInsertPaymentPaidIsAtomic(t *testing.T) {
 	pool.QueryRow(ctx, `select coalesce(payment_status,'') from checkout.orders where order_id=$1`, order.ID).Scan(&gateAfter)
 	if gateAfter != gate {
 		t.Fatalf("payment_status = %q after a rolled-back receipt, want %q (the gate write must be in the same tx)", gateAfter, gate)
+	}
+}
+
+
+// TestPayOrderConcurrentRetryRecordsOnePayment: two simultaneous POSTs for the same order are the
+// race the sequential check in payOrder cannot cover — both read "no receipt" and both insert.
+// payments_one_paid_per_order_uidx (0251) is the backstop: the loser's insert fails on 23505, the
+// handler answers with the receipt that committed, and exactly one PAID row survives (DEF-002).
+// Without the index this test fails with two PAID rows and 2 rows the same order.
+func TestPayOrderConcurrentRetryRecordsOnePayment(t *testing.T) {
+	h, pool, c := newCheckoutRouter(t)
+	ctx := context.Background()
+	productID, _ := pickInStockProduct(t, pool)
+
+	key := fmt.Sprintf("it-pay-race-%d", time.Now().UnixNano())
+	body := fmt.Sprintf(`{"items":[{"productId":%q,"qty":1}],"idempotencyKey":%q,"paymentMethod":"UPI","fulfillment":"PICKUP"}`, productID, key)
+	rec := callAPI(t, h, http.MethodPost, "/orders", body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("place status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var order struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &order); err != nil || order.ID == "" {
+		t.Fatalf("decode order: %v (%s)", err, rec.Body.String())
+	}
+	t.Cleanup(cleanupOrder(pool, c, order.ID, productID))
+
+	type result struct {
+		code int
+		id   string
+		body string
+	}
+	out := make(chan result, 2)
+	start := make(chan struct{})
+	for i := 0; i < 2; i++ {
+		go func() {
+			req := httptest.NewRequest(http.MethodPost, "/orders/"+order.ID+"/payments",
+				strings.NewReader(`{"method":"COD"}`))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			<-start
+			h.ServeHTTP(rr, req)
+			var p struct {
+				ID string `json:"id"`
+			}
+			_ = json.Unmarshal(rr.Body.Bytes(), &p)
+			out <- result{rr.Code, p.ID, rr.Body.String()}
+		}()
+	}
+	close(start)
+	first, second := <-out, <-out
+
+	if first.code != http.StatusCreated || second.code != http.StatusCreated {
+		t.Fatalf("concurrent payments answered %d and %d, want 201 both (%s | %s)",
+			first.code, second.code, first.body, second.body)
+	}
+	if first.id == "" || first.id != second.id {
+		t.Fatalf("concurrent payments returned receipts %q and %q, want the same one", first.id, second.id)
+	}
+
+	var paid, total int
+	pool.QueryRow(ctx, `select count(*) from checkout.payments where order_id=$1 and status='PAID'`, order.ID).Scan(&paid)
+	pool.QueryRow(ctx, `select count(*) from checkout.payments where order_id=$1`, order.ID).Scan(&total)
+	if paid != 1 {
+		t.Fatalf("PAID rows = %d after two concurrent payments, want 1 (the 0251 index is missing?)", paid)
+	}
+	if total > 2 {
+		t.Fatalf("payment rows = %d, want at most 2 (the UPI placeholder + the one PAID receipt)", total)
+	}
+	var gate string
+	pool.QueryRow(ctx, `select coalesce(payment_status,'') from checkout.orders where order_id=$1`, order.ID).Scan(&gate)
+	if gate != "PAID" {
+		t.Fatalf("payment_status = %q, want PAID", gate)
 	}
 }
