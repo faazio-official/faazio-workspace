@@ -1,10 +1,10 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, Layers, MapPin, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronRight, Layers, Plus, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
-import { ZoneBaseMap, zoneColor } from "@/components/admin/ZoneBaseMap";
+import { ZONE_PALETTE, ZoneBaseMap, zoneColor } from "@/components/admin/ZoneBaseMap";
 import { config } from "@/lib/config";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -94,6 +94,8 @@ export default function ZonesPage() {
   const [tab, setTab] = useState("overview");
   const [boundaryDraft, setBoundaryDraft] = useState("");
   const [paintOn, setPaintOn] = useState(false);
+  const [paintErase, setPaintErase] = useState(false);
+  const [hexGrid, setHexGrid] = useState(true);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [zoom, setZoom] = useState(10);
   const [draftAreaKm2, setDraftAreaKm2] = useState<number | null>(null);
@@ -104,6 +106,7 @@ export default function ZonesPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDistrict, setNewDistrict] = useState("");
+  const [newCode, setNewCode] = useState("");
   const [newClone, setNewClone] = useState("");
 
   const stateCodes = useMemo(
@@ -160,6 +163,38 @@ export default function ZonesPage() {
     [selectedId, visible],
   );
 
+  // The console reads District → Zones: every zone sits under its district, so a district-named
+  // zone (the 1:1 seed) never looks like a district row of its own.
+  const zoneGroups = useMemo(() => {
+    const byDistrict = new Map<
+      string,
+      { districtCode: string; districtName: string; stateCode: string; zones: AdminZone[] }
+    >();
+    for (const zone of visible) {
+      const name = districtName(districts, zone.districtCode) || zone.districtName;
+      const group = byDistrict.get(zone.districtCode) ?? {
+        districtCode: zone.districtCode,
+        districtName: name,
+        stateCode: zone.stateCode,
+        zones: [],
+      };
+      group.zones.push(zone);
+      byDistrict.set(zone.districtCode, group);
+    }
+    return Array.from(byDistrict.values()).sort((a, b) =>
+      a.districtName.localeCompare(b.districtName),
+    );
+  }, [districts, visible]);
+
+  // A readable zone code for the New Zone dialog: {districtCode}-Z1, -Z2 … instead of a random
+  // zn_ id, so the operator can tell sub-district zones apart at a glance. Still an input the
+  // operator can override before Create.
+  const suggestedZoneCode = useMemo(() => {
+    if (!newDistrict) return "";
+    const inDistrict = zones.filter((z) => z.districtCode === newDistrict).length;
+    return `${newDistrict}-Z${inDistrict + 1}`;
+  }, [newDistrict, zones]);
+
   useEffect(() => {
     if (!selected) {
       setBoundaryDraft("");
@@ -214,7 +249,9 @@ export default function ZonesPage() {
     };
   }, [draftCells]);
 
-  const togglePaintCell = useCallback((cell: string) => {
+  // One press on the map, or one dragged-over hex, adds or removes a single cell of the draft
+  // boundary — the textarea, the map hexes and the cell count all read this same draft.
+  const paintCell = useCallback((cell: string, add: boolean) => {
     setBoundaryDraft((prev) => {
       const current = Array.from(
         new Set(
@@ -224,9 +261,8 @@ export default function ZonesPage() {
             .filter(Boolean),
         ),
       );
-      const next = current.includes(cell)
-        ? current.filter((c) => c !== cell)
-        : [...current, cell];
+      if (add === current.includes(cell)) return prev;
+      const next = add ? [...current, cell] : current.filter((c) => c !== cell);
       return next.join("\n");
     });
   }, []);
@@ -326,22 +362,40 @@ export default function ZonesPage() {
 
       {createOpen ? (
         <SectionCard title="New Zone" description="Copy settings from an existing zone or start clean.">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="space-y-1">
               <Label htmlFor="new-zone-name">Zone name</Label>
               <Input
                 id="new-zone-name"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="North Madurai"
+                placeholder="Lalgudi North"
               />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="new-zone-code">Zone code</Label>
+              <Input
+                id="new-zone-code"
+                value={newCode}
+                onChange={(e) => setNewCode(e.target.value)}
+                placeholder={suggestedZoneCode || "Auto"}
+                className="font-mono text-[12px]"
+              />
+              {suggestedZoneCode ? (
+                <p className="text-[10px] text-muted-foreground">
+                  Suggesting {suggestedZoneCode} — leave empty to use it.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-1">
               <Label htmlFor="new-zone-district">District</Label>
               <select
                 id="new-zone-district"
                 value={newDistrict}
-                onChange={(e) => setNewDistrict(e.target.value)}
+                onChange={(e) => {
+                  setNewDistrict(e.target.value);
+                  setNewCode("");
+                }}
                 className="h-9 w-full rounded-md border border-border bg-background px-2 text-[13px]"
               >
                 <option value="">Choose a district</option>
@@ -374,17 +428,20 @@ export default function ZonesPage() {
                 onClick={() => {
                   const district = districts.find((d) => d.districtCode === newDistrict);
                   if (!district) return;
+                  const zoneCode = newCode.trim() || suggestedZoneCode;
                   void run(
                     () =>
                       createZone({
                         zoneName: newName.trim(),
                         districtCode: district.districtCode,
                         stateCode: district.stateCode,
+                        ...(zoneCode ? { zoneCode } : {}),
                         ...(newClone ? { cloneFromZoneId: newClone } : {}),
                       }),
                     "Zone created",
                   ).then(() => {
                     setNewName("");
+                    setNewCode("");
                     setNewDistrict("");
                     setNewClone("");
                     setCreateOpen(false);
@@ -423,10 +480,12 @@ export default function ZonesPage() {
                   overlay={overlay}
                   onSelect={setSelectedId}
                   onZoomChange={setZoom}
+                  hexGrid={hexGrid}
                   paintMode={paintActive}
+                  paintErase={paintErase}
                   paintResolution={selected?.resolution ?? 7}
                   draftCells={draftCells}
-                  onToggleCell={togglePaintCell}
+                  onPaintCell={paintCell}
                 />
               ) : (
                 <>
@@ -495,12 +554,64 @@ export default function ZonesPage() {
                           : "Cash Risk"}
                   </button>
                 ))}
+                <span className="mx-0.5 h-4 w-px bg-slate-700" />
+                <button
+                  type="button"
+                  aria-pressed={hexGrid}
+                  onClick={() => setHexGrid((v) => !v)}
+                  className={
+                    hexGrid
+                      ? "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-900"
+                      : "rounded-full px-2 py-0.5"
+                  }
+                  title="Draw each zone's individual H3 hexagons (Hex Grid) or only its merged outer border (Borders Only)"
+                >
+                  {hexGrid ? "Hex Grid" : "Borders Only"}
+                </button>
               </div>
-              <div className="absolute bottom-3 left-3 flex gap-3 rounded-lg border border-slate-700 bg-slate-900/85 px-3 py-1.5 text-[11px] text-slate-300">
-                <span><span className="mr-1 inline-block size-2 rounded-full bg-emerald-400" />Live</span>
-                <span><span className="mr-1 inline-block size-2 rounded-full bg-amber-400" />Soft launch</span>
-                <span><span className="mr-1 inline-block size-2 rounded-full bg-slate-400" />Draft</span>
-                <span><span className="mr-1 inline-block size-2 rounded-full bg-amber-300" />Missed demand</span>
+              <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-700 bg-slate-900/85 px-3 py-1.5 text-[11px] text-slate-300">
+                {overlay === "colors" ? (
+                  <span className="flex items-center gap-1.5">
+                    {ZONE_PALETTE.slice(0, 4).map((color) => (
+                      <span
+                        key={color}
+                        className="inline-block size-2 rounded-full"
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                    <span>Colored by zone</span>
+                  </span>
+                ) : overlay === "demand" ? (
+                  <>
+                    <span>
+                      <span className="mr-1 inline-block size-2 rounded-full bg-emerald-400" />
+                      Live orders
+                    </span>
+                    <span>
+                      <span className="mr-1 inline-block size-2 rounded-full bg-slate-500" />
+                      No demand
+                    </span>
+                    <span>
+                      <span className="mr-1 inline-block size-2 rounded-full bg-amber-300" />
+                      Missed demand
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      <span className="mr-1 inline-block size-2 rounded-full bg-emerald-400" />
+                      Live
+                    </span>
+                    <span>
+                      <span className="mr-1 inline-block size-2 rounded-full bg-amber-400" />
+                      Soft launch
+                    </span>
+                    <span>
+                      <span className="mr-1 inline-block size-2 rounded-full bg-slate-400" />
+                      Draft
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </DataShell>
@@ -714,7 +825,9 @@ export default function ZonesPage() {
                 <TabsContent value="area" className="mt-3 space-y-3">
                   <p className="text-[12px] text-muted-foreground">
                     Grid size: Standard ~5 km² · Dense ~0.7 km² (H3 Res {selected.resolution}). Zoom
-                    the map to z10+ and click hexes to add or remove cells, or paste cell IDs.
+                    the map to z10+, then click or hold-and-drag hexes to paint or erase cells
+                    (Shift + drag pans). Neighbouring zones stay faintly outlined so borders snap
+                    tight. You can also paste cell IDs.
                   </p>
                   <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
                     <span className="text-[12px]">Paint on map</span>
@@ -722,6 +835,14 @@ export default function ZonesPage() {
                       checked={paintOn}
                       onCheckedChange={setPaintOn}
                       aria-label="Paint on map switch"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+                    <span className="text-[12px]">Erase mode (drag removes hexes)</span>
+                    <Switch
+                      checked={paintErase}
+                      onCheckedChange={setPaintErase}
+                      aria-label="Erase mode switch"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -962,32 +1083,99 @@ export default function ZonesPage() {
         </div>
       </div>
 
-      <SectionCard title="Zones" description="Click a zone to inspect it" bodyClassName="p-0">
+      <SectionCard
+        title="District → Zones"
+        description="Each district, then the zones inside it — click a zone to inspect it"
+        bodyClassName="p-0"
+      >
         <DataShell loading={loading} error={error} isEmpty={visible.length === 0} empty={
           <EmptyState title="No zones" description="Create a zone for a district to begin." />
         }>
           <div className="divide-y divide-border">
-            {visible.map((zone) => (
-              <button
-                key={zone.zoneId}
-                type="button"
-                onClick={() => setSelectedId(zone.zoneId)}
-                className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40"
-              >
-                <MapPin className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{zone.zoneName}</span>
-                  <span className="num block truncate text-[11px] text-muted-foreground">
-                    {zone.zoneCode} · {districtName(districts, zone.districtCode)} · {zone.stateCode}
-                  </span>
-                </span>
-                <span className="num text-[12px] text-muted-foreground">
-                  {formatNumber(zone.freeRiders)} free · {formatNumber(zone.liveOrders)} orders
-                </span>
-                <StatusPill status={zone.status} />
-                <span className="num text-[11px] text-muted-foreground">v{zone.boundaryVersion}</span>
-              </button>
-            ))}
+            {zoneGroups.map((group) => {
+              const totalCells = group.zones.reduce((sum, z) => sum + z.h3CellCount, 0);
+              return (
+                <details key={group.districtCode} className="group" open>
+                  <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 transition-colors hover:bg-muted/30">
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium">
+                        {group.districtName}{" "}
+                        <span className="text-muted-foreground">({group.stateCode})</span>
+                      </span>
+                    </span>
+                    <span className="num rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                      {group.zones.length} zone{group.zones.length === 1 ? "" : "s"}
+                    </span>
+                    <span className="num text-[11px] text-muted-foreground">
+                      {formatNumber(totalCells)} hexes
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setNewDistrict(group.districtCode);
+                        setNewCode("");
+                        setCreateOpen(true);
+                      }}
+                    >
+                      <Plus className="mr-1 size-3" /> Add Zone
+                    </Button>
+                  </summary>
+                  <div className="divide-y divide-border border-t border-border">
+                    {group.zones.map((zone) => {
+                      // The 1:1 district seed: a zone named exactly like its district with no
+                      // painted cells. Tagged so the operator sees it still needs splitting or
+                      // painting into real sub-district zones.
+                      const shell =
+                        zone.h3CellCount === 0 && zone.zoneName.trim() === group.districtName.trim();
+                      return (
+                        <button
+                          key={zone.zoneId}
+                          type="button"
+                          onClick={() => setSelectedId(zone.zoneId)}
+                          className="flex w-full flex-wrap items-center gap-3 py-3 pl-9 pr-4 text-left transition-colors hover:bg-muted/40"
+                        >
+                          <span
+                            aria-hidden
+                            className="inline-block size-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: zoneColor(zone.zoneId, zone.zoneCode) }}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className={
+                                  shell
+                                    ? "block truncate text-[13px] font-medium text-muted-foreground"
+                                    : "block truncate text-[13px] font-medium"
+                                }
+                              >
+                                {zone.zoneName}
+                              </span>
+                              {shell ? (
+                                <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] uppercase tracking-[0.04em] text-muted-foreground">
+                                  Unpainted shell
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="num block truncate text-[11px] text-muted-foreground">
+                              {zone.zoneCode} · {formatNumber(zone.h3CellCount)} hex
+                            </span>
+                          </span>
+                          <span className="num text-[12px] text-muted-foreground">
+                            {formatNumber(zone.freeRiders)} free · {formatNumber(zone.liveOrders)}{" "}
+                            orders
+                          </span>
+                          <StatusPill status={zone.status} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </details>
+              );
+            })}
           </div>
         </DataShell>
       </SectionCard>

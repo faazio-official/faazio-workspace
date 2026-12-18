@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"sort"
@@ -876,7 +877,7 @@ func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int,
 		}
 		z.H3Cells = r.loadZoneCells(ctx, z.ZoneID, nil)
 		if len(z.H3Cells) == 0 {
-			z.H3Cells = r.loadZoneArray(ctx, z.ZoneID)
+			z.H3Cells = r.legacyZoneArray(ctx, z.ZoneID)
 		}
 		mp := geo.ZoneBoundaryMultiPolygon(z.H3Cells)
 		if len(bbox) == 4 && !zoneIntersectsBBox(&z, mp, bbox) {
@@ -906,6 +907,21 @@ func (r *Repo) loadZoneArray(ctx context.Context, zoneID string) []string {
 	return cells
 }
 
+// legacyZoneArray reads the pre-0246 h3_cells array on delivery.zones, which is the fallback for a
+// zone whose delivery.zone_h3_cells rows are missing. It logs when the array still carries cells
+// while the cell table has none, so dual-source drift is visible instead of silently papered over.
+//
+// TODO(0247): once delivery.zone_h3_cells is confirmed authoritative in every environment (and
+// UpdateZoneBoundary stops dual-writing the array), drop this fallback.
+func (r *Repo) legacyZoneArray(ctx context.Context, zoneID string) []string {
+	cells := r.loadZoneArray(ctx, zoneID)
+	if len(cells) > 0 {
+		slog.Warn("delivery: zone has legacy h3_cells but no delivery.zone_h3_cells rows",
+			"zoneId", zoneID, "legacyCells", len(cells))
+	}
+	return cells
+}
+
 func (r *Repo) AdminZoneByID(ctx context.Context, zoneID string) (AdminZone, error) {
 	if err := r.ready(); err != nil {
 		return AdminZone{}, err
@@ -925,7 +941,7 @@ func (r *Repo) AdminZoneByID(ctx context.Context, zoneID string) (AdminZone, err
 	}
 	z.H3Cells = r.loadZoneCells(ctx, z.ZoneID, nil)
 	if len(z.H3Cells) == 0 {
-		z.H3Cells = r.loadZoneArray(ctx, z.ZoneID)
+		z.H3Cells = r.legacyZoneArray(ctx, z.ZoneID)
 	}
 	z.H3CellCount = len(z.H3Cells)
 	applyZoneGeometry(&z)
