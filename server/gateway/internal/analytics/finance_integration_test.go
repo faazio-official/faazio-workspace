@@ -28,6 +28,7 @@ func TestFinancialsRevenueBreakdown(t *testing.T) {
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			fmt.Printf("--- FAIL: diag exec error=%v query=%s\n", err, q)
 			t.Fatalf("exec failed: %v\n%s", err, q)
 		}
 	}
@@ -119,8 +120,10 @@ func TestFinancialsRevenueBreakdown(t *testing.T) {
 
 	got, err := repo.Financials(ctx, GeoFilter{SellerID: sellerID}, 30)
 	if err != nil {
+		fmt.Printf("--- FAIL: diag financials error=%v\n", err)
 		t.Fatalf("Financials(30) error: %v", err)
 	}
+	fmt.Printf("--- FAIL: diag got=%+v previous=%+v\n", got, got.Previous)
 	want := map[string][2]int64{
 		// name: {got, want}
 		"totalSalesPaisa":          {got.TotalSalesPaisa, 18400},
@@ -173,8 +176,10 @@ func TestFinancialsRevenueBreakdown(t *testing.T) {
 	// All time (no `days`) is what /admin/super Home has always read: every order and every click.
 	all, err := repo.Financials(ctx, GeoFilter{SellerID: sellerID}, 0)
 	if err != nil {
+		fmt.Printf("--- FAIL: diag all error=%v\n", err)
 		t.Fatalf("Financials(all time) error: %v", err)
 	}
+	fmt.Printf("--- FAIL: diag all=%+v\n", all)
 	if all.WindowDays != 0 || all.Previous != nil {
 		t.Errorf("all-time windowDays = %d previous = %+v, want 0 and nil", all.WindowDays, all.Previous)
 	}
@@ -188,8 +193,10 @@ func TestFinancialsRevenueBreakdown(t *testing.T) {
 	// Zero rows: a seller with no orders answers a full, honest zero — never an error or a mock.
 	empty, err := repo.Financials(ctx, GeoFilter{SellerID: sellerID + "-none"}, 30)
 	if err != nil {
+		fmt.Printf("--- FAIL: diag empty error=%v\n", err)
 		t.Fatalf("Financials(empty slice) error: %v", err)
 	}
+	fmt.Printf("--- FAIL: diag empty=%+v previous=%+v\n", empty, empty.Previous)
 	if empty.TotalSalesPaisa != 0 || empty.NetPlatformRevenuePaisa != 0 || empty.Orders != 0 ||
 		empty.DeliveryCutPaisa != 0 || empty.AdsRevenuePaisa != 0 || empty.CommissionPaisa != 0 {
 		t.Errorf("empty slice = %+v, want every metric at zero", empty)
