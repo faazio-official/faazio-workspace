@@ -588,7 +588,7 @@ function CredentialsPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search shop, owner, phone, or email…"
-            className="h-8 min-w-0 flex-1 text-[12px] sm:max-w-xs"
+            className="h-[36px] min-w-0 flex-1 text-[12px] sm:max-w-xs"
             aria-label="Search shop, owner, phone or email"
           />
           <div className="flex items-center gap-1.5">
@@ -606,7 +606,7 @@ function CredentialsPage() {
               <Button
                 size="sm"
                 variant="outline"
-                className="ml-auto h-8 gap-1.5"
+                className="ml-auto h-[36px] gap-1.5"
                 aria-expanded={filtersOpen}
               >
                 Filter
@@ -620,7 +620,7 @@ function CredentialsPage() {
               <div className="space-y-1.5">
                 <Label className="text-[12px]">State</Label>
                 <Select value={stateFilter} onValueChange={setStateFilter}>
-                  <SelectTrigger className="h-8 text-[12px]">
+                  <SelectTrigger className="h-[36px] text-[12px]">
                     <SelectValue placeholder="All states" />
                   </SelectTrigger>
                   <SelectContent>
@@ -636,7 +636,7 @@ function CredentialsPage() {
               <div className="space-y-1.5">
                 <Label className="text-[12px]">District</Label>
                 <Select value={districtFilter} onValueChange={setDistrictFilter}>
-                  <SelectTrigger className="h-8 text-[12px]">
+                  <SelectTrigger className="h-[36px] text-[12px]">
                     <SelectValue placeholder="All districts" />
                   </SelectTrigger>
                   <SelectContent>
@@ -725,7 +725,7 @@ function CredentialsPage() {
                         {sellerId ? (
                           <Link
                             href={`/admin/super/sellers/${sellerId}`}
-                            className="max-w-[180px] truncate text-primary hover:underline"
+                            className="inline-flex min-h-[36px] max-w-[180px] items-center truncate text-primary hover:underline"
                           >
                             {login?.shopName || gap?.shopName || gap?.ownerName || "—"}
                           </Link>

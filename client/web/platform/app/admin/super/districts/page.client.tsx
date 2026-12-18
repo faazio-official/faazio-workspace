@@ -284,12 +284,12 @@ export function DistrictCoveragePage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search code, name or state..."
-            className="h-8 w-64 text-[12px]"
+            className="h-[36px] w-64 text-[12px]"
             aria-label="Search districts"
           />
           <div className="w-48">
             <Select value={stateFilter} onValueChange={setStateFilter}>
-              <SelectTrigger className="h-8 text-[12px]">
+              <SelectTrigger className="h-[36px] text-[12px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

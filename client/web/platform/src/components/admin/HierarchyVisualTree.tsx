@@ -133,7 +133,7 @@ export function HierarchyVisualTree({
                     <button
                       type="button"
                       onClick={() => onAdd(node.role!)}
-                      className="flex items-center justify-center gap-1 rounded-lg border border-dashed border-border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary"
+                      className="flex h-[36px] items-center justify-center gap-1 rounded-lg border border-dashed border-border px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary"
                     >
                       <Plus className="size-3" /> Add
                     </button>
@@ -154,7 +154,7 @@ export function HierarchyVisualTree({
               type="button"
               onClick={() => onAssign?.(u.code)}
               title={`Assign an admin for ${u.name}`}
-              className="num rounded-md border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning transition-colors hover:bg-warning/20"
+              className="num inline-flex h-[36px] items-center rounded-md border border-warning/40 bg-warning/10 px-2 text-[11px] font-medium text-warning transition-colors hover:bg-warning/20"
             >
               + Assign {u.code}
             </button>
