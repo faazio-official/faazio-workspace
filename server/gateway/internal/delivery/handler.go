@@ -953,25 +953,33 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	docs, err := h.repo.documents(r.Context(), rider.RiderID)
+	detail, found, err := h.repo.Detail(r.Context(), rider.RiderID)
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	bank, err := h.repo.bank(r.Context(), rider.RiderID)
-	if err != nil {
-		h.writeErr(w, err)
+	if !found {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "no rider application for this phone")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, riderSelf{Rider: rider, Documents: docs, BankAccount: bank})
+	httpx.JSON(w, http.StatusOK, riderSelf{
+		Rider:            detail.Rider,
+		Documents:        detail.Documents,
+		BankAccount:      detail.BankAccount,
+		DlNumberMasked:   detail.DlNumberMasked,
+		RcNumberMasked:   detail.RcNumberMasked,
+	})
 }
 
-// riderSelf is the GET /delivery/me projection: the rider row plus their own KYC set and payout
-// account (the same shape the admin detail carries, minus the admin-only duplicate-face match).
+// riderSelf is the GET /delivery/me projection: the rider row plus their own KYC set, payout
+// account and masked credential tails (the same shape the admin detail carries, minus the
+// admin-only duplicate-face match).
 type riderSelf struct {
 	Rider
-	Documents   []Document   `json:"documents"`
-	BankAccount *BankAccount `json:"bankAccount,omitempty"`
+	Documents      []Document   `json:"documents"`
+	BankAccount    *BankAccount `json:"bankAccount,omitempty"`
+	DlNumberMasked string       `json:"dlNumberMasked,omitempty"`
+	RcNumberMasked string       `json:"rcNumberMasked,omitempty"`
 }
 
 type updateMeRequest struct {

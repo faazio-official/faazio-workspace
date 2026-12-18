@@ -263,9 +263,11 @@ func TestRequestChangesThenResubmit(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		insert into delivery.delivery_boys
 		  (rider_id, user_id, phone, full_name, email, state_code, hub_zone, city, pincode,
-		   emergency_contact, vehicle_type, max_capacity, status)
+		   emergency_contact, vehicle_type, max_capacity, status, dl_number_masked,
+		   rc_number_masked)
 		values ($1,'user-0249',$2,'Asha Rao','asha.0249@example.in','TN','TTC','Tiruchirappalli',
-		        '620001','9876543210','BICYCLE',2,'PENDING_REVIEW')`, riderID, phone); err != nil {
+		        '620001','9876543210','BICYCLE',2,'PENDING_REVIEW','••••1234','••••5678')`,
+		riderID, phone); err != nil {
 		t.Fatalf("seed rider: %v", err)
 	}
 	for _, docType := range []string{"AADHAAR", "AADHAAR_BACK", "PAN", "PAN_BACK", "SELFIE"} {
@@ -367,6 +369,11 @@ func TestRequestChangesThenResubmit(t *testing.T) {
 	}
 	if _, ok := self["documents"]; !ok {
 		t.Fatalf("delivery/me carries no documents: %v", self)
+	}
+	// The masked credential tails come along so the form can say what is on file; the raw numbers
+	// and their hashes never leave the database.
+	if self["dlNumberMasked"] != "••••1234" || self["rcNumberMasked"] != "••••5678" {
+		t.Fatalf("delivery/me masked tails = %v / %v", self["dlNumberMasked"], self["rcNumberMasked"])
 	}
 	if _, leaked := self["dlNumberHash"]; leaked {
 		t.Fatalf("delivery/me leaked a credential hash: %v", self)
