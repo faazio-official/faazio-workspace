@@ -14,6 +14,7 @@ the tree: a change that alters behaviour, a test or a CI gate must update the do
 | [QA_EXECUTION_GUIDE.md](QA_EXECUTION_GUIDE.md) | How to run each gate locally and in CI, and the safe-environment rules |
 | [KNOWN_TEST_LIMITATIONS.md](KNOWN_TEST_LIMITATIONS.md) | What CI cannot run today and what is blocked on external configuration |
 | [IMPLEMENTATION_PROGRESS.md](IMPLEMENTATION_PROGRESS.md) | Persistent progress journal: done, verified-by-reading, next |
+| [QA_VERIFICATION_EVIDENCE.md](QA_VERIFICATION_EVIDENCE.md) | Consolidated runtime-evidence log: executed tests, asserted persisted outcomes, commands and open gaps |
 
 ## Status vocabulary (fixed, used by every document)
 
