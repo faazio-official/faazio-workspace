@@ -15,6 +15,7 @@ import type {
   Map as MaplibreMap,
   MapLayerMouseEvent,
   MapMouseEvent,
+  Marker,
   StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -40,6 +41,40 @@ const HEX_HOVER = "#64748b";
 export const PAINT_MIN_ZOOM = 10;
 /** Individual H3 hexagons are drawn once the map shows zone polygons (z9+). */
 export const HEX_MIN_ZOOM = 9;
+
+/** Basemap chooser: the navy vector style, a light street variant, or Esri satellite tiles. */
+export type BasemapMode = "dark" | "street" | "satellite";
+
+/** Esri World Imagery raster tiles (public, no key): the Satellite basemap's tile source. */
+const SATELLITE_TILE_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+
+/**
+ * Per-basemap colours for the vector base layers. Dark is the console's original navy; Street
+ * is a light palette over the same R2 PMTiles layers; Satellite hides the vector base layers
+ * under the Esri raster (the zone overlays stay on top of it).
+ */
+const BASEMAP_PALETTE: Record<
+  "dark" | "street",
+  { bg: string; land: string; water: string; road: string; boundary: string; place: string }
+> = {
+  dark: {
+    bg: MAP_BG,
+    land: LAND_FILL,
+    water: WATER_FILL,
+    road: ROAD_LINE,
+    boundary: BOUNDARY_LINE,
+    place: PLACE_DOT,
+  },
+  street: {
+    bg: "#e2e8f0",
+    land: "#f1f5f9",
+    water: "#bae6fd",
+    road: "#ffffff",
+    boundary: "#94a3b8",
+    place: "#475569",
+  },
+};
 
 /**
  * One colour per zone, so adjacent zones never share a border colour and every outline reads as
@@ -280,6 +315,17 @@ interface HoverInfo {
   color: string;
 }
 
+/**
+ * One state / district name label: an HTML marker anchored on the group's centroid. No glyph
+ * PBFs are served by the basemap, so a MapLibre symbol layer could not render text; DOM markers
+ * avoid the glyph dependency and keep pointer-events off so clicks reach the zones beneath.
+ */
+interface MapLabel {
+  kind: "state" | "district";
+  el: HTMLDivElement;
+  marker: Marker;
+}
+
 interface ZoneBaseMapProps {
   pmtilesUrl: string;
   boundaryGeojsonUrl?: string;
@@ -314,6 +360,11 @@ interface ZoneBaseMapProps {
   draftCells?: string[];
   /** One press (or one dragged-over cell): `add` true adds it to the draft, false removes it. */
   onPaintCell?: (cell: string, add: boolean) => void;
+  /**
+   * Basemap chosen by the console: "dark" (default navy vector), "street" (light vector) or
+   * "satellite" (Esri World Imagery raster). Swapped in place — the map style is never rebuilt.
+   */
+  basemap?: BasemapMode;
 }
 
 export function ZoneBaseMap({
@@ -331,6 +382,7 @@ export function ZoneBaseMap({
   paintResolution = 7,
   draftCells,
   onPaintCell,
+  basemap = "dark",
 }: ZoneBaseMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MaplibreMap | null>(null);
@@ -358,6 +410,12 @@ export function ZoneBaseMap({
   const hoverIdRef = useRef<string | null>(null);
   const syncPaintRef = useRef<() => void>(() => {});
   const applyPaintRef = useRef<() => void>(() => {});
+  const basemapRef = useRef<BasemapMode>(basemap);
+  basemapRef.current = basemap;
+  const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
+  const labelsRef = useRef<MapLabel[]>([]);
+  const syncLabelsRef = useRef<() => void>(() => {});
+  const applyBasemapRef = useRef<(mode: BasemapMode) => void>(() => {});
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState<string>("");
   const [boundaryWarning, setBoundaryWarning] = useState<string | null>(null);
@@ -385,6 +443,7 @@ export function ZoneBaseMap({
         ]);
         if (cancelled || !containerRef.current) return;
         h3Ref.current = h3;
+        maplibreRef.current = maplibre;
 
         // MapLibre's default worker URL resolves next to its bundled chunk, which Next never serves
         // (the request gets the HTML 404 page). Point it at the copy in public/maplibre/ instead.
@@ -417,6 +476,14 @@ export function ZoneBaseMap({
 
         const layers: NonNullable<StyleSpecification["layers"]> = [
           { id: "bg", type: "background", paint: { "background-color": MAP_BG } },
+          // Satellite raster sits directly above the background, below every vector base layer
+          // and below the zone overlays. Hidden until the operator picks Satellite.
+          {
+            id: "basemap-satellite",
+            type: "raster",
+            source: "satellite",
+            layout: { visibility: "none" },
+          },
         ];
         const landLayer = vectorLayers.has("earth") ? "earth" : vectorLayers.has("land") ? "land" : "";
         if (landLayer) {
@@ -478,6 +545,13 @@ export function ZoneBaseMap({
                 type: "vector",
                 url: `pmtiles://${pmtilesUrl}`,
                 attribution: "PMTiles · OpenStreetMap",
+              },
+              satellite: {
+                type: "raster",
+                tiles: [SATELLITE_TILE_URL],
+                tileSize: 256,
+                maxzoom: 19,
+                attribution: "Tiles © Esri",
               },
             },
             layers,
@@ -626,6 +700,93 @@ export function ZoneBaseMap({
         };
         applyPaintRef.current = applyZonePaint;
 
+        // State labels read at country overview (z ≤ 9), district labels once the map is
+        // close enough to read districts (z ≥ 6). Both step aside while painting hexes.
+        const syncLabels = () => {
+          const current = mapRef.current;
+          if (cancelled || !current) return;
+          const z = current.getZoom();
+          const dark = basemapRef.current !== "street";
+          const showState = z <= 9;
+          const showDistrict = z >= 6 && !paintModeRef.current;
+          for (const label of labelsRef.current) {
+            const show = label.kind === "state" ? showState : showDistrict;
+            label.el.style.display = show ? "block" : "none";
+            label.el.style.color = dark ? "#e2e8f0" : "#0f172a";
+            label.el.style.textShadow = dark
+              ? "0 1px 3px rgba(2, 6, 23, 0.95), 0 0 1px rgba(2, 6, 23, 0.95)"
+              : "0 1px 2px rgba(255, 255, 255, 0.95), 0 0 1px rgba(255, 255, 255, 0.95)";
+          }
+        };
+        syncLabelsRef.current = syncLabels;
+
+        // Basemap swap without setStyle: repaint the existing vector layers in place, or
+        // hide them and show the Esri raster layer. Every zone / hex / hotspot layer and its
+        // click + paint handlers stay attached.
+        const applyBasemap = (mode: BasemapMode) => {
+          const current = mapRef.current;
+          if (cancelled || !current || !current.getStyle()) return;
+          const satellite = mode === "satellite";
+          const palette = BASEMAP_PALETTE[mode === "street" ? "street" : "dark"];
+          const setVis = (id: string, visible: boolean) => {
+            if (current.getLayer(id)) {
+              current.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+            }
+          };
+          if (current.getLayer("basemap-satellite")) {
+            current.setLayoutProperty(
+              "basemap-satellite",
+              "visibility",
+              satellite ? "visible" : "none",
+            );
+          }
+          if (!satellite) {
+            if (current.getLayer("bg")) {
+              current.setPaintProperty("bg", "background-color", palette.bg);
+            }
+            if (current.getLayer("land")) {
+              current.setPaintProperty("land", "fill-color", palette.land);
+            }
+            if (current.getLayer("water")) {
+              current.setPaintProperty("water", "fill-color", palette.water);
+            }
+            if (current.getLayer("roads")) {
+              current.setPaintProperty("roads", "line-color", palette.road);
+              current.setPaintProperty("roads", "line-width", mode === "street" ? 1.1 : 0.6);
+            }
+            if (current.getLayer("boundaries")) {
+              current.setPaintProperty("boundaries", "line-color", palette.boundary);
+              current.setPaintProperty("boundaries", "line-opacity", 1);
+            }
+            if (current.getLayer("places")) {
+              current.setPaintProperty("places", "circle-color", palette.place);
+              current.setPaintProperty("places", "circle-opacity", mode === "street" ? 0.85 : 0.7);
+            }
+            if (current.getLayer("india-boundary")) {
+              current.setPaintProperty(
+                "india-boundary",
+                "line-color",
+                mode === "street" ? "#64748b" : "#e2e8f0",
+              );
+            }
+          } else {
+            if (current.getLayer("boundaries")) {
+              current.setPaintProperty("boundaries", "line-color", "#e2e8f0");
+              current.setPaintProperty("boundaries", "line-opacity", 0.35);
+            }
+            if (current.getLayer("india-boundary")) {
+              current.setPaintProperty("india-boundary", "line-color", "#e2e8f0");
+            }
+          }
+          // bg stays visible as the fallback colour behind the (opaque) satellite raster.
+          setVis("land", !satellite);
+          setVis("water", !satellite);
+          setVis("roads", !satellite);
+          setVis("places", !satellite);
+          syncLabels();
+        };
+        applyBasemapRef.current = applyBasemap;
+
         instance.on("load", () => {
           if (cancelled) return;
           instance.addSource("zones", { type: "geojson", data: EMPTY_FC });
@@ -741,6 +902,7 @@ export function ZoneBaseMap({
 
           applyZonePaint();
           syncPaint();
+          applyBasemap(basemapRef.current);
           layersReady = true;
 
           if (!metadataFailed && !fatalError) setStatus("ready");
@@ -782,6 +944,7 @@ export function ZoneBaseMap({
             }
           }
           syncPaint();
+          syncLabels();
         });
 
         const paintCellAt = (e: MapMouseEvent): string | null => {
@@ -920,9 +1083,11 @@ export function ZoneBaseMap({
 
         instance.on("error", (e) => {
           const detail = e.error?.message?.toLowerCase() ?? "";
-          // Sprite/glyph lookups are cosmetic; a failed basemap tile or range read is fatal.
+          // A failed satellite raster tile leaves the vector basemap readable; a failed vector
+          // sprite/glyph lookup is cosmetic; a failed pmtiles tile or range read is fatal.
+          const satelliteTile = /arcgisonline|world_imagery/.test(detail);
           const cosmetic =
-            /sprite|glyph|image/.test(detail) && !/pmtiles|tile|range/.test(detail);
+            satelliteTile || (/sprite|glyph|image/.test(detail) && !/pmtiles|tile|range/.test(detail));
           const fatal =
             !cosmetic &&
             /pmtiles|tile|range|ajax|network|fetch|cors|blocked|40[34]|41[36]|206/.test(detail);
@@ -947,8 +1112,13 @@ export function ZoneBaseMap({
       cancelled = true;
       syncPaintRef.current = () => {};
       applyPaintRef.current = () => {};
+      syncLabelsRef.current = () => {};
+      applyBasemapRef.current = () => {};
       releaseDrag?.();
+      for (const label of labelsRef.current) label.marker.remove();
+      labelsRef.current = [];
       h3Ref.current = null;
+      maplibreRef.current = null;
       map?.remove();
       mapRef.current = null;
     };
@@ -971,6 +1141,99 @@ export function ZoneBaseMap({
     const source = map.getSource("hotspots") as GeoJSONSource | undefined;
     if (source) source.setData(hotspotFeatureCollection(hotspots));
   }, [hotspots, status]);
+
+  // State and district name labels as DOM markers anchored on each group's centroid: no glyph
+  // PBFs are needed, and `pointer-events: none` lets clicks fall through to the zones below.
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibre = maplibreRef.current;
+    if (!map || !maplibre || status !== "ready") return;
+
+    for (const label of labelsRef.current) label.marker.remove();
+    labelsRef.current = [];
+
+    type Group = { text: string; lat: number; lng: number; count: number };
+    const states = new Map<string, Group>();
+    const districts = new Map<string, Group>();
+    const add = (groups: Map<string, Group>, key: string, text: string, lat: number, lng: number) => {
+      if (!key || !text) return;
+      const current = groups.get(key);
+      if (current) {
+        current.lat += lat;
+        current.lng += lng;
+        current.count += 1;
+      } else {
+        groups.set(key, { text, lat, lng, count: 1 });
+      }
+    };
+    for (const zone of zones) {
+      const lat = zone.centroidLat;
+      const lng = zone.centroidLng;
+      if (typeof lat !== "number" || typeof lng !== "number") continue;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      add(states, zone.stateCode || zone.stateName, zone.stateName || zone.stateCode, lat, lng);
+      add(
+        districts,
+        `${zone.stateCode}|${zone.districtCode}`,
+        zone.districtName || zone.districtCode,
+        lat,
+        lng,
+      );
+    }
+
+    const makeLabel = (kind: "state" | "district", text: string): HTMLDivElement => {
+      const el = document.createElement("div");
+      el.textContent = text;
+      el.style.pointerEvents = "none";
+      el.style.userSelect = "none";
+      el.style.whiteSpace = "nowrap";
+      el.style.fontFamily = "inherit";
+      el.style.zIndex = kind === "state" ? "1" : "2";
+      if (kind === "state") {
+        el.style.fontSize = "11px";
+        el.style.fontWeight = "700";
+        el.style.letterSpacing = "0.14em";
+        el.style.textTransform = "uppercase";
+      } else {
+        el.style.fontSize = "10px";
+        el.style.fontWeight = "600";
+        el.style.letterSpacing = "0.02em";
+      }
+      return el;
+    };
+
+    for (const [groups, kind] of [
+      [states, "state"],
+      [districts, "district"],
+    ] as const) {
+      for (const group of groups.values()) {
+        const el = makeLabel(kind, group.text);
+        const marker = new maplibre.Marker({ element: el, anchor: "center" })
+          .setLngLat([group.lng / group.count, group.lat / group.count])
+          .addTo(map);
+        labelsRef.current.push({ kind, el, marker });
+      }
+    }
+    syncLabelsRef.current();
+
+    return () => {
+      for (const label of labelsRef.current) label.marker.remove();
+      labelsRef.current = [];
+    };
+  }, [zones, status]);
+
+  // Basemap swaps repaint the existing vector layers or show the Esri raster underneath the
+  // zone overlays — the map style is never rebuilt, so zones, hexes and paint handlers stay.
+  useEffect(() => {
+    if (status !== "ready") return;
+    applyBasemapRef.current(basemap);
+  }, [basemap, status]);
+
+  // District labels step aside while the operator paints hexes so the draft cells own the view.
+  useEffect(() => {
+    if (status !== "ready") return;
+    syncLabelsRef.current();
+  }, [paintMode, status]);
 
   // Selection, overlay mode, hover highlight, hex-grid toggle and paint mode all flow into the
   // already-built layers through the same paint sync, so nothing rebuilds the map.

@@ -4391,3 +4391,22 @@ RLS/gateway-only: no client grants. Admin CRUD and paint/split/merge/rollback ru
 vector basemap from `NEXT_PUBLIC_INDIA_PMTILES_URL` (Cloudflare R2 `.pmtiles`, MapLibre GL) and falls
 back to the built-in grid when unset; `NEXT_PUBLIC_INDIA_BOUNDARY_GEOJSON_URL` optionally overlays
 the official India boundary. No Google Maps or Google Geocoding calls are made.
+
+
+## Analytics revenue indexes (`0253_analytics_revenue_indexes.sql`)
+
+**Authority:** `server/supabase/migrations/0253_analytics_revenue_indexes.sql`,
+`server/gateway/internal/analytics/finance.go`, `docs/architecture/revenue-forensics.md` §3.
+
+No table or column is added — three indexes only, so the windowed money board stays a range scan
+instead of a table scan (`create index if not exists`, additive and re-runnable). `0251`/`0252` are
+taken by the payments one-paid-per-order fix, so this lands as `0253`.
+
+| Index | Table (columns) | Covers |
+|---|---|---|
+| `orders_status_placed_idx` | `checkout.orders (status, placed_at desc)` | the status-filtered GMV / revenue windows (`PaidOrderFilter` + `placed_at >= …`) |
+| `stores_district_idx` | `directory.stores (district_code) where district_code is not null` | the geo slice predicate (`GeoFilter.where`, `finance.go`) — the same partial index `0188` already created, re-declared under the same name so a database that skipped `0188` still gets it |
+| `sales_deductions_created_idx` | `ads.sales_deductions (created_at desc)` | the date-windowed platform ads revenue (`Σ amount_paisa` for the window, `0208`) |
+
+The windows floor on **IST midnight** (`analytics.istDay`, `time.FixedZone("Asia/Kolkata")`), the same
+day the daily series buckets on — the earlier UTC floor put day 0 on the wrong side of an IST bucket.

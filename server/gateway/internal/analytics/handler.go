@@ -112,9 +112,28 @@ func (h *Handler) ranks(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, ranks)
 }
 
-// financials serves GET /admin/analytics/financials — the executive money board.
+// parseWindowDays reads the optional `days` window for the money board. An omitted, zero or
+// unparseable value is the all-time slice the Home board has always read (backward compatible);
+// a positive value is clamped to MaxDays so a typo can never scan the whole ledger by accident.
+func parseWindowDays(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days <= 0 {
+		return 0
+	}
+	if days > MaxDays {
+		return MaxDays
+	}
+	return days
+}
+
+// financials serves GET /admin/analytics/financials?days= — the executive money board, with the
+// separated platform revenue breakdown. No `days` is the all-time slice.
 func (h *Handler) financials(w http.ResponseWriter, r *http.Request) {
-	out, err := h.repo.Financials(r.Context(), geoFilter(r))
+	out, err := h.repo.Financials(r.Context(), geoFilter(r), parseWindowDays(r.URL.Query().Get("days")))
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
 		return
