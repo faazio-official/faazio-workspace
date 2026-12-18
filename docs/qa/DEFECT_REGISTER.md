@@ -30,15 +30,19 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
 - Actual (before this session): two simultaneous `payOrder` calls passed the existence check
   together and both inserted.
 - Severity: **High** (money under double-tap / retry race). Dependent: all of DEF-001's list.
-- Fix applied: migration `server/supabase/migrations/0251_payments_one_paid_per_order.sql` creates
-  `payments_one_paid_per_order_uidx` (partial unique index on `order_id` where `status='PAID'`);
-  `payOrder` catches the 23505 and answers with the receipt that committed instead of a 500.
-  The migration warns and skips the index when the database already holds duplicates (find them
-  with `select order_id, count(*) from checkout.payments where status = 'PAID' group by order_id
-  having count(*) > 1;`) — it never aborts a deploy, and it is idempotent so it can be re-run.
+- Fix applied: migration `0251_payments_one_paid_per_order.sql` first created a unique index on
+  `(order_id)` where `status='PAID'`; CI then failed `TestPayOrderCODCreatesReceiptAndInvalidatesCache`
+  because `PlaceOrder` already records a **PAID row for a UPI order at placement** (only the order
+  gate reads `PENDING_PAYMENT`), so a switch-to-COD legitimately writes a second PAID row with
+  method COD. `0252_payments_one_paid_per_method.sql` therefore drops 0251's index and creates
+  `payments_one_paid_per_method_uidx` on `(order_id, method) where status='PAID'`; `payOrder`
+  looks the existing receipt up by (order, method) and answers with the row that committed on a
+  23505 instead of a 500. Both migrations warn and skip their index when the database already
+  holds duplicates (`select order_id, method, count(*) from checkout.payments where status='PAID'
+  group by order_id, method having count(*) > 1;`) — they never abort a deploy and are idempotent.
 - Verification: `TestPayOrderConcurrentRetryRecordsOnePayment` (two goroutines, same order; one
-  PAID row, both 201 with the same receipt id). Not run here — `FIXED_PENDING_RUNTIME`; the
-  migration itself is `UNVERIFIED` until it is applied to a database.
+  PAID COD row, both 201 with the same receipt id). `FIXED_PENDING_RUNTIME`; the migrations are
+  `UNVERIFIED` on any real database.
 
 ### DEF-003 — The E2E gate runs its gateway-backed spec against production
 - Application: CI (`e2e/`), feature: seller-application envelope probe.
@@ -77,14 +81,23 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
 - Verification: `TestInsertPaymentPaidIsAtomic` (a duplicate payment id fails the insert and the
   gate must stay unchanged). Not run here — `FIXED_PENDING_RUNTIME`.
 
-### DEF-006 — No test covers two customers buying the last unit concurrently
-- Source: `internal/cartstock/repo.go` + `internal/checkout/service.go` (stock is asserted and
-  decremented inside the placement transaction).
-- Evidence: the available tests are `cartstock/repo_test.go` and `window_test.go`, which are not
-  concurrency tests; `TestPlaceOrderOutOfStockRollsBack` only covers a pre-existing out-of-stock row.
-- Expected: the second buyer gets `out_of_stock` and no partial order.
-- Severity: **High** (overselling). Verification: two parallel `POST /orders` for qty 1 on a
-  `available = 1` product; assert one 201, one 409, and `stock >= 0`.
+### DEF-006 — Two placements with the same idempotency key racing each other had no test
+- Re-scoped: this entry first read "two customers buying the last unit of stock concurrently".
+  Reading `Service.CreateOrder` (`internal/checkout/service.go:852-854`) shows `inventory.stock` is a
+  **boolean** now (`in_stock` + `available`, no unit count): nothing is decremented at checkout and
+  an out-of-stock line fails before the order row is written — so there is no "last unit" to oversell.
+- What is still a real concurrency risk: two POST `/orders` in flight **at the same time** with the
+  same `idempotencyKey`. A Redis lock admits one writer and `checkout.idempotency_keys` is the
+  backstop; only the sequential replay and the lock-held refusal were pinned
+  (`TestPlaceOrderIdempotencyReplay`, `TestPlaceOrderIdempotencyLockHeld`).
+- Severity: **High** (a double-tap on Place Order could create two orders and two payments).
+- Verification (written): `TestPlaceOrderConcurrentSameKeyWritesOneOrder` in
+  `internal/checkout/place_order_concurrency_test.go` — two goroutines, one key; each answer must be
+  201 or 409, both 201s must name the same order, and exactly one order / one payment / one
+  idempotency row may exist. Not run here — `FIXED_PENDING_RUNTIME`.
+- Still untested: the in-transaction availability re-check (`EnsureInStock`,
+  `AssertStoresOpenTx`) cannot be interleaved deterministically from the HTTP layer — a seller
+  flipping a shop paused between the price pass and the commit needs a seam (or a repo-level test).
 
 ### DEF-007 — Rider Maestro flows exist but no workflow runs them
 - Source: `.maestro/rider/01…06*.yaml` (6 flows); the workflows under `.github/workflows/` are

@@ -799,13 +799,19 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 	if paidPaisa < 0 {
 		paidPaisa = 0
 	}
-	// Idempotency: a retry (double-tap, re-sent request, switch-to-COD after a partial UPI
-	// attempt) returns the receipt that already exists instead of inserting a second PAID ledger
-	// row. The check runs AFTER the coin validation so a replay still answers the same errors the
-	// first call would, and BEFORE the insert so the two statements never race into two rows on a
-	// sequential retry. (A concurrent pair can still insert twice: the table has no unique index
-	// on (order_id) where status = 'PAID' — see docs/qa/DEFECT_REGISTER.md DEF-001.)
-	if existing, found, err := h.repo.PaidPaymentForOrder(r.Context(), orderID, userID); err != nil {
+	// Idempotency: a retry of the SAME method (double-tap, re-sent request) returns the receipt
+	// that already exists instead of inserting a second PAID ledger row. The lookup is keyed by
+	// (order, method): PlaceOrder already writes a PAID UPI row at placement, so a switch-to-COD
+	// afterwards is a new method and must record its own row. The check runs AFTER the coin
+	// validation so a replay answers the same errors the first call would, and BEFORE the insert
+	// so a sequential retry never races itself; a concurrent pair is caught by the
+	// payments_one_paid_per_method_uidx index (0252) and the 23505 fallback below.
+	amount := paidPaisa / coinsPerRupee
+	method := body.Method
+	if method == "" {
+		method = "COINS"
+	}
+	if existing, found, err := h.repo.PaidPaymentForOrder(r.Context(), orderID, userID, method); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
 		return
 	} else if found {
@@ -816,11 +822,6 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 		h.cache.Del(r.Context(), cache.Orders(userID))
 		httpx.JSON(w, http.StatusCreated, existing)
 		return
-	}
-	amount := paidPaisa / coinsPerRupee
-	method := body.Method
-	if method == "" {
-		method = "COINS"
 	}
 	payment := Payment{
 		ID:            newPaymentID(),

@@ -2463,12 +2463,15 @@ func (r *Repo) OrderAppForUser(ctx context.Context, orderID, userID string) (str
 	return app, true, nil
 }
 
-// PaidPaymentForOrder returns the owned order's existing PAID ledger row, if any. payOrder uses it
-// to stay idempotent: a retry (double-tap, re-sent request, switch-to-COD after a partial UPI
-// attempt) must return the receipt that already exists instead of inserting a second PAID row.
-// A PENDING placeholder (UPI awaiting the webhook) is not a receipt and is skipped; a REFUNDED row
-// is not one either, so a rejected order never reports itself as paid here.
-func (r *Repo) PaidPaymentForOrder(ctx context.Context, orderID, userID string) (Payment, bool, error) {
+// PaidPaymentForOrder returns the owned order's existing PAID ledger row FOR THIS METHOD, if any.
+// payOrder uses it to stay idempotent: a retry (double-tap, re-sent request) must return the
+// receipt that already exists instead of inserting a second PAID row.
+//
+// It is keyed by (order, method) on purpose: PlaceOrder records a PAID row for a UPI order at
+// placement (only the order-level gate reads PENDING_PAYMENT, and the webhook reconciles the row),
+// so a switch-to-COD afterwards legitimately writes a SECOND PAID row with method COD. Keying on
+// the order alone would swallow that payment and report the UPI row instead.
+func (r *Repo) PaidPaymentForOrder(ctx context.Context, orderID, userID, method string) (Payment, bool, error) {
 	if r.pool == nil {
 		return Payment{}, false, fmt.Errorf("checkout: database not configured")
 	}
@@ -2481,8 +2484,8 @@ func (r *Repo) PaidPaymentForOrder(ctx context.Context, orderID, userID string) 
 		       p.created_at, coalesce(p.razorpay_order_id, ''), coalesce(p.razorpay_payment_id, '')
 		  from checkout.payments p
 		  join checkout.orders o on o.order_id = p.order_id
-		 where p.order_id = $1 and o.user_id = $2 and p.status = 'PAID'
-		 order by p.created_at asc limit 1`, orderID, userID).
+		 where p.order_id = $1 and o.user_id = $2 and p.status = 'PAID' and p.method = $3
+		 order by p.created_at asc limit 1`, orderID, userID, method).
 		Scan(&p.ID, &p.OrderID, &p.UserID, &p.Method, &p.AmountPaisa, &p.CoinsRedeemed, &p.Status,
 			&createdAt, &p.RazorpayOrderID, &p.RazorpayPaymentID)
 	if err != nil {

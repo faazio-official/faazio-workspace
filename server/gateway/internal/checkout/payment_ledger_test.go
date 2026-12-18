@@ -182,14 +182,16 @@ func TestPayOrderConcurrentRetryRecordsOnePayment(t *testing.T) {
 		t.Fatalf("concurrent payments returned receipts %q and %q, want the same one", first.id, second.id)
 	}
 
-	var paid, total int
-	pool.QueryRow(ctx, `select count(*) from checkout.payments where order_id=$1 and status='PAID'`, order.ID).Scan(&paid)
+	// The UPI placement already wrote its own PAID row (method UPI), so the COD receipt is one
+	// more: one COD row, never two.
+	var paidCOD, total int
+	pool.QueryRow(ctx, `select count(*) from checkout.payments where order_id=$1 and status='PAID' and method='COD'`, order.ID).Scan(&paidCOD)
 	pool.QueryRow(ctx, `select count(*) from checkout.payments where order_id=$1`, order.ID).Scan(&total)
-	if paid != 1 {
-		t.Fatalf("PAID rows = %d after two concurrent payments, want 1 (the 0251 index is missing?)", paid)
+	if paidCOD != 1 {
+		t.Fatalf("PAID COD rows = %d after two concurrent payments, want 1 (the 0252 index is missing?)", paidCOD)
 	}
-	if total > 2 {
-		t.Fatalf("payment rows = %d, want at most 2 (the UPI placeholder + the one PAID receipt)", total)
+	if total > 3 {
+		t.Fatalf("payment rows = %d, want at most 3 (the UPI row + the one PAID COD receipt)", total)
 	}
 	var gate string
 	pool.QueryRow(ctx, `select coalesce(payment_status,'') from checkout.orders where order_id=$1`, order.ID).Scan(&gate)

@@ -60,30 +60,61 @@ Read this first when resuming. Update it before ending any session.
 - `docs/qa/DEFECT_REGISTER.md` DEF-002 updated (`FIXED_PENDING_RUNTIME`; the migration itself is
   `UNVERIFIED` until it is applied).
 
+### Session 2026-02d — CI run + DEF-006 (fourth sequential step)
+
+- CI on `16ca01a` (through the `Verify` workflow): **apply migrations passed** (0251 applied on the
+  throwaway Postgres), **e2e passed**, **landing passed**, **types passed**; the two Vercel checks
+  failed on "Deployment rate limited — retry in 24 hours" (an environment limit, not a code
+  failure). Backend and frontend were still running when this session ended — read them before
+  relying on the new tests.
+- DEF-006 re-scoped after reading `Service.CreateOrder`: `inventory.stock` is a boolean (no unit
+  count, nothing decremented), so the "last unit oversell" cannot happen. The surviving concurrency
+  invariant is two placements racing on the same idempotency key.
+- New test `TestPlaceOrderConcurrentSameKeyWritesOneOrder` in
+  `internal/checkout/place_order_concurrency_test.go`.
+- `docs/qa/DEFECT_REGISTER.md` DEF-006 rewritten.
+
+### Session 2026-02e — CI failure read and fixed (fifth sequential step)
+
+- CI on `16ca01a`: `apply migrations`, `e2e`, `landing`, `types`, `frontend` **passed**; the two
+  Vercel checks failed on a rate limit (environment); the **test** job failed with
+  `TestPayOrderCODCreatesReceiptAndInvalidatesCache` in `internal/checkout`.
+- Cause, found by reading `Service.CreateOrder` (service.go:826-849): `PlaceOrder` writes a
+  **PAID** payment row for a UPI order at placement (only the order gate reads
+  `PENDING_PAYMENT`). My DEF-001 lookup keyed on "any PAID row", so a switch-to-COD returned the
+  UPI row instead of recording COD — and 0251's `(order_id)` index rejected that second row.
+- Fix: `PaidPaymentForOrder(ctx, orderID, userID, method)` is keyed by **(order, method)**;
+  `payOrder` computes the method before the lookup; migration
+  `0252_payments_one_paid_per_method.sql` drops 0251's index and creates
+  `payments_one_paid_per_method_uidx` on `(order_id, method) where status='PAID'`.
+- `TestPayOrderConcurrentRetryRecordsOnePayment` now asserts one **COD** PAID row (the UPI row is
+  expected to coexist).
+- `docs/qa/DEFECT_REGISTER.md` DEF-002 records the correction.
+
 ### Tests executed
 
-None. **Tests written:** 4 (one rewritten, three new) + 1 Makefile target. **Passed/failed:** unknown.
+In CI (not by this agent): `Verify` on `16ca01a` — apply migrations, e2e, landing, types, frontend
+passed; Vercel rate-limited; **test job failed** on the regression above, fixed in this session's
+commit. The next CI run is the first one that exercises DEF-001/DEF-002/DEF-004/DEF-005/DEF-006.
 
 ### Next action (exact)
 
-1. Set the repository variable `E2E_GATEWAY_URL` to the staging gateway under
-   Settings → Secrets and variables → Actions → Variables (the workflow now reads it; without it
-   the gateway-backed envelope probe reports a skip, not a pass).
-2. In a terminal, run:
-   `cd server/gateway && go build ./... && go vet ./... && go test -count=1 -run 'PayOrder|PlaceOrder|InsertPaymentPaid' ./internal/checkout/...`
-   against a migrated + seeded throwaway database. The 0251 migration must be applied first or
-   `TestPayOrderConcurrentRetryRecordsOnePayment` fails on `PAID rows = 2`.
-3. Red/green check for DEF-001/DEF-004/DEF-005/DEF-002: revert `handler.go` + `repo.go` only,
-   confirm the `payOrder` tests fail, restore, confirm they pass. Then drop the index
-   (`drop index checkout.payments_one_paid_per_order_uidx;`) and confirm the concurrency test
-   fails again — that is the migration's proof.
-4. Before the 0251 migration reaches production, run the duplicate query it names:
-   `select order_id, count(*) from checkout.payments where status = 'PAID' group by order_id
-   having count(*) > 1;` — a row means the index was skipped and the duplicate needs reconciling.
+1. Read the `Verify` run of this commit: `test` (and the `backend` job, which runs the same
+   checkout suite with the schema probes). If green, mark DEF-001 / DEF-002 / DEF-004 / DEF-005
+   `VERIFIED_RUNTIME` and DEF-006 `COVERED`.
+2. Set the repository variable `E2E_GATEWAY_URL` to the staging gateway (the gateway-backed
+   envelope probe skips without it).
+3. Red/green proof for the 0252 index on a throwaway DB: drop `payments_one_paid_per_method_uidx`,
+   run `go test -count=1 -run 'PayOrder|InsertPaymentPaid|PlaceOrderConcurrent' ./internal/checkout/...`
+   and confirm the concurrency test fails, then re-apply the migration.
 
 ### Not done (in priority order)
 
-- DEF-006: two-buyer concurrency test for the last unit of stock.
+- The in-transaction availability re-check (`EnsureInStock`, `AssertStoresOpenTx`) has no test: the
+  window between the price pass and the commit needs a seam or a repo-level test.
+- Authorization matrix (role × route), cross-application Food simulation, Maestro in CI, visual
+  regression baselines.
+- RISK-1 (rider `user_id` provisioning) and RISK-2 (multi-store dispatch) still unread.
 - Cross-application Food simulation (Phase 6): one Go integration test that registers the checkout
   and delivery handlers and drives customer → seller → rider → completion.
 - Authorization matrix test (role × route).
