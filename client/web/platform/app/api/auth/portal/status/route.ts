@@ -33,7 +33,7 @@ function rateLimited(ip: string): boolean {
 
 type GatewayAuth = "ok" | "portal_auth_unavailable" | "unreachable";
 
-/** Unauthenticated diagnostic: joins Vercel's build-time env with Render's runtime env in one call. */
+/** Unauthenticated diagnostic: joins the portal's build-time env with the gateway's runtime env in one call. */
 export async function GET(req: NextRequest) {
   const id = requestID(req);
   const ip = ipHash8(req);

@@ -35,6 +35,11 @@ The GitHub Actions workflows that build, verify and release — plus one Codemag
   Runs on **every branch push**, every pull request
   and on manual dispatch, so a shell-less agent (no terminal) pushes a `feat/*` or `fix/*` branch and
   reads the run instead of running it — see root `AGENTS.md` → "Shell-Less / Mobile Agent Protocol".
+- [`.github/workflows/deploy-portal.yml`](../../.github/workflows/deploy-portal.yml) — builds and
+  deploys the Next.js Partner Portal to Cloudflare Workers (`faazio-portal`) with
+  `@opennextjs/cloudflare` on every push to `main` touching `client/web/platform/**`, plus manual
+  `workflow_dispatch`. Needs `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` secrets and the
+  `NEXT_PUBLIC_*` repository variables listed in `docs/RUNBOOKS/RELEASE.md` → "Portal env vars".
 - [`codemagic.yaml`](../../codemagic.yaml) (repo root) — signed release `.ipa` for the **customer
   app** on Codemagic (macOS M2, Xcode 27) → TestFlight. Started manually from the Codemagic UI;
   the delivery/seller partner apps are Android/Play releases, not iOS (see "🍎 iOS release" below).
@@ -148,6 +153,16 @@ the `.p12` already carries it), verifies a valid `Apple Distribution` identity f
 (Xcode 26 + legacy paths). `xcode-project use-profiles --project ios/Faazio.xcodeproj` then applies
 that profile to the app target (never to `node_modules` projects) and writes the supported
 `~/export_options.plist`; the script's own plist remains a fallback. No fastlane.
+
+### Partner Portal (Cloudflare Workers)
+
+`gh secret set CLOUDFLARE_ACCOUNT_ID` and `gh secret set CLOUDFLARE_API_TOKEN` (Cloudflare API token
+from the **Edit Cloudflare Workers** template). Build-time public env vars are GitHub repository
+variables: `gh variable set NEXT_PUBLIC_GATEWAY_URL --body "https://api.faazio.com"`, plus any
+optional `NEXT_PUBLIC_*` listed in `docs/RUNBOOKS/RELEASE.md` → "Portal env vars". Worker runtime
+secrets (`SMTP_*`, `OTP_EMAIL_SECRET`, `PORTAL_PUBLIC_URL`) are set with
+`npx wrangler secret put <NAME>` from `client/web/platform` (Cloudflare side, not `gh`). The workflow
+runs on push to `main` touching `client/web/platform/**` and on `gh workflow run deploy-portal.yml`.
 
 ### Env files (mobile)
 

@@ -13,6 +13,12 @@ public/maplibre/
 build
 dist
 
+# OpenNext Cloudflare build output + local Worker state
+.open-next/
+.wrangler/
+.dev.vars*
+cloudflare-env.d.ts
+
 # logs
 logs
 *.log

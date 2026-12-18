@@ -54,6 +54,18 @@ carries the deep link through `sessionStorage["faazio.next"]`). The login form's
 "Stay signed in" checkbox maps to the non-secret `faazio_remember` cookie — off
 means the refresh cookie is browser-session-only (shared PC).
 
+## Deployment
+
+The portal ships to **Cloudflare Workers** (worker `faazio-portal`) through
+`@opennextjs/cloudflare`. GitHub Actions runs the build and deploy on every
+push to `main` that touches `client/web/platform/**`
+(`.github/workflows/deploy-portal.yml`), so no local deploy is needed. Runtime
+secrets (`SMTP_*`, `OTP_EMAIL_SECRET`, `PORTAL_PUBLIC_URL`) live on the Worker
+(`npx wrangler secret put <NAME>`); `NEXT_PUBLIC_*` build variables and the
+Cloudflare credentials are GitHub repository variables/secrets. Full setup and
+rollback: `docs/RUNBOOKS/RELEASE.md` → "Web (Partner Portal) — Cloudflare
+Workers".
+
 ## Development
 
 Copy `.env.example` → `.env.local` and set `NEXT_PUBLIC_GATEWAY_URL` (e.g.

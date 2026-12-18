@@ -36,7 +36,7 @@ const hasLocal = existsSync(join(root, ".env.local"));
 const blockers = [];
 if (!gateway) {
   blockers.push(
-    "NEXT_PUBLIC_GATEWAY_URL is unset — portal auth returns 503 not_configured. Set it in Vercel's Environment Variables (and .env.local locally), then rebuild.",
+    "NEXT_PUBLIC_GATEWAY_URL is unset — portal auth returns 503 not_configured. Set it in the portal deploy build variables (GitHub Actions repository variable) and .env.local locally, then rebuild.",
   );
 }
 

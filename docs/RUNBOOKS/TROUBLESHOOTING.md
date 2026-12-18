@@ -638,15 +638,17 @@ body `code` and shows distinct copy, and `GET /api/auth/portal/status` returns a
 Full triage table + commands: `docs/RUNBOOKS/PORTAL_AUTH.md` §0.
 
 - **`not_configured` (A)** → the deployed build has no valid `NEXT_PUBLIC_GATEWAY_URL`. It is inlined at
-  `next build`: set the Vercel env var to the bare gateway origin (e.g. `https://api.faazio.com`, with
-  no `/api` or `/v1` path, credentials, query or fragment) and **redeploy**. Locally, copy
-  `.env.example` → `.env.local`. `scripts/check-env.mjs` (`predev`/`prebuild`) warns/fails on this.
+  `next build`: set the GitHub Actions repository variable (`vars.NEXT_PUBLIC_GATEWAY_URL`) to the
+  bare gateway origin (e.g. `https://api.faazio.com`, with no `/api` or `/v1` path, credentials,
+  query or fragment) and **redeploy** (push to `main` or `gh workflow run deploy-portal.yml`). Locally,
+  copy `.env.example` → `.env.local`. `scripts/check-env.mjs` (`predev`/`prebuild`) warns/fails on this.
 - **Product creation returns 404** → open the failed request's response body and `X-Request-Id`. A
   JSON `code: "not_found"` with `store not found or not owned` means the chosen store is offline,
   missing, or outside the seller account's ownership; the add-product picker now permits only live
   stores. A plain-text `404 page not found` points to a gateway base URL with an incorrect path or
   a stale/wrong upstream. Check `/api/auth/portal/status` for the effective gateway host and verify
-  Vercel Production's `NEXT_PUBLIC_GATEWAY_URL` is a bare origin, then redeploy after changes. The
+  the deploy workflow's `NEXT_PUBLIC_GATEWAY_URL` (GitHub Actions repository variable) is a bare
+  origin, then redeploy after changes. The
   portal proxy maps `/api/gateway/seller/products` to gateway `POST /seller/products`; `gatewayBase()`
   rejects any configured gateway URL that includes a path, and the portal build env guard blocks it.
 - **`gateway_unavailable` (B)** → `GET $GATEWAY/health` is down/unreachable (wrong origin, TLS,
@@ -1023,8 +1025,9 @@ runtime, not build time.
   live R2 custom domain is `https://img.faazio.com` and the same object path returns the image there.
   The gateway's current live SDUI layouts return `api.faazio.com/assets/{key}` when no resolvable CDN
   domain is configured; that path 302s to a short-lived presigned R2 GET. The portal build also embeds
-  `NEXT_PUBLIC_MEDIA_CDN_BASE` at build time. Set the Vercel variable to `https://img.faazio.com` and
-  redeploy; changing the local `.env` does not change the production bundle. The portal temporarily
+  `NEXT_PUBLIC_MEDIA_CDN_BASE` at build time. Set the GitHub Actions repository variable
+  `NEXT_PUBLIC_MEDIA_CDN_BASE` to `https://img.faazio.com` and redeploy (Deploy Portal
+  workflow); changing the local `.env` does not change the production bundle. The portal temporarily
   rewrites the known retired hostname to `.com` in config and gateway JSON responses, so both stale
   build config and persisted banner/catalog URLs recover while the deployment is corrected.
 - **Portal image upload blocked by CORS (`No 'Access-Control-Allow-Origin' header … preflight`) on the

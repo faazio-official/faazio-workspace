@@ -13,11 +13,11 @@
 A `503` is config, not logic — three different origins collapse into one status. The portal now
 preserves the `code` and renders distinct copy; `GET /api/auth/portal/status` returns the combined
 verdict in one browser call, and every route echoes an `X-Request-Id` that is propagated to the
-gateway so one Vercel log line correlates with the Render request log.
+gateway so one Worker log line correlates with the Render request log.
 
 | Cause | UI copy | Body `code` | Origin | Fix |
 |---|---|---|---|---|
-| **A** | "This portal build has no gateway URL" | `not_configured` | `NEXT_PUBLIC_GATEWAY_URL` empty at `next build` | set the Vercel env var, then **redeploy** (build-time inlined) |
+| **A** | "This portal build has no gateway URL" | `not_configured` | `NEXT_PUBLIC_GATEWAY_URL` empty at `next build` | set the GitHub Actions repo variable (`vars.NEXT_PUBLIC_GATEWAY_URL`), then **redeploy** (build-time inlined) |
 | **B** | "the gateway is unreachable" | `gateway_unavailable` | gateway down / wrong origin / TLS / cold start | check `GET $GATEWAY/health`, origin, Cloudflare TLS Full (strict) |
 | **C** | "Gateway auth is not configured" | `portal_auth_unavailable` | `PORTAL_JWT_SECRET=""` on Render | set it (§1, item 2), roll the deploy |
 | **D** | "could not read the portal credential tables" | `portal_unavailable` (500) | portal migration not applied — most often `0038` (login writes `absolute_expires_at` / `ua_hash`), less often `0032`/`0033` | apply the missing migration; boot log shows `portal_tables=missing|partial hint=…`, request log shows `portal_error op=login_session_create sqlstate=42703 column=…` |
@@ -50,7 +50,7 @@ Cloudflare 5xx / Render cold-start / timeout cannot kill a still-valid session:
 
 Refresh classification lives in `src/lib/portal/server.ts` (`refreshTokens()` →
 `RefreshResult.terminal`); the client mapping is `restorePortalSession()` in
-`src/lib/portal/auth.ts`. A `503` in the Vercel logs with `code=gateway_unavailable` and no
+`src/lib/portal/auth.ts`. A `503` in the Worker logs with `code=gateway_unavailable` and no
 `invalid_refresh` means the session is intact — do not investigate it as a logout (see §0 A/B/C
 for the *pre-submit* status probe).
 
@@ -83,9 +83,10 @@ non-secret `faazio_remember` cookie (`0` = refresh cookie is browser-session-onl
      (`503 pickup_qr_unavailable`).
    - `AUTH_DISABLED=false`, `ALLOWED_ORIGINS=https://<portal-origin>` (exact, no `*`).
    - Local dev: `PORTAL_JWT_SECRET=$(openssl rand -base64 48) PORTAL_PEPPER=$(openssl rand -base64 32) docker compose up --build`.
-3. Portal env (Vercel): `NEXT_PUBLIC_GATEWAY_URL=https://<gateway-origin>` only. There is no auth-mode
-   switch — the portal is always gateway-native. `NEXT_PUBLIC_*` is inlined at build time: changing it
-   requires a redeploy (local values belong in gitignored `.env.local`).
+3. Portal env (GitHub Actions repository variables, inlined by the `deploy-portal.yml` build on
+   Cloudflare Workers): `NEXT_PUBLIC_GATEWAY_URL=https://<gateway-origin>` only. There is no
+   auth-mode switch — the portal is always gateway-native. `NEXT_PUBLIC_*` is inlined at build time:
+   changing it requires a new build/deploy (local values belong in gitignored `.env.local`).
 4. Cloudflare WAF: rate-limit `POST /auth/portal/*`, `/admin/portal-users*` and
    `/api/auth/portal/status` to ~20/min/IP, bot-fight on, TLS Full (strict), origin lock still in
    place (see `RELEASE.md` / `render.yaml`).

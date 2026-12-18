@@ -457,14 +457,17 @@ opaque, no alpha). Regenerate with `python3 scripts/generate-store-assets.py`.
 The iOS plist (`ios/Faazio/Info.plist`) declares only the usage strings the customer app triggers —
 camera plus foreground location; no unused/generic permission strings.
 
-## 🌍 Web (Partner Portal) — Vercel
+## 🌍 Web (Partner Portal) — Cloudflare Workers
 
-The portal (`client/web/platform`) deploys **zero-config** on Vercel: import the
-repo, set **Root Directory** to `client/web/platform`, framework preset
-**Next.js**, then set the `NEXT_PUBLIC_*` env vars in the project (unset ⇒ seed
-mode). `vercel.json` ships the security headers, `engines.node` pins the build
-runtime, and `public/robots.txt` + `metadata.robots` keep the console
-unindexed. See `docs/architecture/web-portal.md` → "Deployment (Vercel)".
+The portal (`client/web/platform`) deploys to **Cloudflare Workers** via `@opennextjs/cloudflare`:
+the worker `faazio-portal` in `wrangler.jsonc` serves `.open-next/worker.js` + `.open-next/assets`.
+GitHub Actions (`.github/workflows/deploy-portal.yml`) runs the build and deploy on every push to
+`main` touching `client/web/platform/**` (`npm run deploy` =
+`opennextjs-cloudflare build && opennextjs-cloudflare deploy -- --keep-vars`), so Cloudflare's
+Workers Builds quota is never used. CI runs Node 22 (`engines.node`), and `public/robots.txt` +
+`metadata.robots` keep the console unindexed. Security headers come from `next.config.ts`
+`headers()` + `public/_headers` (with immutable `/_next/static/*` caching). See
+`docs/architecture/web-portal.md` → "Deployment (Cloudflare Workers)".
 
 Only `NEXT_PUBLIC_GATEWAY_URL` (and optionally `NEXT_PUBLIC_MEDIA_CDN_BASE`) is
 required — portal auth is the only auth mode. The gateway needs
@@ -472,8 +475,9 @@ required — portal auth is the only auth mode. The gateway needs
 least one superadmin provisioned. Full provisioning/rotation/rollback steps:
 `docs/RUNBOOKS/PORTAL_AUTH.md`.
 
-`NEXT_PUBLIC_*` is inlined at build time: **changing it in the Vercel project requires a redeploy**
-(an old build keeps the previous origin). `NEXT_PUBLIC_GATEWAY_URL` must be a bare `http(s)` origin
+`NEXT_PUBLIC_*` is inlined at build time: **changing a GitHub Actions variable requires a new
+build/deploy** (the live Worker keeps the previous values until the workflow runs).
+`NEXT_PUBLIC_GATEWAY_URL` must be a bare `http(s)` origin
 (e.g. `https://api.faazio.com`), with no path such as `/api` or `/v1`, credentials, query or fragment;
 the portal appends gateway routes itself and the env guard blocks malformed origins. Keep
 `NEXT_PUBLIC_MEDIA_CDN_BASE=https://img.faazio.com`; the
@@ -482,18 +486,31 @@ builds converge on the live host. `npm run build` runs `scripts/check-env.mjs --
 build when `NEXT_PUBLIC_GATEWAY_URL` is missing, so a deployment can never ship with every portal auth
 route returning `503 not_configured`.
 
-### Portal env vars (Vercel project, Root Directory `client/web/platform`)
+### Portal env vars — GitHub Actions + Cloudflare Worker
 
-Set these on the **portal** project only (the landing-page project needs none of them). Values are
-never committed: `SMTP_PASSWORD`, `OTP_EMAIL_SECRET` and `OTP_STORE_DSN` come from the secret store.
+Set these on the **portal** only (the landing-page project needs none of them). Values are never
+committed. GitHub Actions secrets: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (Cloudflare API
+token with **Edit Cloudflare Workers**). Build-time `NEXT_PUBLIC_*` values are GitHub Actions
+repository variables (`gh variable set <NAME> --body "<value>"`), consumed by the deploy workflow.
+Runtime keys are Cloudflare Worker secrets (`cd client/web/platform && npx wrangler secret put <NAME>`
+in the `faazio-portal` worker); `--keep-vars` preserves dashboard variables on deploy.
+
+**Build-time GitHub Actions variables** (inlined by `next build`; redeploy after a change):
 
 | Key | Value | Required |
 | --- | --- | --- |
-| `NEXT_PUBLIC_GATEWAY_URL` | bare gateway origin, e.g. `https://api.faazio.com` (no path/query/fragment/credentials) | yes (build-time; redeploy after a change) |
+| `NEXT_PUBLIC_GATEWAY_URL` | bare gateway origin, e.g. `https://api.faazio.com` (no path/query/fragment/credentials); workflow falls back to this value when the variable is unset | yes (build-time; redeploy after a change) |
 | `NEXT_PUBLIC_MEDIA_CDN_BASE` | `https://img.faazio.com` | optional |
 | `NEXT_PUBLIC_INDIA_PMTILES_URL` | `https://img.faazio.com/maps/basemap/india-<YYYYMMDD>.pmtiles` — plain `https`, **no** `pmtiles://` prefix (the component adds it); the `faazio-public` bucket CORS must allow the portal origin (`https://app.faazio.com`) with `GET`/`HEAD` + `Range` | optional (build-time; unset ⇒ navy grid fallback) |
 | `NEXT_PUBLIC_INDIA_BOUNDARY_GEOJSON_URL` | optional India national/state boundary GeoJSON overlay URL | optional |
-| `NEXT_PUBLIC_TERMS_URL` / `NEXT_PUBLIC_PRIVACY_URL` | landing-page legal pages | optional |
+| `NEXT_PUBLIC_TERMS_URL` / `NEXT_PUBLIC_PRIVACY_URL` | landing-page legal pages (empty ⇒ `https://faazio.com/terms` / `/privacy`) | optional |
+| `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`, `NEXT_PUBLIC_FIREBASE_VAPID_KEY`, `NEXT_PUBLIC_FIREBASE_RECAPTCHA_SITE_KEY` | Firebase Web project values for seller phone-OTP + browser push (full notes in `client/web/platform/.env.example`; reCAPTCHA key is optional Enterprise-only) | required for phone-OTP/push |
+
+**Cloudflare Worker runtime values** (read at request time; set with `npx wrangler secret put <NAME>`
+or as Worker variables in the dashboard):
+
+| Key | Value | Required |
+| --- | --- | --- |
 | `SMTP_HOST` | `smtp.gmail.com` (or the transactional provider's host) | for invite email |
 | `SMTP_PORT` | `587` (STARTTLS) or `465` with `SMTP_SECURE=true` | for invite email |
 | `SMTP_SECURE` | `false` for 587, `true` for 465 | for invite email |
@@ -506,14 +523,15 @@ never committed: `SMTP_PASSWORD`, `OTP_EMAIL_SECRET` and `OTP_STORE_DSN` come fr
 | `OTP_STORE_DSN` | Neon Postgres DSN for the email-OTP store — reserved, no route reads it yet | not yet |
 
 **Rollback:** every key here is additive and read at request time. Unset `SMTP_*`,
-`OTP_EMAIL_SECRET` or `PORTAL_PUBLIC_URL` and redeploy — the invite endpoint answers `503 disabled` /
-`503 smtp_unconfigured` and the admin drawer falls back to the copyable invite link; nothing is lost.
-Reverting the code side is symmetric: `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `PORTAL_EMAIL_SECRET`
-still resolve, so an old deployment keeps sending after a key rename.
+`OTP_EMAIL_SECRET` or `PORTAL_PUBLIC_URL` (delete the Worker secret/var) and roll the Worker — the
+invite endpoint answers `503 disabled` / `503 smtp_unconfigured` and the admin drawer falls back to
+the copyable invite link; nothing is lost. Reverting the code side is symmetric: `SMTP_USER` /
+`SMTP_PASS` / `SMTP_FROM` / `PORTAL_EMAIL_SECRET` still resolve, so an old deployment keeps sending
+after a key rename.
 
 A Gmail sender is fine for a pilot but lands in spam easily: prefer a domain with SPF + DKIM + DMARC.
 All of these are read at **request time** except `NEXT_PUBLIC_*`, so an SMTP change needs only a
-redeploy of the running build, not a code change.
+Worker secret update, not a code rebuild.
 
 ### Razorpay Route removed — manual payouts (`0077`)
 
