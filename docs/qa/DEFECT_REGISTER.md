@@ -1,8 +1,17 @@
 # Defect register
 
-Every entry below is grounded in a file read in this session. No entry is runtime verified —
-none of these tests or handlers was executed here. Evidence class is `VERIFIED_STATIC` unless
-marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
+Every entry below is grounded in a file read in this session. "Dependent apps" lists what else
+breaks when the defect fires.
+
+## Runtime verification (CI, `Verify` workflow on `0660aec`)
+
+The **backend** job passed on `0660aec`: it applies every migration to a throwaway
+`pgvector/pgvector:pg16` database, runs `make verify-db`, seeds it and runs `make test-backend`
+(`go build`, `go vet`, `go test -count=1 -p 1 ./internal/checkout/...` and then `./...`). That is
+the first run in which the tests for DEF-001, DEF-002, DEF-004, DEF-005 and DEF-006 executed and
+passed, so those five move from `FIXED_PENDING_RUNTIME` to **`VERIFIED_RUNTIME` (CI throwaway
+Postgres, not production)**. The 0251/0252 migrations are `VERIFIED` on a clean throwaway database
+and still `UNVERIFIED` against any real data set.
 
 ## Confirmed defects
 
@@ -19,8 +28,8 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
 - Severity: **Critical** (money). Dependent: seller payouts, rider earnings, finance reporting.
 - Fix applied this session: `Repo.PaidPaymentForOrder` + an early return in `payOrder`; test
   renamed to `TestPayOrderRepeatedIsIdempotent` asserting one PAID row and the same receipt id.
-- Verification: `make test-backend-race` (or `go test -run PayOrder ./internal/checkout/...`)
-  against the seeded throwaway Postgres. Not run here — status `FIXED_PENDING_RUNTIME`.
+- Verification: `TestPayOrderRepeatedIsIdempotent` passed in CI (`Verify` → backend, `0660aec`,
+  throwaway migrated + seeded Postgres) — **`VERIFIED_RUNTIME` in CI**.
 
 ### DEF-002 — Nothing in the database prevents two PAID rows for one order (concurrency)
 - Application: database (`server/supabase/migrations/0012_payments_pickup.sql`).
@@ -41,8 +50,9 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
   holds duplicates (`select order_id, method, count(*) from checkout.payments where status='PAID'
   group by order_id, method having count(*) > 1;`) — they never abort a deploy and are idempotent.
 - Verification: `TestPayOrderConcurrentRetryRecordsOnePayment` (two goroutines, same order; one
-  PAID COD row, both 201 with the same receipt id). `FIXED_PENDING_RUNTIME`; the migrations are
-  `UNVERIFIED` on any real database.
+  PAID COD row, both 201 with the same receipt id) passed in CI (`0660aec`) — **`VERIFIED_RUNTIME`
+  in CI**. The migrations are verified on a clean throwaway database and still `UNVERIFIED` against
+  a real data set (the duplicate pre-check in 0252 is what an operator must run first).
 
 ### DEF-003 — The E2E gate runs its gateway-backed spec against production
 - Application: CI (`e2e/`), feature: seller-application envelope probe.
@@ -66,7 +76,8 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
 - Fix applied: an empty body (`io.EOF`) is still a valid switch-to-COD, any other decode error
   now answers `400 bad_request` and writes nothing.
 - Verification: `TestPayOrderMalformedBodyRejected` in
-  `internal/checkout/payment_ledger_test.go`. Not run here — `FIXED_PENDING_RUNTIME`.
+  `internal/checkout/payment_ledger_test.go`, passed in CI (`0660aec`) — **`VERIFIED_RUNTIME` in
+  CI**.
 
 ### DEF-005 — `payOrder` ignores the order-gate write, so a PAID ledger can leave the order gated
 - Source: `internal/checkout/handler.go` `payOrder`: was `_ = h.repo.SetOrderPaymentStatus(ctx, orderID, "PAID")`.
@@ -79,7 +90,7 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
   one transaction; `payOrder` uses it, and the replay path now returns the gate-write error
   instead of discarding it.
 - Verification: `TestInsertPaymentPaidIsAtomic` (a duplicate payment id fails the insert and the
-  gate must stay unchanged). Not run here — `FIXED_PENDING_RUNTIME`.
+  gate must stay unchanged), passed in CI (`0660aec`) — **`VERIFIED_RUNTIME` in CI**.
 
 ### DEF-006 — Two placements with the same idempotency key racing each other had no test
 - Re-scoped: this entry first read "two customers buying the last unit of stock concurrently".
@@ -91,10 +102,10 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
   backstop; only the sequential replay and the lock-held refusal were pinned
   (`TestPlaceOrderIdempotencyReplay`, `TestPlaceOrderIdempotencyLockHeld`).
 - Severity: **High** (a double-tap on Place Order could create two orders and two payments).
-- Verification (written): `TestPlaceOrderConcurrentSameKeyWritesOneOrder` in
+- Status: `TestPlaceOrderConcurrentSameKeyWritesOneOrder` in
   `internal/checkout/place_order_concurrency_test.go` — two goroutines, one key; each answer must be
   201 or 409, both 201s must name the same order, and exactly one order / one payment / one
-  idempotency row may exist. Not run here — `FIXED_PENDING_RUNTIME`.
+  idempotency row may exist. It passed in CI (`0660aec`) — **`VERIFIED_RUNTIME` in CI**.
 - Still untested: the in-transaction availability re-check (`EnsureInStock`,
   `AssertStoresOpenTx`) cannot be interleaved deterministically from the HTTP layer — a seller
   flipping a shop paused between the price pass and the commit needs a seam (or a repo-level test).

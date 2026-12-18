@@ -101,20 +101,32 @@ Read this first when resuming. Update it before ending any session.
 - CI on `5a32fd6` was still running at the end of this session (`types`, `landing` passed; the
   Vercel landing check was rate-limited; the platform deployment succeeded).
 
+### Session 2026-02g — CI green (sixth sequential step)
+
+- `github_checks status` on `0660aec`: **backend passed**, **e2e passed**, **frontend passed**,
+  **types passed**, **landing passed**; only the two Vercel deployment checks failed, both on
+  "Deployment rate limited — retry in 24 hours" (an environment limit, not code).
+- The backend job applies every migration to a throwaway `pgvector/pgvector:pg16`, runs
+  `make verify-db`, seeds and runs `make test-backend` (`go build`, `go vet`, `go test -count=1 -p 1
+  ./internal/checkout/...` then `./...`). The five defects' tests ran and passed.
+- `docs/qa/DEFECT_REGISTER.md`: DEF-001, DEF-002, DEF-004, DEF-005 and DEF-006 are now
+  **`VERIFIED_RUNTIME` in CI** (throwaway Postgres, not production). The 0251/0252 migrations are
+  verified on clean data only.
+- The `test` job that appears on some commits was not reported for `0660aec` — it belongs to the
+  manual/nightly `qa.yml` runs; the `backend` job already covers the same checkout suite.
+
 ### Tests executed
 
-In CI (not by this agent): `Verify` on `16ca01a` — apply migrations, e2e, landing, types,
-frontend passed; `test` failed on `TestPayOrderCODCreatesReceiptAndInvalidatesCache` (fixed in
-`0897a93`); `0897a93` then failed to compile (fixed in `5a32fd6`). **No run has yet reported a
-green checkout suite.**
+In CI: `Verify` on `0660aec` — **all five jobs passed** (types, backend, frontend, landing, e2e);
+Vercel rate-limited. This is the first green run of the checkout suite.
 
 ### Next action (exact)
 
-1. Read `github_checks status` for `5a32fd6`; if `test` and `backend` pass, mark DEF-001 /
-   DEF-002 / DEF-004 / DEF-005 `VERIFIED_RUNTIME` and DEF-006 `COVERED` in
-   docs/qa/DEFECT_REGISTER.md.
-2. Set the repository variable `E2E_GATEWAY_URL` to the staging gateway (the gateway-backed
-   envelope probe skips without it).
+1. Set the repository variable `E2E_GATEWAY_URL` to the staging gateway (Settings → Secrets and
+   variables → Actions → Variables). Without it the gateway-backed envelope probe reports a skip.
+2. Before the 0252 migration reaches a real database, run its duplicate query:
+   `select order_id, method, count(*) from checkout.payments where status='PAID' group by order_id,
+   method having count(*) > 1;` — a row means the index was skipped.
 3. Red/green proof for the 0252 index on a throwaway DB: drop `payments_one_paid_per_method_uidx`,
    run `go test -count=1 -run 'PayOrder|InsertPaymentPaid|PlaceOrderConcurrent' ./internal/checkout/...`
    and confirm `TestPayOrderConcurrentRetryRecordsOnePayment` fails, then re-apply the migration.
