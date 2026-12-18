@@ -22,7 +22,7 @@ every route below is audited on its own turn).
 | `/admin/super/orders` (Orders / All Orders) | Prod read-only 2026-12-18: zero `4xx`/`5xx` on reload, console clean | Was 4-card strip (Total / Open / Out for delivery / Delivered today); now **6 cards** adding **SLA overdue** and **Cancellation rate** (local; prod re-check pending deploy) | KPT / rider-wait / refund-% need gateway aggregates (not exposed on `/admin/orders`) — logged open | Inputs/selects measured **29px** on prod (13px root) → `h-[36px]`; table scrolls inside wrapper at 390px, no page overflow; 3px internal overflow on the `space-y-4` wrapper (cause not identified) | IN_PROGRESS (local fix; F pending deploy) |
 | `/admin/super/delivery/manual-allocation` (Orders / Assign Rider) | Prod read-only 2026-12-18: zero `4xx`/`5xx` on reload, console clean | Had no KPI strip (plain "0 orders · ₹0" text); now **5 cards** — Orders waiting / Unassigned / Offer pending / Rejected / Value waiting (local; prod re-check pending deploy) | All five derive from the loaded `/admin/delivery/orders` rows; no server aggregate exists yet | 5 filter controls measured **29px** on prod → `h-[36px]`; no page overflow at desktop or 390px; empty state was misleading under active filters → filter-aware empty state + Clear filters button | IN_PROGRESS (local fix; F pending deploy) |
 | `/admin/super/sellers` (Sellers / All Sellers) | Prod read-only 2026-12-18: zero `4xx`/`5xx` on reload, console clean | Had no KPI strip; now **6 cards** — Sellers in view / Pending review / Active / Suspended / Pending deletion / No portal login (local; prod re-check pending deploy) | All six derive from the loaded seller rows; no server aggregate exists yet | Search input **29px** → `h-[36px]`; "Resolve Login" and "View" row actions **23px** (`h-7`) → `h-[36px]`; footer briefly showed "Showing 50 of 0 sellers" while loading → hidden until loaded; no page overflow at desktop or 390px (table scrolls in its wrapper) | IN_PROGRESS (local fix; F pending deploy) |
-| `/admin/super/sell-with-us-drafts` (Sellers / New Drafts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
+| `/admin/super/sell-with-us-drafts` (Sellers / New Drafts) | Prod read-only 2026-12-18: zero `4xx`/`5xx` on reload, console clean | Had no KPI strip; now **4 cards** — Drafts waiting / Stale (14d+) / Active (24h) / Oldest wait (local; prod re-check pending deploy) | All four derive from the loaded draft rows' `updatedAt`; no server aggregate exists yet | All controls measured **≥36px** (chevron 36, View form 36, hub tabs 36, top bar 36); no page overflow at desktop or 390px; only "clipped" text is the intentional truncated scope pill; 3px internal overflow on `space-y-4` wrapper (same shared wrapper as other routes) | IN_PROGRESS (local fix; F pending deploy) |
 | `/admin/super/fee-change-requests` (Sellers / Fee Requests) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/seller-change-requests` (Sellers / Edit Requests) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/delivery-boys` (Riders / Riders & applications) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
@@ -235,4 +235,37 @@ F pending deploy**.
 
 **F.** Pending deploy — not claimed.
 
-_Next route: `/admin/super/sell-with-us-drafts` (Sellers / New Drafts) — say "next" to start A._
+### `/admin/super/sell-with-us-drafts` — 2026-12-18 (A, B, C, D local; F pending deploy)
+
+**A. Live prod read-only audit** (`https://app.faazio.com/admin/super/sell-with-us-drafts`, 1440×900
+and 390×844; navigation, reload and DOM measurement only, zero mutations):
+- Network: zero `4xx`/`5xx` in `performance` entries on reload. Console (`pageConsole`): clean.
+- Data visible: 1 draft (Fahad, masked phone, "Fa Shopping", stopped at "Business account (owner, shop
+  & address)", last typed 03 Dec 02:39 am, Stale badge). Section header "1 half-filled application —
+  1 untouched for over 14 days". Row actions: chevron (expand inline) and "View form" (dialog with
+  "Dismiss draft", which explains dismiss only removes the autosave).
+- Geometry: `scrollWidth == clientWidth` at desktop and 390px (no page overflow). At 390px the table
+  scrolls horizontally in its wrapper (intended); "Stopped at" wraps inside its cell.
+- Controls: chevron **36px**, "View form" **36px**, hub tabs **36px**, top bar **36px** — all pass.
+  Only sub-36 control is the shared 16px `InfoHint` (documented team-wide pattern).
+- Clipped text: only the scope pill `GLOBAL · All districts` (intentional ellipsis).
+- Finding (missing KPI strip): no `KpiStrip`; counts exist only in prose + filter-less table.
+
+**B. Rubric mapping** — "what needs my action": Stale drafts (untouched 14d+, dismiss), plus live
+counts. Derivable from the loaded rows' `updatedAt`.
+
+**C. Fix** (`client/web/platform/app/admin/super/sell-with-us-drafts/page.client.tsx`):
+- `KpiStrip` 4 cards: Drafts waiting / Stale (14d+) / Active (24h) / Oldest wait (`…` while loading).
+- Not changed: table, row actions, dialog, dismiss (already present and working); no backend/API change.
+
+**D. Local verification** — baseline before edit: `npx vitest run` 26 files / 182 tests passed.
+After edit: `npx tsc --noEmit` exit 0; `npx vitest run` 26 files / 182 tests passed. Not run:
+`next build`, Playwright E2E, gateway tests. Not visually verified locally: the built-in check
+browser is unavailable in this build and the local portal requires a real session; **prod re-check
+F pending deploy**.
+
+**E. Migration** — none needed.
+
+**F.** Pending deploy — not claimed.
+
+_Next route: `/admin/super/fee-change-requests` (Sellers / Fee Requests) — say "next" to start A._

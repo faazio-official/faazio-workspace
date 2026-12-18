@@ -4,6 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { KpiStrip } from "@/components/patterns/KpiCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,15 @@ function SellWithUsDrafts() {
   // empty state, never white-screen the console on `.map is not a function`.
   const rows = Array.isArray(drafts.data) ? drafts.data : [];
   const staleCount = rows.filter((d) => isStale(d.updatedAt)).length;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const activeCount = rows.filter((d) => {
+    const at = Date.parse(d.updatedAt);
+    return !Number.isNaN(at) && Date.now() - at <= dayMs;
+  }).length;
+  const oldestDays = rows.reduce((max, d) => {
+    const at = Date.parse(d.updatedAt);
+    return Number.isNaN(at) ? max : Math.max(max, Math.floor((Date.now() - at) / dayMs));
+  }, 0);
 
   const dismiss = async (draft: SellerDraftRecord) => {
     setDismissing(true);
@@ -87,6 +97,31 @@ function SellWithUsDrafts() {
       <SuperHubTabs hub="sellers" />
 
       <PageHeader title="New Drafts" description="Half-filled applications, cleared on submit." />
+
+      <KpiStrip
+        items={[
+          {
+            label: "Drafts waiting",
+            value: drafts.loading ? "…" : String(rows.length),
+            info: "Autosaved Sell with us applications that were never submitted.",
+          },
+          {
+            label: "Stale (14d+)",
+            value: drafts.loading ? "…" : String(staleCount),
+            info: "Untouched for over 14 days — dismiss them once the phone is cold.",
+          },
+          {
+            label: "Active (24h)",
+            value: drafts.loading ? "…" : String(activeCount),
+            info: "Drafts someone typed in during the last 24 hours.",
+          },
+          {
+            label: "Oldest wait",
+            value: drafts.loading ? "…" : `${oldestDays}d`,
+            info: "Days since the oldest draft in view was last typed.",
+          },
+        ]}
+      />
 
       <SectionCard
         title={rows.length === 1 ? "1 half-filled application" : `${rows.length} half-filled applications`}
