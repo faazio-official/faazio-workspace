@@ -55,7 +55,7 @@ function DistrictPayoutsPage() {
             aria-label="Status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="h-8 rounded-md border border-border bg-background px-2 text-[13px]"
+            className="h-[36px] rounded-md border border-border bg-background px-2 text-[13px]"
           >
             <option value="PENDING">Pending</option>
             <option value="VERIFIED">Verified</option>
@@ -88,7 +88,7 @@ function DistrictPayoutsPage() {
                           type="button"
                           disabled={busy === a.accountId}
                           onClick={() => review(a.accountId, "VERIFIED")}
-                          className="h-8 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
+                          className="h-[36px] rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground disabled:opacity-50"
                         >
                           Verify
                         </button>
@@ -96,7 +96,7 @@ function DistrictPayoutsPage() {
                           type="button"
                           disabled={busy === a.accountId}
                           onClick={() => review(a.accountId, "REJECTED")}
-                          className="h-8 rounded-md border border-border px-3 text-[12px] font-medium disabled:opacity-50"
+                          className="h-[36px] rounded-md border border-border px-3 text-[12px] font-medium disabled:opacity-50"
                         >
                           Reject
                         </button>
