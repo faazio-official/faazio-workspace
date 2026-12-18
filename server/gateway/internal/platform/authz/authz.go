@@ -58,7 +58,10 @@ func build() map[string]string {
 		"POST /admin/zones", "PUT /admin/zones/{zoneId}/boundary",
 		"POST /admin/zones/{zoneId}/split", "POST /admin/zones/merge",
 		"POST /admin/zones/{zoneId}/rollback/{version}",
-		"PATCH /admin/zones/{zoneId}/status", "PATCH /admin/zones/{zoneId}/controls")
+		"PATCH /admin/zones/{zoneId}/status", "PATCH /admin/zones/{zoneId}/controls",
+		// 0250 zero-manual H3 zones: fill a district's zero-cell zone and the bulk fill.
+		"POST /admin/districts/{code}/zones/auto-generate",
+		"POST /admin/zones/auto-generate-active")
 	// The district-vertical coverage read is a read: it maps to coverage.read, so holding
 	// coverage.read actually opens a board (the coverage key is no longer grant-only).
 	add("coverage.read", "GET /admin/district-verticals/views")
