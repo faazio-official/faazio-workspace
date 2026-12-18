@@ -166,13 +166,15 @@ func TestZoneHealthNoRowsAndRealTimestamps(t *testing.T) {
 		values ($1,$2,7)`, cell, zoneID); err != nil {
 		t.Fatalf("seed zone cell: %v", err)
 	}
+	// Phone is unique on delivery_boys, so the seeded rider takes a per-run number.
+	phone := "+9198" + sfx[len(sfx)-8:]
 	if _, err := pool.Exec(ctx, `
 		insert into delivery.delivery_boys
 		  (rider_id, user_id, zone_id, phone, full_name, state_code, hub_zone, city, pincode,
 		   vehicle_type, max_capacity, status, is_available, current_load)
-		values ($1,'user-health',$2,'+919800000001','Health Rider',$3,'HUB','Bengaluru','560001',
-		   'TWO_WHEELER',2,$4,true,0)`,
-		riderID, zoneID, state, StatusActive); err != nil {
+		values ($1,'user-health',$2,$3,'Health Rider',$4,'HUB','Bengaluru','560001',
+		   'TWO_WHEELER',2,$5,true,0)`,
+		riderID, zoneID, phone, state, StatusActive); err != nil {
 		t.Fatalf("seed rider: %v", err)
 	}
 
