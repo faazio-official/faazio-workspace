@@ -19,7 +19,7 @@ every route below is audited on its own turn).
 | `/admin/super/velocity` (Insights / Speed) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/product-views` (Insights / Views) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/coverage` (Insights / Data Map) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/orders` (Orders / All Orders) | Not yet audited | Static read: `KpiStrip` present (`orders/page.client.tsx:159`) — verify 4–5 real metrics + deltas | Verify KPT, SLA, cancellation/refund sources | Not yet measured | PENDING |
+| `/admin/super/orders` (Orders / All Orders) | Prod read-only 2026-12-18: zero `4xx`/`5xx` on reload, console clean | Was 4-card strip (Total / Open / Out for delivery / Delivered today); now **6 cards** adding **SLA overdue** and **Cancellation rate** (local; prod re-check pending deploy) | KPT / rider-wait / refund-% need gateway aggregates (not exposed on `/admin/orders`) — logged open | Inputs/selects measured **29px** on prod (13px root) → `h-[36px]`; table scrolls inside wrapper at 390px, no page overflow; 3px internal overflow on the `space-y-4` wrapper (cause not identified) | IN_PROGRESS (local fix; F pending deploy) |
 | `/admin/super/delivery/manual-allocation` (Orders / Assign Rider) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/sellers` (Sellers / All Sellers) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/sell-with-us-drafts` (Sellers / New Drafts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
@@ -27,7 +27,7 @@ every route below is audited on its own turn).
 | `/admin/super/seller-change-requests` (Sellers / Edit Requests) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/delivery-boys` (Riders / Riders & applications) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/delivery/controls` (Riders / Rules & Limits) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/products` (Items to Review / Products) | Live prod audit (2026-12-18): console clean, no `4xx`/`5xx` on the board's own reads | **6-card `KpiStrip`**: Pending review / Live / Changes requested / Rejected / Delisted (folded-group counts) + Visits (30d) from the live `GET /admin/product-views` read (`catalog.product_views`, migration `0151`) | Views/conversion per store already lives on the dedicated `/admin/super/product-views` console (linked in the hub nav); slow movers still open | Was: 16–26px checkbox/page-size targets, 32px `Button sm`/`FilterChip`; **fixed** (44px checkbox hit area, 36px controls). Tab wrap + `tabular-nums` verified clean at 1309px and 390px | DONE (fix verified locally; prod re-check after deploy) |
+| `/admin/super/products` (Items to Review / Products) | Prod re-check 2026-12-18 (post-deploy): zero `4xx`/`5xx` on the board's reads, console clean | **6-card `KpiStrip`** live on prod: Pending review / Live / Changes requested / Rejected / Delisted + **Visits (30d) = 40** (real value — the earlier `analytics_unavailable` 503 is resolved by the gateway Traffic fix) | Views/conversion per store lives on `/admin/super/product-views` (linked in hub nav); slow movers still open | Controls 36px on prod; no overflow at desktop and 390px; 0 clipped text nodes at desktop; 1 intentional ellipsis at 390px (header scope pill, see log) | DONE |
 | `/admin/super/menus` (Items to Review / Food Dishes) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/categories` (Categories / Categories) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/food-master` (Categories / Food List) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
@@ -103,5 +103,58 @@ dependencies is not a pass and is logged as such, not claimed).
 
 **E. Migration** — none needed (display-only change over existing reads).
 
-**F. Prod re-verify** — pending the next portal deploy; the tracker row stays honest until then.
-_No route audited yet. Start with `/admin/super/products` (first broken/high-impact candidate)._
+**F. Prod re-verify — COMPLETE (2026-12-18, read-only, `https://app.faazio.com/admin/super/products`)**
+- Reloaded prod at desktop (1190px viewport) and 390px; navigation + measurement only, zero mutations.
+- Network: **zero `4xx`/`5xx`** in `performance` resource entries across the reload.
+- KPI strip live on prod; all section labels present (Pending review / Changes requested / Delisted /
+  Visits). **`Visits (30d)` now renders a real value — 40** (the earlier `analytics_unavailable` 503
+  is resolved by the gateway `Traffic()` fix, commit `b1d74ef4`). Card shows an honest number, not `—`.
+- Geometry: `scrollWidth == clientWidth` at both widths (no horizontal overflow); filter pills and
+  status buttons measure **36px** on prod; inputs 36px; **0 clipped text nodes** at desktop. At 390px
+  exactly one span clips: the header scope pill `GLOBAL · All districts` (47px shown of 106px) —
+  intentional `text-overflow: ellipsis` / `nowrap` / `overflow-x: hidden`, visible and stable, not a
+  defect. Minor nicety (not fixed, logged): the pill exposes no `title`/`aria-label` carrying the
+  full text when truncated.
+- Tracker row marked DONE. Per workflow, stop for "next" (candidate: `/admin/super/orders`).
+
+### `/admin/super/orders` — 2026-12-18 (A, B, C, D local; F pending deploy)
+
+**A. Live prod read-only audit** (`https://app.faazio.com/admin/super/orders`, 1440×900 and 390×844;
+navigation, reload and DOM measurement only, zero mutations):
+- Network: zero `4xx`/`5xx` in `performance` entries on reload. Console (`pageConsole`): clean.
+- Production data visible: 32 rows; KPIs rendered Total orders 32 / Open 10 / Out for delivery 1 /
+  Delivered today 0. Note: `GET /admin/orders` is capped at 200 rows (`limit` max 200 in
+  `internal/checkout`), so "Total orders" is loaded-row count, not a server aggregate.
+- Geometry: `scrollWidth == clientWidth` at desktop and 390px (no page overflow). Table scrolls inside
+  its `overflow-x-auto` wrapper at 390px (938px content in 313px viewport) — intended.
+- Finding (touch targets): search input, seller input and all 4 `SelectTrigger`s measure **29px** tall
+  (13px root ⇒ `h-9` = 29.25px). KPI cards equal height (83.55px) and stack 2-col from `sm`, 1-col at
+  390px. Status/payment `FilterChip`s already 36px (shared fix from Products).
+- Finding (internal overflow, unverified cause): the `space-y-4` page wrapper reports `scrollWidth`
+  3px above `clientWidth` at both widths (919 vs 916; 318 vs 315). Not fixed — root element not
+  identified.
+- 390px: one clipped span = header scope pill `GLOBAL · All districts` (intentional ellipsis, same as
+  Products).
+
+**B. Rubric mapping** — rubric asks "what needs my action now" + cancellations. SLA due time already
+exists on every `OrderRecord` (`slaDueAt`) and is shown in the "Due by" column, but no KPI exposed it.
+
+**C. Fix** (`client/web/platform/app/admin/super/orders/page.client.tsx`):
+- `KpiStrip` 4 → 6 cards: Total orders / Open / **SLA overdue** (open, non-returned, `slaDueAt` in the
+  past) / Out for delivery / Delivered today / **Cancellation rate** (% of loaded rows).
+- Breached rows: "Due by" cell rendered in `text-destructive` with `title="SLA breached"`.
+- Touch targets: the 6 filter controls `h-9` → `h-[36px]` (same fix as Products).
+- Honest cap note: when the API returns its 200-row maximum, a caption above the table says "Showing
+  the latest 200 orders — narrow with the filters to see older ones."
+- Not changed: no backend/API change; "Total orders" remains loaded-row count (documented above).
+
+**D. Local verification** — baseline before edit: `npx vitest run` 26 files / 182 tests passed.
+After edit: `npx tsc --noEmit` exit 0; `npx vitest run` 182/182 passed. Not run: `next build`,
+Playwright E2E, gateway tests (no local stack session). Visually not re-rendered locally after edit
+(fix verified on prod read-only measurements + type check only); **F prod re-verify pending deploy**.
+
+**E. Migration** — none needed (display-only over existing `/admin/orders` fields).
+
+**F.** Pending deploy — not claimed.
+
+_Next route: `/admin/super/delivery/manual-allocation` (Orders / Assign Rider) — say "next" to start A._
