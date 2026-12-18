@@ -794,6 +794,21 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 	if paidPaisa < 0 {
 		paidPaisa = 0
 	}
+	// Idempotency: a retry (double-tap, re-sent request, switch-to-COD after a partial UPI
+	// attempt) returns the receipt that already exists instead of inserting a second PAID ledger
+	// row. The check runs AFTER the coin validation so a replay still answers the same errors the
+	// first call would, and BEFORE the insert so the two statements never race into two rows on a
+	// sequential retry. (A concurrent pair can still insert twice: the table has no unique index
+	// on (order_id) where status = 'PAID' — see docs/qa/DEFECT_REGISTER.md DEF-001.)
+	if existing, found, err := h.repo.PaidPaymentForOrder(r.Context(), orderID, userID); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
+		return
+	} else if found {
+		_ = h.repo.SetOrderPaymentStatus(r.Context(), orderID, "PAID")
+		h.cache.Del(r.Context(), cache.Orders(userID))
+		httpx.JSON(w, http.StatusCreated, existing)
+		return
+	}
 	amount := paidPaisa / coinsPerRupee
 	method := body.Method
 	if method == "" {

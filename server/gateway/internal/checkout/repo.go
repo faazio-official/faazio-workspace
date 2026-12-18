@@ -2463,6 +2463,39 @@ func (r *Repo) OrderAppForUser(ctx context.Context, orderID, userID string) (str
 	return app, true, nil
 }
 
+// PaidPaymentForOrder returns the owned order's existing PAID ledger row, if any. payOrder uses it
+// to stay idempotent: a retry (double-tap, re-sent request, switch-to-COD after a partial UPI
+// attempt) must return the receipt that already exists instead of inserting a second PAID row.
+// A PENDING placeholder (UPI awaiting the webhook) is not a receipt and is skipped; a REFUNDED row
+// is not one either, so a rejected order never reports itself as paid here.
+func (r *Repo) PaidPaymentForOrder(ctx context.Context, orderID, userID string) (Payment, bool, error) {
+	if r.pool == nil {
+		return Payment{}, false, fmt.Errorf("checkout: database not configured")
+	}
+	var (
+		p         Payment
+		createdAt time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		select p.id, p.order_id, p.user_id, p.method, p.amount_paisa, p.coins_redeemed, p.status,
+		       p.created_at, coalesce(p.razorpay_order_id, ''), coalesce(p.razorpay_payment_id, '')
+		  from checkout.payments p
+		  join checkout.orders o on o.order_id = p.order_id
+		 where p.order_id = $1 and o.user_id = $2 and p.status = 'PAID'
+		 order by p.created_at asc limit 1`, orderID, userID).
+		Scan(&p.ID, &p.OrderID, &p.UserID, &p.Method, &p.AmountPaisa, &p.CoinsRedeemed, &p.Status,
+			&createdAt, &p.RazorpayOrderID, &p.RazorpayPaymentID)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return Payment{}, false, nil
+		}
+		return Payment{}, false, err
+	}
+	p.Amount = p.AmountPaisa / 100
+	p.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+	return p, true, nil
+}
+
 // InsertPayment records a payment for an order the caller owns (server derives the order link).
 func (r *Repo) InsertPayment(ctx context.Context, p Payment) error {
 	if r.pool == nil {

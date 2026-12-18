@@ -1,0 +1,103 @@
+name: QA
+
+# Level 2 / Level 3 of docs/qa/CI_TEST_STRATEGY.md: the nightly race gate and the manually
+# dispatched workflow runs. Every check is a Makefile target (`test-backend-race`, `verify`,
+# `verify-e2e`), so this file stays a thin wrapper like verify.yml and never holds a command of
+# its own. The stack is a throwaway Postgres (pgvector) + Valkey service pair, never production:
+# no job here may be pointed at api.faazio.com (docs/qa/QA_EXECUTION_GUIDE.md rule 4).
+on:
+  schedule:
+    # 20:30 IST every night, after the merge window.
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Which suite to run"
+        type: choice
+        default: backend-race
+        options:
+          - backend-race
+          - e2e-dispatch
+          - full
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-race:
+    name: backend race/retry gate (nightly)
+    if: github.event_name == 'schedule' || inputs.suite == 'backend-race' || inputs.suite == 'full'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/gateway
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: faazio
+          POSTGRES_DB: faazio
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d faazio"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: "postgres://postgres:faazio@localhost:5432/faazio?sslmode=disable"
+      TEST_VALKEY_URL: "redis://localhost:6379/0"
+      DATABASE_URL: "postgres://postgres:faazio@localhost:5432/faazio?sslmode=disable"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/gateway/go.mod
+          cache-dependency-path: server/gateway/go.sum
+      - name: Apply migrations
+        run: |
+          for f in ../supabase/migrations/*.sql; do
+            echo "applying $f"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Schema assertions (make verify-db)
+        run: make verify-db
+        working-directory: ${{ github.workspace }}
+      - name: Seed
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../supabase/seed/0001_seed.sql
+      - name: Race/retry gate (make test-backend-race)
+        run: make test-backend-race
+        working-directory: ${{ github.workspace }}
+
+  e2e-dispatch:
+    name: e2e smoke (manual, landing page only)
+    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'e2e-dispatch' || inputs.suite == 'full')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2"
+      - name: Install (landing page)
+        run: bun install --frozen-lockfile
+        working-directory: client/web/landingpage
+      # A manual dispatch runs the landing-page specs only: no gateway URL is set, so the
+      # gateway-backed envelope probe reports itself as a skip (never a pass) in the log.
+      - name: E2E gate (make verify-e2e)
+        run: make verify-e2e

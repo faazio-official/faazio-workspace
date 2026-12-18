@@ -340,13 +340,13 @@ func TestPayOrderCODCreatesReceiptAndInvalidatesCache(t *testing.T) {
 	}
 }
 
-// TestPayOrderRepeatedRecordsSecondPayment_KNOWN_GAP documents a real flaw found by
-// flaw-detection: POST /orders/{id}/payments is NOT idempotent. A retry (double-tap, network
-// re-send, switch-to-COD after a partial UPI attempt) inserts a SECOND payment ledger row instead
-// of returning the existing one, unlike placeOrder which is guarded by an idempotency key.
-// The test deliberately asserts the current (buggy) behaviour so it is captured, not hidden; when
-// payOrder gains idempotency this test must be updated to assert a single row.
-func TestPayOrderRepeatedRecordsSecondPayment_KNOWN_GAP(t *testing.T) {
+// TestPayOrderRepeatedIsIdempotent pins the fixed flaw: POST /orders/{id}/payments used to insert
+// a SECOND payment ledger row on every retry (double-tap, network re-send, switch-to-COD after a
+// partial UPI attempt), unlike placeOrder which is guarded by an idempotency key. A retry must now
+// answer with the receipt that already exists and leave exactly one PAID row behind. (DEF-001 in
+// docs/qa/DEFECT_REGISTER.md; the same end state is asserted against a concurrent pair in
+// payment_idempotency_test.go.)
+func TestPayOrderRepeatedIsIdempotent(t *testing.T) {
 	h, pool, c := newCheckoutRouter(t)
 	ctx := context.Background()
 	productID, _ := pickInStockProduct(t, pool)
@@ -370,16 +370,42 @@ func TestPayOrderRepeatedRecordsSecondPayment_KNOWN_GAP(t *testing.T) {
 		t.Fatalf("payments after placement = %d, want 1", before)
 	}
 
+	var firstID string
 	for i := 0; i < 2; i++ {
 		r := callAPI(t, h, http.MethodPost, "/orders/"+order.ID+"/payments", `{"method":"COD"}`, nil)
 		if r.Code != http.StatusCreated {
 			t.Fatalf("payment #%d status = %d body=%s", i+1, r.Code, r.Body.String())
 		}
+		var p struct {
+			ID     string `json:"id"`
+			Method string `json:"method"`
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &p); err != nil || p.ID == "" {
+			t.Fatalf("payment #%d decode: %v (%s)", i+1, err, r.Body.String())
+		}
+		if firstID == "" {
+			firstID = p.ID
+		} else if p.ID != firstID {
+			t.Fatalf("retry returned payment %q, want the original receipt %q", p.ID, firstID)
+		}
+		if p.Method != "COD" || p.Status != "PAID" {
+			t.Fatalf("payment = (%s,%s), want (COD,PAID)", p.Method, p.Status)
+		}
 	}
-	var after int
+
+	var after, paid int
 	pool.QueryRow(ctx, `select count(*) from checkout.payments where order_id=$1`, order.ID).Scan(&after)
-	if after != before+2 {
-		t.Fatalf("payments = %d; expected the known-gap behaviour of %d (a fix should keep this at %d)", after, before+2, before)
+	pool.QueryRow(ctx, `select count(*) from checkout.payments where order_id=$1 and status='PAID'`, order.ID).Scan(&paid)
+	if after != before {
+		t.Fatalf("payments = %d after two retries, want %d (a retry must not insert a row)", after, before)
 	}
-	t.Log("KNOWN GAP: payOrder is not idempotent — each retry inserts another checkout.payments row")
+	if paid != 1 {
+		t.Fatalf("PAID rows = %d, want 1", paid)
+	}
+	var payStatus string
+	pool.QueryRow(ctx, `select payment_status from checkout.orders where order_id=$1`, order.ID).Scan(&payStatus)
+	if payStatus != "PAID" {
+		t.Fatalf("payment_status = %q, want PAID", payStatus)
+	}
 }

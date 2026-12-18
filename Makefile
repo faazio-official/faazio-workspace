@@ -13,7 +13,7 @@ WEB     := client/web/platform
 MOBILE  := client/mobile
 LANDING := client/web/landingpage
 
-.PHONY: verify verify-all gen-types contracts test-backend test-frontend test-landing \
+.PHONY: verify verify-all gen-types contracts test-backend test-backend-race test-frontend test-landing \
         verify-probe verify-migrations verify-go verify-web verify-mobile verify-db verify-e2e graphify
 
 # The whole gate: generated types + contracts in sync -> backend -> frontend -> landing page -> e2e.
@@ -82,6 +82,12 @@ verify-go:
 	cd $(GATEWAY) && go test -count=1 -p 1 ./internal/directory/... ./internal/checkout/... ./internal/sdui/... ./internal/ads/... ./internal/catalog/... ./internal/cartstock/...
 	cd $(GATEWAY) && go test -count=1 -p 1 ./...
 	cd $(GATEWAY) && go run ./tools/importlint
+
+# 2b) Race/retry gate (docs/qa/CI_TEST_STRATEGY.md Level 2): the financial and state-machine
+# packages re-run under the race detector, which is what an idempotency or a duplicate-row defect
+# (DEF-001/DEF-002) shows up in and a plain `go test` does not. Same harness, same throwaway stack.
+test-backend-race: verify-migrations
+	cd $(GATEWAY) && go test -race -count=1 -p 1 ./internal/checkout/... ./internal/delivery/... ./internal/cartstock/... ./internal/rewards/... ./internal/tax/...
 
 # Schema gate: `cmd/dbcheck` asserts the migrated-but-unseeded schema and data invariants, so CI
 # runs it between "apply migrations" and "seed" (see test-backend above). Needs a migrated database;

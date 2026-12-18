@@ -1,0 +1,71 @@
+# Implementation progress journal
+
+Read this first when resuming. Update it before ending any session.
+
+## Session 2026-02 — discovery + foundations
+
+**Environment:** no shell in this chat. Nothing below was executed; every status is
+`VERIFIED_STATIC` on files read. Run `make verify-probe`, then `make verify`.
+
+### Completed
+
+- Phase 1 (discovery): re-read the checkout payment path, the payments schema (0012), the delivery
+  notification path, the auto-dispatch path, the Makefile, `verify.yml`, the Playwright config and
+  spec, and the existing Go integration harness. Confirmed DEF-001, DEF-003, DEF-004, DEF-005,
+  DEF-008; recorded RISK-1…RISK-6 in [DEFECT_REGISTER.md](DEFECT_REGISTER.md).
+- Docs written under `docs/qa/`:
+  `QA_MASTER_INDEX.md`, `FEATURE_INVENTORY.md`, `END_TO_END_FLOW_CATALOG.md`, `DEFECT_REGISTER.md`,
+  `TESTABILITY_MATRIX.md`, `TEST_COVERAGE_MATRIX.md`, `CI_TEST_STRATEGY.md`, `QA_EXECUTION_GUIDE.md`,
+  `KNOWN_TEST_LIMITATIONS.md`, `IMPLEMENTATION_PROGRESS.md`.
+- Phase 2 (foundations): `make test-backend-race` target; `.github/workflows/qa.yml` (nightly race
+  gate + manual dispatch).
+- Phase 3 (first critical defect, DEF-001): `Repo.PaidPaymentForOrder`
+  (`server/gateway/internal/checkout/repo.go`), idempotent early return in `payOrder`
+  (`internal/checkout/handler.go`), and the test rewritten as `TestPayOrderRepeatedIsIdempotent`
+  (`internal/checkout/place_order_integration_test.go`).
+
+### Files changed
+
+- `server/gateway/internal/checkout/repo.go` — new `PaidPaymentForOrder`.
+- `server/gateway/internal/checkout/handler.go` — `payOrder` returns the existing receipt.
+- `server/gateway/internal/checkout/place_order_integration_test.go` — test updated to assert a
+  single PAID row and a stable receipt id.
+- `Makefile` — `test-backend-race`.
+- `.github/workflows/qa.yml` — new.
+- `.github/workflows/verify.yml` — the e2e job now reads `vars.E2E_GATEWAY_URL` instead of the
+  hardcoded production `https://api.faazio.com` (DEF-003).
+- `docs/qa/*.md` — new.
+
+### Tests executed
+
+None. **Tests written:** 1 (rewritten) + 1 Makefile target. **Passed/failed:** unknown.
+
+### Next action (exact)
+
+1. Set the repository variable `E2E_GATEWAY_URL` to the staging gateway under
+   Settings → Secrets and variables → Actions → Variables (the workflow now reads it; without it
+   the gateway-backed envelope probe reports a skip, not a pass).
+2. In a terminal, run:
+   `cd server/gateway && go build ./... && go vet ./... && go test -count=1 -run 'PayOrder|PlaceOrder' ./internal/checkout/...`
+   with a migrated + seeded throwaway database. Fix any compile error before anything else.
+3. Red/green check for DEF-001: `git stash` the `handler.go`/`repo.go` fix only, confirm
+   `TestPayOrderRepeatedIsIdempotent` fails, restore, confirm it passes.
+
+### Not done (in priority order)
+
+- DEF-002: concurrency test for two simultaneous payments + a partial unique index migration.
+- DEF-004 / DEF-005: 400 on a malformed body; make the ledger insert and the order-gate write one
+  transaction.
+- DEF-006: two-buyer concurrency test for the last unit of stock.
+- Cross-application Food simulation (Phase 6): one Go integration test that registers the checkout
+  and delivery handlers and drives customer → seller → rider → completion.
+- Authorization matrix test (role × route).
+- Maestro in CI (DEF-007); customer and seller flows; visual regression baselines.
+- Revalidate RISK-1 (rider `user_id` provisioning) and RISK-2 (multi-store dispatch) by reading
+  the rider registration handler and the delivery dispatch path.
+
+### Blockers
+
+- No command execution in this chat: every runtime claim needs a terminal or CI run.
+- Razorpay, FCM/APNs, Maps, R2 credentials are not in the tree: those suites must report
+  `BLOCKED_EXTERNAL_CONFIGURATION` until provided as repository secrets.
