@@ -2496,6 +2496,34 @@ func (r *Repo) PaidPaymentForOrder(ctx context.Context, orderID, userID string) 
 	return p, true, nil
 }
 
+// InsertPaymentPaid records a payment row and clears the order-level payment gate in ONE
+// transaction. The ledger (checkout.payments) is the truth for money and the gate
+// (checkout.orders.payment_status) is what the seller packing gate and autoDispatch read, so a
+// paid receipt must never be persisted next to an order that still reads PENDING_PAYMENT — the
+// two were separate statements before, and a failure of the second left the order stuck
+// (DEF-005 in docs/qa/DEFECT_REGISTER.md).
+func (r *Repo) InsertPaymentPaid(ctx context.Context, p Payment) error {
+	if r.pool == nil {
+		return fmt.Errorf("checkout: database not configured")
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		insert into checkout.payments (id, order_id, user_id, method, amount_paisa, coins_redeemed, status)
+		values ($1,$2,$3,$4,$5,$6,$7)`,
+		p.ID, p.OrderID, p.UserID, p.Method, p.ledgerPaisa(), p.CoinsRedeemed, p.Status); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		update checkout.orders set payment_status = 'PAID' where order_id = $1`, p.OrderID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // InsertPayment records a payment for an order the caller owns (server derives the order link).
 func (r *Repo) InsertPayment(ctx context.Context, p Payment) error {
 	if r.pool == nil {

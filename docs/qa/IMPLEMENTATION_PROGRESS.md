@@ -36,9 +36,20 @@ Read this first when resuming. Update it before ending any session.
   hardcoded production `https://api.faazio.com` (DEF-003).
 - `docs/qa/*.md` — new.
 
+### Session 2026-02b — DEF-004 and DEF-005 (second sequential step)
+
+- `payOrder` now answers `400 bad_request` on a malformed body (an empty body is still a valid
+  switch-to-COD), and writes nothing (DEF-004).
+- `Repo.InsertPaymentPaid` writes the receipt row and `payment_status = 'PAID'` in ONE
+  transaction; `payOrder` uses it and no longer discards the gate-write error on the replay path
+  (DEF-005).
+- New tests in `server/gateway/internal/checkout/payment_ledger_test.go`:
+  `TestPayOrderMalformedBodyRejected`, `TestInsertPaymentPaidIsAtomic`.
+- `docs/qa/DEFECT_REGISTER.md` updated; both defects are `FIXED_PENDING_RUNTIME`.
+
 ### Tests executed
 
-None. **Tests written:** 1 (rewritten) + 1 Makefile target. **Passed/failed:** unknown.
+None. **Tests written:** 3 (one rewritten, two new) + 1 Makefile target. **Passed/failed:** unknown.
 
 ### Next action (exact)
 
@@ -46,16 +57,19 @@ None. **Tests written:** 1 (rewritten) + 1 Makefile target. **Passed/failed:** u
    Settings → Secrets and variables → Actions → Variables (the workflow now reads it; without it
    the gateway-backed envelope probe reports a skip, not a pass).
 2. In a terminal, run:
-   `cd server/gateway && go build ./... && go vet ./... && go test -count=1 -run 'PayOrder|PlaceOrder' ./internal/checkout/...`
+   `cd server/gateway && go build ./... && go vet ./... && go test -count=1 -run 'PayOrder|PlaceOrder|InsertPaymentPaid' ./internal/checkout/...`
    with a migrated + seeded throwaway database. Fix any compile error before anything else.
-3. Red/green check for DEF-001: `git stash` the `handler.go`/`repo.go` fix only, confirm
-   `TestPayOrderRepeatedIsIdempotent` fails, restore, confirm it passes.
+   (In particular: `TestInsertPaymentPaidIsAtomic` reads `payment_status` after a UPI placement —
+   if that placement already sets `PAID`, the test skips rather than passing vacuously.)
+3. Red/green check for DEF-001/DEF-004/DEF-005: revert `handler.go` + `repo.go` only, confirm
+   the three `payOrder` tests fail, restore, confirm they pass.
 
 ### Not done (in priority order)
 
-- DEF-002: concurrency test for two simultaneous payments + a partial unique index migration.
-- DEF-004 / DEF-005: 400 on a malformed body; make the ledger insert and the order-gate write one
-  transaction.
+- DEF-002: concurrency test for two simultaneous payments + a partial unique index migration
+  (**needs a duplicate pre-check against existing data**: `select order_id, count(*) from
+  checkout.payments where status='PAID' group by order_id having count(*) > 1` — a duplicate
+  would abort the migration, so it must run before the migration is applied).
 - DEF-006: two-buyer concurrency test for the last unit of stock.
 - Cross-application Food simulation (Phase 6): one Go integration test that registers the checkout
   and delivery handlers and drives customer → seller → rider → completion.

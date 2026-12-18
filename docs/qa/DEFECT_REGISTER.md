@@ -47,22 +47,28 @@ marked otherwise. "Dependent apps" lists what else breaks when the defect fires.
   **Not run here.** Action for the owner: set the variable to the staging gateway.
 
 ### DEF-004 — `payOrder` discards a malformed request body
-- Source: `internal/checkout/handler.go` `payOrder`: `_ = httpx.Decode(r, &body)`.
-- Evidence: the decode error is assigned to `_`, so a malformed JSON body is treated as
+- Source: `internal/checkout/handler.go` `payOrder`: was `_ = httpx.Decode(r, &body)`.
+- Evidence: the decode error was assigned to `_`, so a malformed JSON body was treated as
   `{method:"", coinsRedeemed:0}` and recorded as a `COINS` payment of the full amount instead of
   a 400. Severity: **Medium** (money; silently wrong method).
 - Dependent: seller payable reporting (`method`), customer receipts.
-- Verification: a test posting `{` to `/orders/{id}/payments` and expecting 400.
+- Fix applied: an empty body (`io.EOF`) is still a valid switch-to-COD, any other decode error
+  now answers `400 bad_request` and writes nothing.
+- Verification: `TestPayOrderMalformedBodyRejected` in
+  `internal/checkout/payment_ledger_test.go`. Not run here — `FIXED_PENDING_RUNTIME`.
 
 ### DEF-005 — `payOrder` ignores the order-gate write, so a PAID ledger can leave the order gated
-- Source: `internal/checkout/handler.go` `payOrder`: `_ = h.repo.SetOrderPaymentStatus(ctx, orderID, "PAID")`.
-- Evidence: the error is discarded and 201 is returned. The seller packing gate
+- Source: `internal/checkout/handler.go` `payOrder`: was `_ = h.repo.SetOrderPaymentStatus(ctx, orderID, "PAID")`.
+- Evidence: the error was discarded and 201 returned. The seller packing gate
   (`payment_pending` conflict in `handler.go`) and `autoDispatch` both read
-  `orders.payment_status`, so the order stays blocked with no error surfaced.
+  `orders.payment_status`, so the order stayed blocked with no error surfaced.
 - Expected: the ledger row and the order gate are one transaction, or the failure is returned.
 - Severity: **High** (order stall). Dependent: `autoDispatch`, seller pack, rider assignment.
-- Verification: a test that forces the gate update to fail (or asserts both rows after a
-  successful call under the same transaction).
+- Fix applied: `Repo.InsertPaymentPaid` writes the receipt row and `payment_status = 'PAID'` in
+  one transaction; `payOrder` uses it, and the replay path now returns the gate-write error
+  instead of discarding it.
+- Verification: `TestInsertPaymentPaidIsAtomic` (a duplicate payment id fails the insert and the
+  gate must stay unchanged). Not run here — `FIXED_PENDING_RUNTIME`.
 
 ### DEF-006 — No test covers two customers buying the last unit concurrently
 - Source: `internal/cartstock/repo.go` + `internal/checkout/service.go` (stock is asserted and

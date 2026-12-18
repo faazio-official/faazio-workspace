@@ -751,7 +751,12 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 		Method        string `json:"method"`
 		CoinsRedeemed int64  `json:"coinsRedeemed"`
 	}
-	_ = httpx.Decode(r, &body)
+	// An empty body is a valid switch-to-COD (the method defaults below); a malformed one is a
+	// 400, not a silent COINS payment of the full total (DEF-004).
+	if err := httpx.Decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid payment body")
+		return
+	}
 
 	totalPaisa, ok, err := h.repo.OrderTotalForUser(r.Context(), orderID, userID)
 	if err != nil {
@@ -804,7 +809,10 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
 		return
 	} else if found {
-		_ = h.repo.SetOrderPaymentStatus(r.Context(), orderID, "PAID")
+		if err := h.repo.SetOrderPaymentStatus(r.Context(), orderID, "PAID"); err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
+			return
+		}
 		h.cache.Del(r.Context(), cache.Orders(userID))
 		httpx.JSON(w, http.StatusCreated, existing)
 		return
@@ -824,12 +832,12 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 		CoinsRedeemed: coins,
 		Status:        "PAID",
 	}
-	if err := h.repo.InsertPayment(r.Context(), payment); err != nil {
+	// A recorded payment (e.g. switch-to-COD) confirms the order: the receipt and the UPI gate
+	// commit together, so a paid order can never be left reading PENDING_PAYMENT.
+	if err := h.repo.InsertPaymentPaid(r.Context(), payment); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
 		return
 	}
-	// A recorded payment (e.g. switch-to-COD) confirms the order: clear the UPI gate.
-	_ = h.repo.SetOrderPaymentStatus(r.Context(), orderID, "PAID")
 	h.cache.Del(r.Context(), cache.Orders(userID))
 	httpx.JSON(w, http.StatusCreated, payment)
 }
