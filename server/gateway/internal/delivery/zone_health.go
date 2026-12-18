@@ -105,16 +105,15 @@ const openJobFilter = `d.status not in ('CANCELLED','ROUTE_COMPLETE','RTO')`
 
 // zoneOrdersCTE scopes orders to one zone: a job stamped with the zone (0246) or an order whose
 // priced H3 cell belongs to the zone. checkout.orders.delivery_zone_id holds the cell, so the
-// cell → zone hop goes through delivery.zone_h3_cells.
+// cell → zone hop goes through delivery.zone_h3_cells. The predicate is an IN subquery on
+// purpose: `= ANY (select cells …)` compares the text column with the array row (`text = text[]`)
+// and Postgres has no such operator.
 const zoneOrdersCTE = `
-	with zone_cells as (
-	  select coalesce(array_agg(h3_cell), '{}'::text[]) as cells
-	    from delivery.zone_h3_cells
-	   where zone_id = $1
-	), zone_orders as (
+	with zone_orders as (
 	  select co.order_id, co.placed_at, co.accepted_at, co.status_date, co.status::text as status
 	    from checkout.orders co
-	   where co.delivery_zone_id = any((select cells from zone_cells))
+	   where co.delivery_zone_id in (
+	           select h3_cell from delivery.zone_h3_cells where zone_id = $1)
 	      or exists (
 	        select 1 from delivery.delivery_orders d
 	         where d.customer_order_id = co.order_id and d.zone_id = $1)
