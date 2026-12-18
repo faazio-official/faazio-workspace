@@ -398,15 +398,6 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     changesMade: "Read-only; rows are retained for 7 days then purged nightly.",
     app: ["portal"],
   },
-  "/admin/district/fee-change-requests": {
-    what: "Seller requests to change their platform-fee percentage, scoped to your district.",
-    how: "Approve to apply the new fee, or reject with a reason the seller will read.",
-    whyCreated: "So fee negotiations have one reviewable, auditable place instead of email.",
-    boundedWorkflow: "Fee review: open a request → approve (applies the fee) or reject with a reason.",
-    changesMade: "Approving changes the fee deducted from the seller's future payouts.",
-    app: ["portal"],
-  },
-
   // ── Super admin console ────────────────────────────────────────────────────
   "/admin/super": {
     what: "The global command center across all districts, sectors and sellers.",
@@ -529,14 +520,6 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     boundedWorkflow: "Expansion planning: compare districts → inspect one → decide open/hold.",
     changesMade: "Read-only; decisions lead to issuing district-admin logins.",
     app: ["portal", "consumer"],
-  },
-  "/admin/super/fee-change-requests": {
-    what: "Seller platform-fee change requests across every district.",
-    how: "Approve to apply the new fee, or reject with a reason the seller will read.",
-    whyCreated: "So fee changes are reviewed centrally and applied consistently.",
-    boundedWorkflow: "Fee review: open a request → approve (applies the fee) or reject with a reason.",
-    changesMade: "Approving changes the fee deducted from the seller's future payouts.",
-    app: ["portal"],
   },
   "/admin/super/district-admins": {
     what: "District-admin accounts and which district and verticals each one governs.",

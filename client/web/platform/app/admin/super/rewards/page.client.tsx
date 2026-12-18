@@ -138,7 +138,7 @@ function SuperRewards() {
         <div className="mt-4 max-w-xs space-y-1.5">
           <Label htmlFor="redeem-app">Coins can be spent on</Label>
           <Select value={redeemApp} onValueChange={setRedeemApp}>
-            <SelectTrigger id="redeem-app">
+            <SelectTrigger id="redeem-app" className="h-[36px]">
               <SelectValue placeholder="Pick an app" />
             </SelectTrigger>
             <SelectContent>

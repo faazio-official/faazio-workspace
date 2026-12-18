@@ -48,7 +48,7 @@ function VelocityPage() {
               setDistrict(e.target.value);
               setZone("");
             }}
-            className="h-8 min-w-[150px] rounded-md border border-border bg-background px-2 text-[13px]"
+            className="h-[36px] min-w-[150px] rounded-md border border-border bg-background px-2 text-[13px]"
           >
             <option value="">All districts</option>
             {districts.map((d) => (
@@ -64,7 +64,7 @@ function VelocityPage() {
             aria-label="Zone"
             value={zone}
             onChange={(e) => setZone(e.target.value)}
-            className="h-8 min-w-[110px] rounded-md border border-border bg-background px-2 text-[13px]"
+            className="h-[36px] min-w-[110px] rounded-md border border-border bg-background px-2 text-[13px]"
           >
             <option value="">All zones</option>
             {zones.map((z) => (

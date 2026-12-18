@@ -10,7 +10,6 @@ func TestPreviouslyUnmappedRoutesAreGated(t *testing.T) {
 		method, pattern, want string
 	}{
 		{"GET", "/support/tickets", "support.read"},
-		{"GET", "/blood-requests", "blood.manage"},
 		{"GET", "/admin/district-verticals/views", "coverage.read"},
 		{"GET", "/admin/hierarchy/geo", "geo.read"},
 		{"GET", "/admin/notifications", "notifications.read"},
@@ -25,6 +24,15 @@ func TestPreviouslyUnmappedRoutesAreGated(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s %s maps to %s, want %s", c.method, c.pattern, got, c.want)
 		}
+	}
+
+	// The public blood-requests board carries no capability (a map entry there would be inert:
+	// the route is mounted outside auth.Require), while the moderation delete stays gated.
+	if _, mapped := Lookup("GET", "/blood-requests"); mapped {
+		t.Error("GET /blood-requests is public and must not carry an inert capability")
+	}
+	if got, ok := Lookup("DELETE", "/blood-requests/{id}"); !ok || got != "blood.manage" {
+		t.Errorf("DELETE /blood-requests/{id} must map to blood.manage, got %q (mapped=%v)", got, ok)
 	}
 }
 

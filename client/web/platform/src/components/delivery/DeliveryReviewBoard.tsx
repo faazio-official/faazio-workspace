@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { KpiStrip } from "@/components/patterns/KpiCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
 import { StatusPill } from "@/components/patterns/Pills";
@@ -395,6 +396,18 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
         }
       />
 
+      <KpiStrip
+        items={[
+          { label: "Shown", value: String(rows.length) },
+          { label: "Applications in view", value: String(applications.length) },
+          { label: "Active riders", value: String(riders.length) },
+          {
+            label: "Available now",
+            value: String(riders.filter((r) => categoryOf(r) === "AVAILABLE").length),
+          },
+        ]}
+      />
+
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
           <FilterChip
@@ -412,7 +425,7 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search name, phone or state"
-            className="h-9 w-56"
+            className="h-[36px] w-56"
           />
           {tab === "APPLICATIONS"
             ? APPLICATION_STATUSES.map((option) => (

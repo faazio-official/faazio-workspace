@@ -180,3 +180,55 @@ func TestPayoutCapIsPerPayout(t *testing.T) {
 		t.Fatalf("a payout over the cap must be refused 403, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+
+// TestCappedDeciderCannotApproveOverCap: the second admin's own maxPayoutAmount is enforced at
+// decision time, so a capped approver can never release a payout larger than their own limit.
+func TestCappedDeciderCannotApproveOverCap(t *testing.T) {
+	capped := auth.Identity{
+		Role: auth.RoleDistrictAdmin, UserID: "pu-capped", DistrictCode: "TCH",
+		Capabilities: []string{"approvals.decide", "deliveryPayouts.markPaid"},
+	}
+	limits := fixedLimits{limit: 50_000, found: true}
+
+	if err := checkDeciderCap(context.Background(), limits, capped,
+		"payout.rider.markPaid", json.RawMessage(`{"amountPaisa":75000}`)); !errors.Is(err, ErrAmountLimit) {
+		t.Fatalf("a payout above the decider's own cap must be refused, got %v", err)
+	}
+	if err := checkDeciderCap(context.Background(), limits, capped,
+		"payout.rider.markPaid", json.RawMessage(`{"amountPaisa":50000}`)); err != nil {
+		t.Fatalf("a payout at the decider's cap must be allowed, got %v", err)
+	}
+	// A non-payout dual-control action is never measured against the money cap.
+	if err := checkDeciderCap(context.Background(), limits, capped,
+		"seller.delete", json.RawMessage(`{"amountPaisa":990000}`)); err != nil {
+		t.Fatalf("a non-payout action must ignore the payout cap, got %v", err)
+	}
+}
+
+// TestUncappedOwnerCanApproveAnyPayout: a SUPER_ADMIN whose grant carries no maxPayoutAmount (or
+// the owner with "*") approves any amount untouched.
+func TestUncappedOwnerCanApproveAnyPayout(t *testing.T) {
+	owner := auth.Identity{Role: auth.RoleSuperAdmin, UserID: "pu-owner", Capabilities: []string{"*"}}
+	big := json.RawMessage(`{"amountPaisa":9000000}`)
+
+	if err := checkDeciderCap(context.Background(), fixedLimits{limit: 1000, found: false}, owner,
+		"payout.rider.markPaid", big); err != nil {
+		t.Fatalf("an uncapped owner must approve any payout, got %v", err)
+	}
+	if err := checkDeciderCap(context.Background(), nil, owner,
+		"payout.seller.markPaid", big); err != nil {
+		t.Fatalf("a nil limit reader must not block the owner, got %v", err)
+	}
+}
+
+// TestDeciderCapErrorNamesTheAmount: the refusal says which amount broke which limit, so the
+// approver knows why the payout could not be released.
+func TestDeciderCapErrorNamesTheAmount(t *testing.T) {
+	capped := auth.Identity{Role: auth.RoleDistrictAdmin, UserID: "pu-capped"}
+	err := checkDeciderCap(context.Background(), fixedLimits{limit: 100, found: true}, capped,
+		"payout.seller.markPaid", json.RawMessage(`{"amountPaisa":5000}`))
+	if !errors.Is(err, ErrAmountLimit) || !strings.Contains(err.Error(), "5000") {
+		t.Fatalf("the refusal must name the amount and the limit, got %v", err)
+	}
+}

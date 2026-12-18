@@ -246,7 +246,7 @@ export function DeliveryControlsBoard() {
           <label className="text-[12px] text-muted-foreground">
             Rider
             <select
-              className="mt-1 block h-9 rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
+              className="mt-1 block h-[36px] rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
               value={markRider}
               onChange={(e) => setMarkRider(e.target.value)}
             >
@@ -260,7 +260,7 @@ export function DeliveryControlsBoard() {
           <label className="text-[12px] text-muted-foreground">
             Reason
             <select
-              className="mt-1 block h-9 rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
+              className="mt-1 block h-[36px] rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
               value={markReason}
               onChange={(e) => setMarkReason(e.target.value as DeliveryBlackmarkReason)}
             >
@@ -272,7 +272,7 @@ export function DeliveryControlsBoard() {
             </select>
           </label>
           <Input
-            className="h-9 w-56"
+            className="h-[36px] w-56"
             placeholder="Note (optional)"
             value={markNote}
             onChange={(e) => setMarkNote(e.target.value)}
@@ -333,13 +333,13 @@ export function DeliveryControlsBoard() {
       <SectionCard title="Incentive rules">
         <div className="flex flex-wrap items-end gap-2 px-4 pb-3">
           <Input
-            className="h-9 w-44"
+            className="h-[36px] w-44"
             placeholder="Title"
             value={ruleTitle}
             onChange={(e) => setRuleTitle(e.target.value)}
           />
           <select
-            className="h-9 rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
+            className="h-[36px] rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
             value={ruleMetric}
             onChange={(e) => setRuleMetric(e.target.value as DeliveryIncentiveMetric)}
           >
@@ -350,7 +350,7 @@ export function DeliveryControlsBoard() {
             ))}
           </select>
           <Input
-            className="num h-9 w-24"
+            className="num h-[36px] w-24"
             type="number"
             min={1}
             value={ruleThreshold}
@@ -358,7 +358,7 @@ export function DeliveryControlsBoard() {
             aria-label="Threshold"
           />
           <Input
-            className="num h-9 w-28"
+            className="num h-[36px] w-28"
             type="number"
             min={1}
             value={ruleBonus}

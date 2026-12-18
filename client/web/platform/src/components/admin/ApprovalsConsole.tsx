@@ -85,14 +85,14 @@ export function ApprovalsConsole() {
         <p className="text-[13px] text-muted-foreground">{summary}</p>
         <div className="flex items-center gap-2">
           <Tabs value={status} onValueChange={setStatus}>
-            <TabsList>
-              <TabsTrigger value="pending">Waiting</TabsTrigger>
-              <TabsTrigger value="approved">Approved</TabsTrigger>
-              <TabsTrigger value="rejected">Rejected</TabsTrigger>
-              <TabsTrigger value="all">All</TabsTrigger>
+            <TabsList className="h-auto">
+              <TabsTrigger value="pending" className="h-[36px]">Waiting</TabsTrigger>
+              <TabsTrigger value="approved" className="h-[36px]">Approved</TabsTrigger>
+              <TabsTrigger value="rejected" className="h-[36px]">Rejected</TabsTrigger>
+              <TabsTrigger value="all" className="h-[36px]">All</TabsTrigger>
             </TabsList>
           </Tabs>
-          <Button size="icon" variant="ghost" className="size-8" aria-label="Refresh" onClick={() => void load()}>
+          <Button size="icon" variant="ghost" className="size-9" aria-label="Refresh" onClick={() => void load()}>
             <RefreshCw className={loading ? "size-3.5 animate-spin" : "size-3.5"} />
           </Button>
         </div>
@@ -151,12 +151,12 @@ export function ApprovalsConsole() {
                   value={notes[row.approvalId] ?? ""}
                   onChange={(e) => setNotes({ ...notes, [row.approvalId]: e.target.value })}
                   placeholder="Note (optional)"
-                  className="h-8 max-w-xs text-[12.5px]"
+                  className="h-[36px] max-w-xs text-[12.5px]"
                   aria-label="Decision note"
                 />
                 <Button
                   size="sm"
-                  className="h-8"
+                  className="h-[36px]"
                   disabled={busy === row.approvalId}
                   onClick={() => void decide(row, "approve")}
                 >
@@ -170,7 +170,7 @@ export function ApprovalsConsole() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-8"
+                  className="h-[36px]"
                   disabled={busy === row.approvalId}
                   onClick={() => void decide(row, "reject")}
                 >

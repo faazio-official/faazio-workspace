@@ -6,6 +6,7 @@ import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { StatusPill } from "@/components/patterns/Pills";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
+import { KpiStrip } from "@/components/patterns/KpiCard";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -168,12 +169,58 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
     () => orders.reduce((sum, o) => sum + o.orderValuePaisa, 0),
     [orders],
   );
+  const unassignedCount = orders.filter((o) => o.status === "UNASSIGNED").length;
+  const offerPendingCount = orders.filter((o) => o.status === "ASSIGNED").length;
+  const rejectedCount = orders.filter((o) => o.status === "REJECTED").length;
+  const hasFilters =
+    status !== "ALL" ||
+    storeId.trim() !== "" ||
+    from !== "" ||
+    to !== "" ||
+    (scope === "SUPER" && district !== "");
+  const clearFilters = useCallback(() => {
+    setStatus("ALL");
+    setStoreId("");
+    setFrom("");
+    setTo("");
+    if (scope === "SUPER") setDistrict("");
+  }, [scope]);
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Manual delivery allocation"
         description="Assign a rider by road distance and choose the payout mode. District admins see only their district; riders are never district-restricted."
+      />
+
+      <KpiStrip
+        items={[
+          {
+            label: "Orders waiting",
+            value: loading ? "…" : String(orders.length),
+            info: "PACKED orders with no active rider, plus assigned offers not yet accepted.",
+          },
+          {
+            label: "Unassigned",
+            value: loading ? "…" : String(unassignedCount),
+            info: "Orders with no rider offer out yet — allocate one now.",
+          },
+          {
+            label: "Offer pending",
+            value: loading ? "…" : String(offerPendingCount),
+            info: "Rider offers waiting for the 45-second accept window.",
+          },
+          {
+            label: "Rejected",
+            value: loading ? "…" : String(rejectedCount),
+            info: "Rider declined the offer — needs a new rider.",
+          },
+          {
+            label: "Value waiting",
+            value: loading ? "…" : formatINR(totalValue),
+            info: "Total order value of the waiting orders in the current scope.",
+          },
+        ]}
       />
 
       <div className="rounded-lg border border-border bg-card px-3 py-2.5">
@@ -211,7 +258,7 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
             </Label>
             <select
               id="district-filter"
-              className="h-9 rounded-md border border-border bg-background px-3 text-[13px]"
+              className="h-[36px] rounded-md border border-border bg-background px-3 text-[13px]"
               value={district}
               onChange={(e) => setDistrict(e.target.value)}
             >
@@ -230,7 +277,7 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
           </Label>
           <select
             id="status-filter"
-            className="h-9 rounded-md border border-border bg-background px-3 text-[13px]"
+            className="h-[36px] rounded-md border border-border bg-background px-3 text-[13px]"
             value={status}
             onChange={(e) => setStatus(e.target.value as StatusFilter)}
           >
@@ -247,7 +294,7 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
           </Label>
           <Input
             id="store-filter"
-            className="h-9 w-40"
+            className="h-[36px] w-40"
             placeholder="store-…"
             value={storeId}
             onChange={(e) => setStoreId(e.target.value)}
@@ -260,7 +307,7 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
           <Input
             id="from-filter"
             type="date"
-            className="h-9 w-40"
+            className="h-[36px] w-40"
             value={from}
             onChange={(e) => setFrom(e.target.value)}
           />
@@ -272,7 +319,7 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
           <Input
             id="to-filter"
             type="date"
-            className="h-9 w-40"
+            className="h-[36px] w-40"
             value={to}
             onChange={(e) => setTo(e.target.value)}
           />
@@ -280,9 +327,11 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
         <Button variant="outline" onClick={() => void load()} disabled={loading}>
           Refresh
         </Button>
-        <span className="ml-auto text-[12px] text-muted-foreground">
-          {orders.length} order{orders.length === 1 ? "" : "s"} · {formatINR(totalValue)}
-        </span>
+        {hasFilters ? (
+          <Button variant="ghost" onClick={clearFilters} disabled={loading}>
+            Clear filters
+          </Button>
+        ) : null}
       </div>
 
       <SectionCard
@@ -295,10 +344,22 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
           error={error}
           isEmpty={orders.length === 0}
           empty={
-            <EmptyState
-              title="Nothing waiting"
-              description="Every delivery-ready order in this scope already has a rider."
-            />
+            hasFilters ? (
+              <EmptyState
+                title="No orders match these filters"
+                description="Widen the district, status, store or date range — or clear the filters to see every order awaiting allocation."
+                action={
+                  <Button variant="outline" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title="Nothing waiting"
+                description="Every delivery-ready order in this scope already has a rider."
+              />
+            )
           }
         >
           <Table>

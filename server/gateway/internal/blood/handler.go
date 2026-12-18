@@ -66,6 +66,10 @@ func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, notifie
 }
 
 // Register mounts blood endpoints. The requests board is public; everything else is auth-scoped.
+// The board (GET /blood-requests) stays outside auth.Require on purpose — the donor app and the
+// public site read it anonymously with contact/address redacted — so it carries no capability in
+// the authz map. Moderation sits behind both the tier gate and auth.Require, so the mapped
+// blood.manage capability is really enforced and not just listed.
 func (h *Handler) Register(r chi.Router) {
 	r.Get("/blood-requests", h.listRequests)
 	r.Group(func(g chi.Router) {
@@ -82,7 +86,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/donor-match-requests/{id}/status", h.respondMatch)
 	})
 	r.Group(func(g chi.Router) {
-		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
+		g.Use(auth.Require, auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Delete("/blood-requests/{id}", h.moderateRequest)
 	})
 }

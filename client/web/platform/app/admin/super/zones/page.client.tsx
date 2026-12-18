@@ -283,7 +283,7 @@ export default function ZonesPage() {
             setStateFilter(e.target.value);
             setDistrictFilter("ALL");
           }}
-          className="h-8 rounded-md border border-border bg-background px-2 text-[13px]"
+          className="h-[36px] rounded-md border border-border bg-background px-2 text-[13px]"
         >
           <option value="ALL">All states</option>
           {stateCodes.map((code) => (
@@ -296,7 +296,7 @@ export default function ZonesPage() {
           aria-label="District"
           value={districtFilter}
           onChange={(e) => setDistrictFilter(e.target.value)}
-          className="h-8 min-w-[160px] rounded-md border border-border bg-background px-2 text-[13px]"
+          className="h-[36px] min-w-[160px] rounded-md border border-border bg-background px-2 text-[13px]"
         >
           <option value="ALL">All districts</option>
           {districtsForState.map((d) => (
@@ -317,7 +317,7 @@ export default function ZonesPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="District · Zone · Pincode · Area code"
-          className="ml-auto h-8 w-64"
+          className="ml-auto h-[36px] w-64"
         />
         <Button size="icon" variant="ghost" aria-label="Refresh" onClick={() => void load()}>
           <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />

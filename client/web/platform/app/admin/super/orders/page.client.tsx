@@ -130,6 +130,17 @@ function SuperOrders() {
   const open = data.filter((o) => o.status !== "DELIVERED" && o.status !== "CANCELLED");
   const outForDelivery = data.filter((o) => o.status === "SHIPPED");
   const deliveredToday = data.filter((o) => o.status === "DELIVERED" && isToday(o.statusDate));
+  const now = Date.now();
+  const isOverdue = (o: (typeof data)[number]) =>
+    o.status !== "DELIVERED" &&
+    o.status !== "CANCELLED" &&
+    o.status !== "RETURNED" &&
+    !!o.slaDueAt &&
+    new Date(o.slaDueAt).getTime() < now;
+  const overdue = data.filter(isOverdue);
+  const cancelled = data.filter((o) => o.status === "CANCELLED").length;
+  const cancelRate = data.length ? Math.round((cancelled / data.length) * 100) : 0;
+  const rowsCapped = data.length >= 200;
 
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -160,8 +171,10 @@ function SuperOrders() {
         items={[
           { label: "Total orders", value: formatNumber(data.length) },
           { label: "Open", value: formatNumber(open.length) },
+          { label: "SLA overdue", value: formatNumber(overdue.length) },
           { label: "Out for delivery", value: formatNumber(outForDelivery.length) },
           { label: "Delivered today", value: formatNumber(deliveredToday.length) },
+          { label: "Cancellation rate", value: `${cancelRate}%` },
         ]}
       />
 
@@ -172,7 +185,7 @@ function SuperOrders() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search customer, order, phone..."
-              className="h-9 w-64"
+              className="h-[36px] w-64"
             />
             <ComponentHelp id="orders-search" label="About searching orders" />
           </div>
@@ -180,7 +193,7 @@ function SuperOrders() {
             value={sellerId}
             onChange={(e) => setSellerId(e.target.value)}
             placeholder="Seller id"
-            className="h-9 w-40"
+            className="h-[36px] w-40"
           />
           {STATUSES.map((option) => (
             <FilterChip
@@ -208,7 +221,7 @@ function SuperOrders() {
                 setZoneCode("ALL");
               }}
             >
-              <SelectTrigger className="h-9 w-32">
+              <SelectTrigger className="h-[36px] w-32">
                 <SelectValue placeholder="State" />
               </SelectTrigger>
               <SelectContent>
@@ -228,7 +241,7 @@ function SuperOrders() {
                 setZoneCode("ALL");
               }}
             >
-              <SelectTrigger className="h-9 w-32">
+              <SelectTrigger className="h-[36px] w-32">
                 <SelectValue placeholder="Jilla" />
               </SelectTrigger>
               <SelectContent>
@@ -247,7 +260,7 @@ function SuperOrders() {
                 setZoneCode("ALL");
               }}
             >
-              <SelectTrigger className="h-9 w-40">
+              <SelectTrigger className="h-[36px] w-40">
                 <SelectValue placeholder="District" />
               </SelectTrigger>
               <SelectContent>
@@ -260,7 +273,7 @@ function SuperOrders() {
               </SelectContent>
             </Select>
             <Select value={zoneCode} onValueChange={setZoneCode}>
-              <SelectTrigger className="h-9 w-32">
+              <SelectTrigger className="h-[36px] w-32">
                 <SelectValue placeholder="Zone" />
               </SelectTrigger>
               <SelectContent>
@@ -281,6 +294,11 @@ function SuperOrders() {
           isEmpty={data.length === 0}
           empty={<EmptyState title="No orders match" description="Clear the filters." />}
         >
+          {rowsCapped && (
+            <p className="mb-2 text-[12px] text-muted-foreground">
+              Showing the latest 200 orders — narrow with the filters to see older ones.
+            </p>
+          )}
           <Table>
             <TableHeader>
               <TableRow>
@@ -338,7 +356,16 @@ function SuperOrders() {
                     )}
                   </TableCell>
                   <TableCell className="num text-[12px]">{formatDateTime(order.placedAt)}</TableCell>
-                  <TableCell className="num text-[12px]">{formatDateTime(order.slaDueAt)}</TableCell>
+                  <TableCell
+                    className={
+                      isOverdue(order)
+                        ? "num text-[12px] font-medium text-destructive"
+                        : "num text-[12px]"
+                    }
+                    title={isOverdue(order) ? "SLA breached" : undefined}
+                  >
+                    {formatDateTime(order.slaDueAt)}
+                  </TableCell>
                   <TableCell>
                     <StatusPill status={order.status} />
                   </TableCell>

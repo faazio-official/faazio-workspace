@@ -186,7 +186,7 @@ export function DeliveryPayoutBoard({ scope }: { scope: Scope }) {
             </Label>
             <select
               id="payout-district"
-              className="h-9 rounded-md border border-border bg-background px-3 text-[13px]"
+              className="h-[36px] rounded-md border border-border bg-background px-3 text-[13px]"
               value={district}
               onChange={(e) => setDistrict(e.target.value)}
             >
@@ -205,7 +205,7 @@ export function DeliveryPayoutBoard({ scope }: { scope: Scope }) {
           </Label>
           <select
             id="payout-mode"
-            className="h-9 rounded-md border border-border bg-background px-3 text-[13px]"
+            className="h-[36px] rounded-md border border-border bg-background px-3 text-[13px]"
             value={mode}
             onChange={(e) => setMode(e.target.value)}
           >
@@ -220,7 +220,7 @@ export function DeliveryPayoutBoard({ scope }: { scope: Scope }) {
           </Label>
           <select
             id="payout-status"
-            className="h-9 rounded-md border border-border bg-background px-3 text-[13px]"
+            className="h-[36px] rounded-md border border-border bg-background px-3 text-[13px]"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
           >
@@ -236,7 +236,7 @@ export function DeliveryPayoutBoard({ scope }: { scope: Scope }) {
           </Label>
           <Input
             id="payout-rider"
-            className="h-9 w-40"
+            className="h-[36px] w-40"
             placeholder="rider-…"
             value={riderId}
             onChange={(e) => setRiderId(e.target.value)}
@@ -249,7 +249,7 @@ export function DeliveryPayoutBoard({ scope }: { scope: Scope }) {
           <Input
             id="payout-from"
             type="date"
-            className="h-9 w-40"
+            className="h-[36px] w-40"
             value={from}
             onChange={(e) => setFrom(e.target.value)}
           />
@@ -261,7 +261,7 @@ export function DeliveryPayoutBoard({ scope }: { scope: Scope }) {
           <Input
             id="payout-to"
             type="date"
-            className="h-9 w-40"
+            className="h-[36px] w-40"
             value={to}
             onChange={(e) => setTo(e.target.value)}
           />
@@ -376,7 +376,7 @@ export function DeliveryPayoutBoard({ scope }: { scope: Scope }) {
                   <Label htmlFor="settle-mode">Payout mode</Label>
                   <select
                     id="settle-mode"
-                    className="h-9 w-full rounded-md border border-border bg-background px-3 text-[13px]"
+                    className="h-[36px] w-full rounded-md border border-border bg-background px-3 text-[13px]"
                     value={nextMode}
                     onChange={(e) => setNextMode(e.target.value as DeliveryPayoutMode)}
                     disabled={busy}

@@ -1,7 +1,14 @@
-import { redirect } from "next/navigation";
+import { pageMetadata } from "@/lib/seo";
+import PageClient from "./page.client";
 
-// The district-admin roster moved into the unified Team & Access console. Keep old bookmarks
-// working by redirecting straight to the District tier filter.
+export const metadata = pageMetadata(
+  "District Admins",
+  "One admin per district, with the apps they can run.",
+);
+
+// This board is the Team & Access console opened on the District Admin tier chip, so both routes
+// read the same rows from the same endpoint. Old deep links (?email=&role=...&district=, and the
+// older ?tier=) still land on the matching row.
 export default function Page() {
-  redirect("/admin/super/hierarchy?tier=DISTRICT_ADMIN");
+  return <PageClient />;
 }

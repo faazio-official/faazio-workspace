@@ -135,7 +135,7 @@ export default function ProductViewsPage() {
                   <TableCell className="text-right">
                     <Link
                       href={`/admin/super/sellers/${store.sellerId}`}
-                      className="text-[12px] font-medium text-primary hover:underline"
+                      className="inline-flex h-[36px] items-center px-2 text-[12px] font-medium text-primary hover:underline"
                     >
                       Seller ledger
                     </Link>

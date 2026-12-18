@@ -9,6 +9,7 @@ import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
+import { KpiStrip } from "@/components/patterns/KpiCard";
 import { StatusPill } from "@/components/patterns/Pills";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +45,7 @@ import {
   type TrashProduct,
 } from "@/lib/api";
 import { useLiveProducts } from "@/lib/api/hooks";
+import { useLiveJson } from "@/lib/api/live";
 import { foldGroups, type VariantGroup } from "@/lib/variants/group";
 import type { ProductRecord, ProductStatus, Sector } from "@/data/types";
 import { ProductThumb } from "@/components/patterns/ProductThumb";
@@ -143,6 +145,11 @@ function SuperProducts() {
   // The super-admin board is the seller pricing projection with an empty scope, so it sees every
   // seller. Filtering happens on the folded groups below, which keeps each option group whole.
   const all = useLiveProducts({});
+  const visits = useLiveJson<{ totals?: { views?: number } }>("/admin/product-views?days=30", {
+    intervalMs: 60_000,
+    idleIntervalMs: 180_000,
+  });
+  const visits30d = visits.data?.totals?.views;
 
   useEffect(() => {
     if (!linkedProductId) return;
@@ -508,6 +515,41 @@ function SuperProducts() {
 
       <PageHeader title="Items to Review" description="Approve, price and moderate every listing." />
 
+      <KpiStrip
+        items={[
+          {
+            label: "Pending review",
+            value: all.loading ? "…" : formatNumber(counts.PENDING_REVIEW),
+            info: "Listing groups with a new or edited option waiting for a moderation decision.",
+          },
+          {
+            label: "Live",
+            value: all.loading ? "…" : formatNumber(counts.ACTIVE),
+            info: "Listing groups whose options are all active and visible to customers.",
+          },
+          {
+            label: "Changes requested",
+            value: all.loading ? "…" : formatNumber(counts.CHANGES_REQUESTED),
+            info: "Listing groups sent back to the seller with a review note.",
+          },
+          {
+            label: "Rejected",
+            value: all.loading ? "…" : formatNumber(counts.REJECTED),
+            info: "Listing groups rejected after review; the seller can resubmit.",
+          },
+          {
+            label: "Delisted",
+            value: all.loading ? "…" : formatNumber(counts.DELISTED),
+            info: "Previously live listing groups taken down by moderation.",
+          },
+          {
+            label: "Visits (30d)",
+            value: visits.data === undefined ? (visits.error ? "—" : "…") : formatNumber(visits30d ?? 0),
+            info: "Product visits recorded by the customer app in the last 30 days (catalog.product_views). Per-store conversion is on Views.",
+          },
+        ]}
+      />
+
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border p-3">
           {TABS.map((item) => (
@@ -519,15 +561,6 @@ function SuperProducts() {
             />
           ))}
           <ComponentHelp id="view-mode-toggle" label="About the moderation tabs" />
-          {/* Item approval pipeline audit (read-only reference: schema, seller writes, customer reads, queues) */}
-          <a
-            href="/docs/item-approval-pipeline-forensics.md"
-            target="_blank"
-            rel="noreferrer"
-            className="ml-auto rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold text-info hover:bg-muted"
-          >
-            Architecture report
-          </a>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
@@ -535,7 +568,7 @@ function SuperProducts() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search product, store, seller or ID"
-            className="h-8 w-64"
+            className="h-[36px] w-64"
           />
           <ComponentHelp id="product-search" label="About searching the catalog" />
           <div className="flex items-center gap-1.5">
@@ -553,7 +586,7 @@ function SuperProducts() {
             value={storeId}
             onChange={(e) => setStoreId(e.target.value)}
             aria-label="Filter by store"
-            className="h-8 max-w-52 rounded-md border border-border bg-card px-2 text-[12px] text-foreground focus-ringed"
+            className="h-[36px] max-w-52 rounded-md border border-border bg-card px-2 text-[12px] text-foreground focus-ringed"
           >
             <option value="ALL">All stores</option>
             {storeOptions.map(([id, name]) => (
@@ -567,7 +600,7 @@ function SuperProducts() {
               value={pageSize}
               onChange={(e) => setPageSize(Number(e.target.value) as PageSize)}
               aria-label="Groups per page"
-              className="h-8 rounded-md border border-border bg-card px-2 text-[12px] text-foreground focus-ringed"
+              className="h-[36px] rounded-md border border-border bg-card px-2 text-[12px] text-foreground focus-ringed"
             >
               {PAGE_SIZES.map((size) => (
                 <option key={size} value={size}>

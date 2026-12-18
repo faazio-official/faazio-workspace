@@ -238,7 +238,11 @@ func build() map[string]string {
 
 	add("support.read", "GET /support/tickets")
 	add("support.manage", "PUT /support/tickets/{id}", "PUT /returns/{id}")
-	add("blood.manage", "GET /blood-requests", "DELETE /blood-requests/{id}")
+	// The blood-requests board (GET /blood-requests) is deliberately public: the donor app and the
+	// public site read it anonymously with contact/address redacted. A capability there would be
+	// inert (the route is mounted outside auth.Require), so only the moderation write is mapped —
+	// and its group mounts auth.Require, which is what makes blood.manage bite.
+	add("blood.manage", "DELETE /blood-requests/{id}")
 
 	add("payouts.read", "GET /settlements")
 	add("deliveryPayouts.markPaid", "POST /delivery/payouts/{orderId}/settle")

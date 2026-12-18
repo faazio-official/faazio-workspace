@@ -232,7 +232,7 @@ func NewRouter(d Deps) http.Handler {
 	r.Use(auth.EnforceSubUserReadOnly())
 	// Maker–checker (0179): the dual-control routes are parked as approvals here and replayed through
 	// this same router when a second admin approves, so audit/cache side effects stay single-pathed.
-	approvalsStore := approvals.NewStore(d.Pool, approvals.Registry{})
+	approvalsStore := approvals.NewStore(d.Pool, approvals.Registry{}).WithLimits(grantLimits{pool: d.Pool})
 	r.Use(approvals.NewGate(approvalsStore, r, grantLimits{pool: d.Pool}).Middleware())
 	// Every successful write drops the cached console reads it can move, so an edit is on the next
 	// read instead of on the next TTL. Installed after auth and the approvals gate, so a write that

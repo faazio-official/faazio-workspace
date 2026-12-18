@@ -9,6 +9,7 @@ import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
+import { KpiStrip } from "@/components/patterns/KpiCard";
 import { SectorPill, StatusPill } from "@/components/patterns/Pills";
 import {
   AlertDialog,
@@ -49,7 +50,7 @@ import {
   type SellerLoginProvisionTarget,
 } from "@/components/sellers/SellerLoginProvisionSheet";
 import { Switch } from "@/components/ui/switch";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { ApiError } from "@/lib/api/http";
 import {
   cancelSellerDeletion,
@@ -329,6 +330,57 @@ function SuperSellers() {
 
       <PageHeader title="All Sellers" description="Override any district admin decision." />
 
+      <KpiStrip
+        items={[
+          {
+            label: "Sellers in view",
+            value: boardLoading ? "…" : formatNumber(rows.length),
+            info: "Sellers currently loaded on this board (not a lifetime total).",
+          },
+          {
+            label: "Pending review",
+            value: boardLoading
+              ? "…"
+              : formatNumber(rows.filter((s) => s.status === "PENDING_REVIEW").length),
+            info: "Applications waiting for a district admin decision.",
+          },
+          {
+            label: "Active",
+            value: boardLoading
+              ? "…"
+              : formatNumber(rows.filter((s) => s.status === "ACTIVE").length),
+            info: "Approved sellers allowed to trade.",
+          },
+          {
+            label: "Suspended",
+            value: boardLoading
+              ? "…"
+              : formatNumber(rows.filter((s) => s.status === "SUSPENDED").length),
+            info: "Sellers temporarily blocked from trading.",
+          },
+          {
+            label: "Pending deletion",
+            value: boardLoading
+              ? "…"
+              : formatNumber(rows.filter((s) => s.status === "PENDING_DELETION").length),
+            info: "Removal scheduled after active orders finish.",
+          },
+          {
+            label: "No portal login",
+            value: boardLoading
+              ? "…"
+              : formatNumber(
+                  rows.filter(
+                    (s) =>
+                      s.status === "ACTIVE" &&
+                      (s.loginState === "SKIPPED" || s.loginState === "FAILED"),
+                  ).length,
+                ),
+            info: "Active sellers whose portal login was skipped or failed — resolve from the row.",
+          },
+        ]}
+      />
+
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
           <div className="flex items-center gap-1.5">
@@ -338,7 +390,7 @@ function SuperSellers() {
               placeholder="Search owner or shop phone, name, email, district or state"
               type="search"
               aria-label="Search sellers by owner phone, shop phone, name, email, district or state"
-              className="h-9 w-80"
+              className="h-[36px] w-80"
             />
             <ComponentHelp id="seller-search" label="About searching sellers" />
           </div>
@@ -515,7 +567,7 @@ function SuperSellers() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="mt-1.5 h-7 gap-1.5"
+                          className="mt-1.5 h-[36px] gap-1.5"
                           disabled={busy === seller.sellerId}
                           onClick={() => void resolveLogin(seller)}
                         >
@@ -541,7 +593,7 @@ function SuperSellers() {
                     <div className="flex flex-wrap justify-end gap-2">
                       <Link
                         href={`/admin/super/sellers/${seller.sellerId}`}
-                        className="focus-ringed inline-flex h-7 items-center rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground hover:border-primary/40"
+                        className="focus-ringed inline-flex h-[36px] items-center rounded-md border border-border bg-card px-2.5 text-[12px] font-medium text-foreground hover:border-primary/40"
                       >
                         View
                       </Link>
@@ -630,7 +682,7 @@ function SuperSellers() {
         </DataShell>
         {/* 0233: the batches are the server's answer — the counter names how many of the matching
             sellers are on screen, and "Load more" pulls the next batch from the cursor. */}
-        {rows.length > 0 ? (
+        {rows.length > 0 && total > 0 && !boardLoading ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2 text-[12px] text-muted-foreground">
             <span>
               Showing {rows.length} of {total} seller{total === 1 ? "" : "s"}

@@ -34,7 +34,7 @@ export function SuperHubTabs({ hub, className }: { hub: SuperHubKey; className?:
               role="tab"
               aria-selected={active}
               className={cn(
-                "focus-ringed flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13px] transition-colors",
+                "focus-ringed flex h-[36px] items-center gap-1.5 rounded-lg border px-3 text-[13px] transition-colors",
                 active
                   ? "border-sidebar-border bg-secondary font-medium text-foreground"
                   : "border-transparent text-muted-foreground hover:bg-secondary/60 hover:text-foreground",

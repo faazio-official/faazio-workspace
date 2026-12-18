@@ -35,6 +35,10 @@ var ErrUnknownAction = errors.New("approvals: action is not registered")
 // ErrNotAllowed marks a rule violation (self-approval, missing capability).
 var ErrNotAllowed = errors.New("approvals: not allowed")
 
+// ErrAmountLimit marks a payout above the decider's own maxPayoutAmount. A capped admin cannot
+// wave through a payout larger than the cap on their own grant, even though the requester held.
+var ErrAmountLimit = errors.New("approvals: amount exceeds the decider's own payout limit")
+
 // ErrNotFound marks an absent approval.
 var ErrNotFound = errors.New("approvals: not found")
 
@@ -60,6 +64,9 @@ type Request struct {
 type Store struct {
 	pool     *db.Pool
 	registry Registry
+	// limits reads the decider's own grant_limits, so an approving admin is held to the same
+	// payout cap the requester was. Nil degrades to "the decider is uncapped".
+	limits grantLimitReader
 }
 
 // NewStore builds the queue over a fixed registry snapshot.
@@ -69,6 +76,12 @@ func NewStore(pool *db.Pool, registry Registry) *Store {
 		cp[k] = v
 	}
 	return &Store{pool: pool, registry: cp}
+}
+
+// WithLimits wires the grant_limits reader the decision-time payout cap check needs.
+func (s *Store) WithLimits(limits grantLimitReader) *Store {
+	s.limits = limits
+	return s
 }
 
 func (s *Store) ready() error {
@@ -178,8 +191,10 @@ func (s *Store) Decide(ctx context.Context, actor auth.Identity, id, decision, n
 	if decision != "approve" && decision != "reject" {
 		return Request{}, errors.New("approvals: decision must be approve or reject")
 	}
-	var capability string
-	err := s.pool.QueryRow(ctx, `select capability from admins.approval_requests where approval_id = $1`, id).Scan(&capability)
+	var capability, action string
+	var payload []byte
+	err := s.pool.QueryRow(ctx, `select capability, action, payload from admins.approval_requests where approval_id = $1`, id).
+		Scan(&capability, &action, &payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, ErrNotFound
 	}
@@ -188,6 +203,14 @@ func (s *Store) Decide(ctx context.Context, actor auth.Identity, id, decision, n
 	}
 	if !actor.HasCapability("approvals.decide") || !actor.HasCapability(capability) {
 		return Request{}, fmt.Errorf("%w: you must hold both approvals.decide and %s", ErrNotAllowed, capability)
+	}
+	// The decider's own payout cap applies too: an approving admin cannot wave through a payout
+	// larger than the limit on their own grant. A rejection is never blocked by the cap — the
+	// point of rejecting is that the amount is wrong.
+	if decision == "approve" {
+		if err := checkDeciderCap(ctx, s.limits, actor, action, payload); err != nil {
+			return Request{}, err
+		}
 	}
 	next := "rejected"
 	if decision == "approve" {
@@ -239,6 +262,30 @@ func (s *Store) Execute(ctx context.Context, actor auth.Identity, req Request) (
 		return req, err
 	}
 	return s.Get(ctx, req.ApprovalID)
+}
+
+// checkDeciderCap holds an approving admin to their own maxPayoutAmount. The requester's cap is
+// checked when the request is parked (gate.go); this is the other half, so a capped approver can
+// never release a payout larger than the limit on their own grant. An uncapped approver (no limit
+// key on the row, or the owner with "*") passes untouched.
+func checkDeciderCap(ctx context.Context, limits grantLimitReader, actor auth.Identity, action string, payload json.RawMessage) error {
+	if limits == nil || !isPayoutAction(action) || actor.UserID == "" {
+		return nil
+	}
+	limit, found := limits.GrantLimit(ctx, actor.UserID, "maxPayoutAmount")
+	if !found || limit <= 0 {
+		return nil
+	}
+	amount, ok := payoutAmount(payload)
+	if !ok {
+		// A parked payout with no amount settles the whole balance; there is nothing to compare
+		// here, and a capped requester already had to state the amount when it was parked.
+		return nil
+	}
+	if amount > limit {
+		return fmt.Errorf("%w: %d paisa is above your %d paisa limit", ErrAmountLimit, amount, limit)
+	}
+	return nil
 }
 
 /* ---------------------------------------------------------------- HTTP */
@@ -338,6 +385,8 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, ErrNotAllowed):
 		httpx.Fail(w, http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, ErrAmountLimit):
+		httpx.Fail(w, http.StatusForbidden, "amount_limit_exceeded", err.Error())
 	case errors.Is(err, ErrUnknownAction):
 		httpx.Fail(w, http.StatusBadRequest, "unknown_action", "this action has no registered executor")
 	default:

@@ -58,7 +58,7 @@ export function ThemeSegmentedControl({ className }: { className?: string }) {
             title={HINT[option]}
             onClick={() => setPreference(option)}
             className={cn(
-              "focus-ringed relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] font-medium transition-colors",
+              "focus-ringed relative inline-flex h-[36px] items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >

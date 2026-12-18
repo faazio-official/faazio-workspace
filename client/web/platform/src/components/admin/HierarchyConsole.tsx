@@ -102,7 +102,14 @@ function scopeBadges(admin: DelegatedAdmin): string[] {
  * One roster for every admin tier; the visual tree filters it and opens the guided drawer
  * pre-set to a role or a missing region.
  */
-export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
+export function HierarchyConsole({
+  scope,
+  defaultRole,
+}: {
+  scope: ConsoleScope;
+  /** Preselects one tier chip, so the old district-admins board keeps its own roster view. */
+  defaultRole?: string;
+}) {
   const [catalog, setCatalog] = useState<HierarchyCatalog | null>(null);
   const [geo, setGeo] = useState<HierarchyGeo | null>(null);
   const [admins, setAdmins] = useState<DelegatedAdmin[]>([]);
@@ -116,7 +123,9 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
   const devicesAllowed = can(session, "portalUsers.read");
   const [devicesFor, setDevicesFor] = useState<DelegatedAdmin | null>(null);
 
-  const [tierFilter, setTierFilter] = useState<string>("ALL");
+  const [tierFilter, setTierFilter] = useState<string>(
+    defaultRole && FILTER_CHIPS.some((c) => c.key === defaultRole) ? defaultRole : "ALL",
+  );
   const [query, setQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<DelegatedAdmin | null>(null);
@@ -125,7 +134,18 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
 
   const [historyFor, setHistoryFor] = useState<DelegatedAdmin | null>(null);
   const [history, setHistory] = useState<GrantHistoryEntry[] | null>(null);
-  const role = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tier") : null;
+
+  // Deep links into this console keep working: ?role= (and the legacy ?tier=) preselects a tier
+  // chip, and ?q= / ?email= / ?district= lands the search on that admin. The old district-admins
+  // board's ?email=&role=DISTRICT_ADMIN&district= links resolve to the same roster row.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tier = params.get("role") ?? params.get("tier");
+    if (tier && FILTER_CHIPS.some((c) => c.key === tier)) setTierFilter(tier);
+    const needle = params.get("q") ?? params.get("email") ?? params.get("district");
+    if (needle) setQuery(needle);
+  }, []);
 
   const load = useCallback(async () => {
     setError(null);
@@ -147,8 +167,8 @@ export function HierarchyConsole({ scope }: { scope: ConsoleScope }) {
 
   // Deep link from the old district-admins route: ?tier=DISTRICT_ADMIN preselects that chip.
   useEffect(() => {
-    if (role && FILTER_CHIPS.some((c) => c.key === role)) setTierFilter(role);
-  }, [role]);
+    if (defaultRole && FILTER_CHIPS.some((c) => c.key === defaultRole)) setTierFilter(defaultRole);
+  }, [defaultRole]);
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLowerCase();

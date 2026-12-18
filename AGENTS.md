@@ -69,6 +69,24 @@ See `ARCHITECTURE.md` (root) for the full mobile + backend design. Data ownershi
 - When a request says "the web app", scope work to `client/web/` unless the user explicitly says mobile.
 - **"run the migration" / "run migrations"** (as said in chat) = apply the SQL to the Supabase database. CI (`.github/workflows/deploy-migrations.yml`) does this automatically on a push to `main` that adds/changes a migration file, using the `DATABASE_URL` Actions secret; for a manual/out-of-band apply run `server/supabase/apply-migration.sh` with the git-ignored `server/gateway/.env` (`DATABASE_URL`). Both drive the Go migrator `server/gateway/cmd/migrate` (pgx; **no `psql`, no Docker**) statement-by-statement. Render never applies migrations (distroless image). Treat it as an actionable request — run the script (or the workflow); do not reply that it "cannot be run". See `docs/RUNBOOKS/DATABASE_MIGRATIONS.md`.
 
+## Super Admin audit & release workflow
+Scope: `/admin/super` routes under `client/web/platform/app/admin/super/`, live target
+`https://app.faazio.com/admin/super`. Rubric: `docs/UI_AUDIT_RUBRIC.md`; route tracker + verbatim
+evidence: `docs/SUPERADMIN_AUDIT.md`; full detail: `client/web/AGENTS.md` → "Super Admin audit &
+release workflow".
+- Commands: `go test -count=1 ./...` (from `server/gateway`), `npx tsc --noEmit` and `npm run build`
+  (from `client/web/platform`), `npx playwright test` (from `e2e`), `make verify` (repo root).
+- **One page per iteration** — never redesign all admin pages in one pass.
+- **No vision assumptions** — use accessibility snapshots + `getBoundingClientRect()` geometry
+  (overflow, clipped text, overlaps, wrapped tabs, card height mismatch, tiny targets).
+- **Zero fabricated passes** — log every console error, `4xx`/`5xx`, missing column/metric and
+  unverified step verbatim in `docs/SUPERADMIN_AUDIT.md`.
+- **Secrets safety** — never print, echo, log or commit keys, tokens, DB URLs, passwords.
+- **Prod browser is STRICTLY READ-ONLY** — never click Delete, Archive, Refund, Payout, Approve,
+  Save or status toggles on `https://app.faazio.com`; test mutations locally.
+- **DB migration safety** — print SQL summary, verify idempotent (`IF NOT EXISTS`, safe defaults, no
+  destructive `DROP`/`TRUNCATE`), read-only row-count pre-check first.
+
 ## Documentation map
 Structured docs live under root `docs/` (mirrors the repo layout):
 
@@ -77,6 +95,8 @@ docs/
 ├── README.md                       # index + reading order
 ├── DEVELOPER_ONBOARDING.md         # numbered getting-started guide
 ├── UI_DESIGN_SYSTEM.md             # unslop: direction, 9 passes, tokens, BRAND COLOUR SSOT, theme contract, done checklist
+├── UI_AUDIT_RUBRIC.md              # Super Admin UI & metrics audit rubric (KPIs, laws, DOM geometry, event taxonomy)
+├── SUPERADMIN_AUDIT.md             # Super Admin per-route audit tracker + verbatim evidence (workflow: client/web/AGENTS.md)
 ├── FAAZIO_USER_FLOW_GUIDE.md       # client-facing visual map: customer-app + partner-portal flows, buttons & Mermaid diagrams (must stay in sync with code)
 ├── BRAND_COLOR_MIGRATION.md        # historical royal-purple → brand-blue accent change log + revert (not the colour definition)
 ├── architecture/                   # deep-dives (mvp-backend, monolith-breakdown, mobile-app, web-portal, data-layer-sdui, server-gateway-plan, db-schema, caching-cloudflare-valkey, sdui-product-rail-zero-items, ads-system-audit, pipeline-forensic-inspection, delivery-forensics, delivery-face-gate-forensics)

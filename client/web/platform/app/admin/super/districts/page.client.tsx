@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
+import { KpiStrip } from "@/components/patterns/KpiCard";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -266,7 +267,7 @@ export function DistrictCoveragePage() {
       <SuperHubTabs hub="setup" />
 
       <PageHeader
-        title="Zones"
+        title="Districts"
         description="District master — deactivate hides it from pickers, delete retires it for 7 days."
         actions={
           <div className="flex items-center gap-1.5">
@@ -278,18 +279,43 @@ export function DistrictCoveragePage() {
         }
       />
 
+      <KpiStrip
+        items={[
+          {
+            label: "Districts in view",
+            value: live.loading ? "…" : String(live.items.length),
+            info: "Live districts matching the state filter.",
+          },
+          {
+            label: "Active",
+            value: live.loading ? "…" : String(live.items.filter((d) => d.isActive).length),
+            info: "Available in the seller district picker.",
+          },
+          {
+            label: "Inactive",
+            value: live.loading ? "…" : String(live.items.filter((d) => !d.isActive).length),
+            info: "Hidden from new pickers; existing references keep working.",
+          },
+          {
+            label: "In use",
+            value: live.loading ? "…" : String(live.items.filter((d) => d.inUse).length),
+            info: "Referenced by a seller, admin, login or delivery order — deactivate instead of delete.",
+          },
+        ]}
+      />
+
       <SectionCard title="Districts" bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search code, name or state..."
-            className="h-8 w-64 text-[12px]"
+            className="h-[36px] w-64 text-[12px]"
             aria-label="Search districts"
           />
           <div className="w-48">
             <Select value={stateFilter} onValueChange={setStateFilter}>
-              <SelectTrigger className="h-8 text-[12px]">
+              <SelectTrigger className="h-[36px] text-[12px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -382,7 +408,7 @@ export function DistrictCoveragePage() {
                     ) : (
                       <Link
                         href={`/admin/super/districts/${row.districtCode}`}
-                        className="text-primary hover:underline"
+                        className="inline-flex min-h-[36px] items-center text-primary hover:underline"
                       >
                         {row.districtCode}
                       </Link>
