@@ -153,21 +153,21 @@ func TestFinancialsRevenueBreakdown(t *testing.T) {
 	if got.Previous == nil {
 		t.Fatal("previous is nil for a 30-day window, want the comparison snapshot")
 	}
-	// The previous window holds exactly the 45-day-old order and its ads click.
+	// The previous window holds exactly the 45-day-old order (commission 9000) and its ads click.
 	if got.Previous.TotalSalesPaisa != 100000 {
 		t.Errorf("previous.totalSalesPaisa = %d, want 100000", got.Previous.TotalSalesPaisa)
 	}
 	if got.Previous.AdsRevenuePaisa != 999 {
 		t.Errorf("previous.adsRevenuePaisa = %d, want 999", got.Previous.AdsRevenuePaisa)
 	}
-	if got.Previous.CommissionPaisa != 0 {
-		t.Errorf("previous.commissionPaisa = %d, want 0", got.Previous.CommissionPaisa)
+	if got.Previous.CommissionPaisa != 9000 {
+		t.Errorf("previous.commissionPaisa = %d, want 9000", got.Previous.CommissionPaisa)
 	}
 	if got.Previous.DeliveryCutPaisa != 0 {
 		t.Errorf("previous.deliveryCutPaisa = %d, want 0", got.Previous.DeliveryCutPaisa)
 	}
-	if got.Previous.NetPlatformRevenuePaisa != 999 {
-		t.Errorf("previous.netPlatformRevenuePaisa = %d, want 999", got.Previous.NetPlatformRevenuePaisa)
+	if got.Previous.NetPlatformRevenuePaisa != 9999 {
+		t.Errorf("previous.netPlatformRevenuePaisa = %d, want 9999", got.Previous.NetPlatformRevenuePaisa)
 	}
 
 	// All time (no `days`) is what /admin/super Home has always read: every order and every click.
