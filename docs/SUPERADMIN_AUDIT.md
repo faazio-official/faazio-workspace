@@ -51,11 +51,11 @@ every route below is audited on its own turn).
 | `/admin/super/district-admins` (Settings / District Admins) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | District admin accounts table with role pills | — | All interactive controls ≥36px; no overflow, 0 clipped text | DONE |
 | `/admin/super/hierarchy` (Settings / Team & Access) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Team hierarchy tree with per-node add/assign actions | — | Add buttons measured 25px and + Assign 22px → `h-[36px]` in `src/components/admin/HierarchyVisualTree.tsx`; no overflow, 0 clipped text | DONE |
 | `/admin/super/credentials` (Settings / Logins & Keys) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Shop login directory with tab chips, filters and status pills | — | Search input, Filter button and 2 popover selects measured 29px → `h-[36px]`; shop-name row links measured 19px → `inline-flex min-h-[36px]` in `app/admin/super/credentials/page.client.tsx`; no overflow, 0 clipped text | DONE |
-| `/admin/super/app-config` (Settings / App Config) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/legal` (Settings / Legal) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/audit` (Settings / Activity Log) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/settings` (Settings / Account & Theme) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/notifications` | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
+| `/admin/super/app-config` (Settings / App Config) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Remote-managed settings list with Audit trail link and per-section editors | — | Color picker measured 29px → `h-[36px]` and Audit trail link 19px → `inline-flex h-[36px]` in `app/admin/super/app-config/page.client.tsx`; no overflow, 0 clipped text | DONE |
+| `/admin/super/legal` (Settings / Legal) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Legal pages editor with document list | — | All interactive controls ≥36px; no overflow, 0 clipped text | DONE |
+| `/admin/super/audit` (Settings / Activity Log) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Activity log table with search and filters | — | Search input measured 29px → `h-[36px]` in `app/admin/super/audit/page.client.tsx`; no overflow, 0 clipped text | DONE |
+| `/admin/super/settings` (Settings / Account & Theme) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Account section with segmented theme control | — | Auto/Light/Dark segmented buttons measured 28px → `h-[36px]` in `src/components/layout/ThemeToggle.tsx`; no overflow, 0 clipped text | DONE |
+| `/admin/super/notifications` | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Notifications center with per-item actions | — | All interactive controls ≥36px; no overflow, 0 clipped text | DONE |
 
 ## Per-route log (append verbatim evidence)
 
