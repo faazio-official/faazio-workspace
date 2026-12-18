@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { can } from "@/lib/auth/permissions";
+import { canEnter } from "@/lib/auth/permissions";
 import { normalizeNavPath, SUPER_HUBS, type SuperHubKey, type SuperHubTab } from "@/components/layout/nav";
 import { useSession } from "@/lib/hooks/useSession";
 
@@ -17,7 +17,7 @@ export function SuperHubTabs({ hub, className }: { hub: SuperHubKey; className?:
   const session = useSession();
   const pathname = usePathname();
   const current = normalizeNavPath(pathname);
-  const tabs = HUB_TABS[hub].filter((tab) => !tab.capability || can(session, tab.capability));
+  const tabs = HUB_TABS[hub].filter((tab) => canEnter(session, tab));
   if (tabs.length === 0) return null;
 
   return (

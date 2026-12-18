@@ -97,7 +97,7 @@ Entry: `app/admin/super/hierarchy/page.client.tsx` (18 lines): `PageHeader` "Hie
 
 ### 1.5 Other pages under `app/admin/super/`
 
-All folders: `ads, analytics, app-config, approvals, audit, categories, coupons, coverage, credentials, delivery-boys, delivery/{manual-allocation,payouts}, district-admins, district-payouts, districts(+[code]), fee-change-requests, festival, food-master, gst-rates, hierarchy, layouts, legal, notifications, orders(+[id]), payouts, pricing, product-views, products, referrals, rewards, sdui, sell-with-us-drafts, seller-change-requests, sellers(+[id]), settings, users, velocity`.
+All folders: `ads, analytics, app-config, approvals, audit, categories, coupons, coverage, credentials, delivery-boys, delivery/payouts, district-admins, district-payouts, districts(+[code]), fee-change-requests, festival, food-master, gst-rates, hierarchy, layouts, legal, notifications, orders(+[id]), payouts, pricing, product-views, products, referrals, rewards, sdui, sell-with-us-drafts, seller-change-requests, sellers(+[id]), settings, users, velocity, zones`. Manual allocation has no folder of its own any more: it is the `?tab=dispatch` view of `zones` (`app/admin/super/zones/page.client.tsx`), with `admin/super/delivery/manual-allocation` a redirect.
 
 Admin-people-relevant ones:
 - `/admin/super/users/page.client.tsx` — **customer directory only** (search/state/district/pagination, "Read-only" header, lines 94–98); grouped under Governance nav, a naming trap.

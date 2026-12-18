@@ -38,8 +38,12 @@ func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	from := parseDateParam(r.URL.Query().Get("from"), false)
 	to := parseDateParam(r.URL.Query().Get("to"), true)
+	// ?zoneId= narrows the board to one delivery zone (the Zones inspector's per-zone view). It
+	// is a filter, never a scope: the district claim above still applies, so a district admin
+	// cannot reach another district's orders by guessing a zone id.
 	items, err := h.repo.AdminOrders(r.Context(), district, state, status,
-		strings.TrimSpace(r.URL.Query().Get("storeId")), from, to,
+		strings.TrimSpace(r.URL.Query().Get("storeId")),
+		strings.TrimSpace(r.URL.Query().Get("zoneId")), from, to,
 		httpx.LimitParam(r, 100, 200))
 	if err != nil {
 		h.writeErr(w, err)
@@ -254,7 +258,7 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	var created Order
 	if o.OrderID != "" {
 		created, err = h.repo.ReallocateOrder(r.Context(), o.OrderID, rider.RiderID, mode,
-			o.DistrictCode, fare, expires, totalMeters, etaSeconds, req.Immediate)
+			o.DistrictCode, o.ZoneID, fare, expires, totalMeters, etaSeconds, req.Immediate)
 	} else {
 		orderID := "dlv-" + shortID()
 		pickupID := "stop-" + shortID()
@@ -275,7 +279,7 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 			TotalDistanceMeters: totalMeters, EstimatedDurationSecs: etaSeconds,
 			PayoutAmountPaisa: fare,
 			DistrictCode:      o.DistrictCode, PayoutMode: mode, CalculatedFarePaisa: &fare,
-		}, []Stop{pickup, drop}, expires, req.Immediate)
+		}, []Stop{pickup, drop}, expires, req.Immediate, o.ZoneID)
 	}
 	if err != nil {
 		h.writeErr(w, err)

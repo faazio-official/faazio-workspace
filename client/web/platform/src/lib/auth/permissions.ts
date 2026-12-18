@@ -29,6 +29,22 @@ export function can(user: Pick<AuthUser, "capabilities"> | null | undefined, cap
   return caps.includes("*") || caps.includes(capability);
 }
 
+/**
+ * Whether a nav entry or page is reachable. A single `capability` is the ordinary key; `anyOf`
+ * is the either-of guard a shared screen needs (Zones is the Map & Zones console on
+ * `districts.read` *or* the Dispatch tab on `delivery.dispatch`, so neither grant locks anyone
+ * out). Holding the single key or any one of the either-of keys grants access; no guard at all
+ * means always reachable.
+ */
+export function canEnter(
+  user: Pick<AuthUser, "capabilities"> | null | undefined,
+  guard: { capability?: Capability | undefined; anyOf?: readonly Capability[] | undefined },
+): boolean {
+  if (guard.capability && can(user, guard.capability)) return true;
+  if (guard.anyOf && guard.anyOf.length > 0) return guard.anyOf.some((key) => can(user, key));
+  return !guard.capability;
+}
+
 export function homeFor(role: Role): string {
   if (role === "SELLER") return "/seller/orders";
   if (

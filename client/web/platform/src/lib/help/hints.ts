@@ -553,12 +553,12 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     changesMade: "Activating puts a rider on jobs; suspending removes them from delivery.",
     app: ["delivery"],
   },
-  "/admin/super/delivery/manual-allocation": {
-    what: "Delivery-ready orders across every district with no rider, plus unaccepted offers.",
-    how: "Filter by district, open an order, pick a rider by road distance, then choose the payout mode.",
-    whyCreated: "So a super admin can unblock any district's stuck deliveries.",
-    boundedWorkflow: "Manual allocation: filter district → open order → pick rider → allocate.",
-    changesMade: "Allocating creates the rider's job in the delivery app.",
+  "/admin/super/zones": {
+    what: "Zones & Map with a Dispatch tab: the H3 zones across every district and the orders waiting for a rider.",
+    how: "Paint, split or merge zones on the map, or open Dispatch to pick a zone, open an order and choose the payout mode.",
+    whyCreated: "So a super admin can shape coverage and unblock any district's stuck deliveries from one screen.",
+    boundedWorkflow: "Zone shape: paint or merge → go live. Dispatch: filter zone → open order → pick rider → allocate.",
+    changesMade: "Zone edits change which H3 cells a rider serves; allocating creates the rider's job in the delivery app.",
     app: ["delivery", "consumer"],
   },
   "/admin/super/delivery/payouts": {

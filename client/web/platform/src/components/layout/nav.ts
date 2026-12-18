@@ -57,6 +57,13 @@ export interface NavItem {
    */
   capability?: CapabilityKey;
   /**
+   * Either-of guard for a screen two grants can reach (Zones: the Map & Zones console under
+   * `districts.read`, the Dispatch tab under `delivery.dispatch`). Holding the single
+   * `capability` or any one of these keys admits the entry, so folding a route into a shared
+   * screen never locks a grant out.
+   */
+  anyOf?: readonly CapabilityKey[];
+  /**
    * The hub whose tab strip lives under this entry (e.g. Rider Payouts under Payouts). Each tab
    * keeps its own capability, so folding a route into a hub never widens or narrows a grant —
    * `navGuard` is what decides access, `activeNavHref` is what highlights the sidebar.
@@ -71,6 +78,8 @@ export interface SuperHubTab {
   icon: LucideIcon;
   /** Same rule as `NavItem.capability`: the tab is hidden (and deep links are refused) without it. */
   capability?: CapabilityKey | undefined;
+  /** Same rule as `NavItem.anyOf`: either-of guard when no single capability fits. */
+  anyOf?: readonly CapabilityKey[] | undefined;
 }
 
 /**
@@ -87,7 +96,8 @@ export const SUPER_HUBS = {
   ],
   orders: [
     { label: "All Orders", to: "/admin/super/orders", icon: Activity, capability: "orders.read" },
-    { label: "Assign Rider", to: "/admin/super/delivery/manual-allocation", icon: Truck, capability: "delivery.dispatch" },
+    // Assign Rider folded into Settings → Zones as its Dispatch tab: one screen for the map, the
+    // zones and the manual allocation board they drive.
   ],
   sellers: [
     { label: "All Sellers", to: "/admin/super/sellers", icon: Store, capability: "sellers.read" },
@@ -132,7 +142,11 @@ export const SUPER_HUBS = {
   ],
   setup: [
     { label: "Districts", to: "/admin/super/districts", icon: Grid2x2, capability: "districts.read" },
-    { label: "Zones", to: "/admin/super/zones", icon: Layers, capability: "districts.read" },
+    // Zones now also hosts the Dispatch (manual allocation) tab, so it is reachable with either
+    // grant: `districts.read` for the Map & Zones console, `delivery.dispatch` for the dispatcher
+    // tab. Without the either-of guard a SUPER_ZONAL_ADMIN / JILLA_ADMIN (dispatch, no district
+    // read) would hit the no-access state on the merged page.
+    { label: "Zones", to: "/admin/super/zones", icon: Layers, anyOf: ["districts.read", "delivery.dispatch"] },
     // The District Admins board is the Team & Access console on its District tier chip, so it
     // needs the same read gate the console calls (hierarchy admins + catalog + geo).
     { label: "District Admins", to: "/admin/super/district-admins", icon: UserCog, capability: "portalUsers.read" },
@@ -196,23 +210,39 @@ export function activeNavHref(pathname: string, nav: NavItem[]) {
 /**
  * The route that owns `pathname` and the capability that guards it. A hub tab is guarded by its
  * own capability (never the hub entry's), so folding route into a hub changes only the sidebar:
- * `/admin/super/delivery/payouts` still needs `deliveryPayouts.read`, not `payouts.read`.
+ * `/admin/super/delivery/payouts` still needs `deliveryPayouts.read`, not `payouts.read`. A
+ * route with an `anyOf` guard carries it too, so a shared screen (Zones → Dispatch) admits
+ * either grant instead of the longest match's single key.
  */
 export function navGuard(
   pathname: string,
   nav: NavItem[],
-): { label: string; capability: CapabilityKey | undefined } | null {
+): {
+  label: string;
+  capability: CapabilityKey | undefined;
+  anyOf?: readonly CapabilityKey[] | undefined;
+} | null {
   const current = normalizeNavPath(pathname);
-  let best: { label: string; capability: CapabilityKey | undefined } | null = null;
+  let best: {
+    label: string;
+    capability: CapabilityKey | undefined;
+    anyOf?: readonly CapabilityKey[] | undefined;
+  } | null = null;
   let bestLen = -1;
   for (const item of nav) {
-    const routes: { label: string; to: string; capability: CapabilityKey | undefined }[] = [
-      { label: item.label, to: item.to, capability: item.capability },
+    const routes: {
+      label: string;
+      to: string;
+      capability: CapabilityKey | undefined;
+      anyOf?: readonly CapabilityKey[] | undefined;
+    }[] = [
+      { label: item.label, to: item.to, capability: item.capability, anyOf: item.anyOf },
       ...(item.hub
         ? HUB_TABS[item.hub].map((tab) => ({
             label: tab.label,
             to: tab.to,
             capability: tab.capability,
+            anyOf: tab.anyOf,
           }))
         : []),
     ];
@@ -221,7 +251,7 @@ export function navGuard(
       const exactOnly = route.to === item.to && Boolean(item.exact);
       const matches = current === href || (!exactOnly && current.startsWith(`${href}/`));
       if (matches && href.length > bestLen) {
-        best = { label: route.label, capability: route.capability };
+        best = { label: route.label, capability: route.capability, anyOf: route.anyOf };
         bestLen = href.length;
       }
     }

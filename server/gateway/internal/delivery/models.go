@@ -328,6 +328,7 @@ type Order struct {
 	EstimatedDurationSecs int64           `json:"estimatedDurationSeconds"`
 	PayoutAmountPaisa     int64           `json:"payoutAmountPaisa"`
 	DistrictCode          string          `json:"districtCode,omitempty"`
+	ZoneID                string          `json:"zoneId,omitempty"`
 	PayoutMode            string          `json:"payoutMode"`
 	ManualDistanceKm      *float64        `json:"manualDistanceKm,omitempty"`
 	ManualFarePaisa       *int64          `json:"manualFarePaisa,omitempty"`
@@ -409,6 +410,8 @@ type AdminOrder struct {
 	CompletedAt         string   `json:"completedAt,omitempty"`
 	CreatedAt           string   `json:"createdAt,omitempty"`
 	Stops               []Stop   `json:"stops,omitempty"`
+	ZoneID              string   `json:"zoneId,omitempty"`
+	ZoneCode            string   `json:"zoneCode,omitempty"`
 }
 
 // RiderCandidate is one rider in the manual-allocation picker, sorted by road distance from the

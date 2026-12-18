@@ -1117,15 +1117,16 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 		   total_distance_meters, estimated_duration_seconds, payout_amount_paisa, require_otp,
 		   district_code, payout_mode, calculated_fare_paisa, manual_distance_km, manual_fare_paisa,
 		   fare_override_reason, assigned_at, accepted_at, expires_at,
-		   payment_method, payment_status, payment_required, split_id, tip_paisa)
+		   payment_method, payment_status, payment_required, split_id, tip_paisa, zone_id)
 		values ($1,$2,$3,$4,$20,$5,$6,$7,$8,$9,nullif($10,''),$11::delivery_payout_mode,
 		        $12,$13,$14,nullif($15,''),now(),$21,$16,nullif($17,''),coalesce(nullif($18,''),'PAID'),$19,
-		        nullif($22,''),$23)`,
+		        nullif($22,''),$23,nullif($24,''))`,
 		o.OrderID, o.CustomerOrderID, o.StoreID, o.RiderID, o.RouteSequence,
 		o.TotalDistanceMeters, o.EstimatedDurationSecs, o.PayoutAmountPaisa, o.RequireOTP,
 		o.DistrictCode, payoutModeOrDefault(o.PayoutMode), o.CalculatedFarePaisa,
 		o.ManualDistanceKm, o.ManualFarePaisa, o.FareOverrideReason, expires,
-		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired, status, acceptedAt, o.SplitID, o.TipPaisa)
+		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired, status, acceptedAt, o.SplitID, o.TipPaisa,
+		o.ZoneID)
 	if err != nil {
 		return Order{}, err
 	}

@@ -24,6 +24,14 @@ const nextConfig: NextConfig = {
       // The seller Business Hub was folded into the seller console (Home = analytics). Old bookmarks
       // and already-delivered push/notification links keep resolving instead of 404ing.
       { source: "/seller/hub", destination: "/seller/analytics", permanent: true },
+      // Manual allocation moved into Settings → Zones as its Dispatch tab. Temporary first, so old
+      // bookmarks, cached tabs and already-delivered notification links land on the board instead
+      // of 404ing; flip to permanent once nothing links to the old path.
+      {
+        source: "/admin/super/delivery/manual-allocation",
+        destination: "/admin/super/zones?tab=dispatch",
+        permanent: false,
+      },
     ];
   },
 };

@@ -46,19 +46,50 @@ type StatusFilter = "ALL" | "UNASSIGNED" | "ASSIGNED" | "REJECTED";
 
 const STATUSES: StatusFilter[] = ["ALL", "UNASSIGNED", "ASSIGNED", "REJECTED"];
 
-export function ManualAllocationBoard({ scope }: { scope: Scope }) {
+export function ManualAllocationBoard({
+  scope,
+  embedded = false,
+  initialDistrictCode = "",
+  initialZoneId = "",
+}: {
+  scope: Scope;
+  /** Sits inside the Zones console's Dispatch tab: skip the page-level header and spacing. */
+  embedded?: boolean;
+  /** Pre-filters the board to the district of the zone the operator clicked on the map. */
+  initialDistrictCode?: string;
+  /** Pre-filters the board to the zone the operator clicked on the map ("" = all zones). */
+  initialZoneId?: string;
+}) {
   const session = useSession();
   const districts = useDistricts();
   const [orders, setOrders] = useState<AdminDeliveryOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [district, setDistrict] = useState(
-    scope === "DISTRICT" ? (session?.districtCode ?? "") : "",
+    scope === "DISTRICT" ? (session?.districtCode ?? "") : initialDistrictCode,
   );
+  const [zoneId, setZoneId] = useState(initialZoneId);
   const [status, setStatus] = useState<StatusFilter>("ALL");
   const [storeId, setStoreId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  // A waiting order's age and accept countdown are read from readyAt / expiresAt on this clock,
+  // so one ticker re-renders the pills; nothing is fetched for them.
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  // The Zones console owns the district + zone selection, so a clicked zone re-filters this board.
+  useEffect(() => {
+    if (scope === "SUPER") setDistrict(initialDistrictCode);
+  }, [initialDistrictCode, scope]);
+
+  useEffect(() => {
+    setZoneId(initialZoneId);
+  }, [initialZoneId]);
 
   const [selected, setSelected] = useState<AdminDeliveryOrder | null>(null);
   const [riders, setRiders] = useState<DeliveryRiderCandidate[]>([]);
@@ -92,6 +123,7 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
     try {
       const items = await listAdminDeliveryOrders({
         district: scope === "SUPER" ? district || undefined : undefined,
+        zoneId: zoneId || undefined,
         status: status === "ALL" ? undefined : status,
         storeId: storeId.trim() || undefined,
         from: from || undefined,
@@ -103,7 +135,7 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
     } finally {
       setLoading(false);
     }
-  }, [district, from, scope, status, storeId, to]);
+  }, [district, from, scope, status, storeId, to, zoneId]);
 
   useEffect(() => {
     void load();
@@ -177,21 +209,25 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
     storeId.trim() !== "" ||
     from !== "" ||
     to !== "" ||
+    zoneId !== "" ||
     (scope === "SUPER" && district !== "");
   const clearFilters = useCallback(() => {
     setStatus("ALL");
     setStoreId("");
     setFrom("");
     setTo("");
+    setZoneId("");
     if (scope === "SUPER") setDistrict("");
   }, [scope]);
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Manual delivery allocation"
-        description="Assign a rider by road distance and choose the payout mode. District admins see only their district; riders are never district-restricted."
-      />
+      {embedded ? null : (
+        <PageHeader
+          title="Manual delivery allocation"
+          description="Assign a rider by road distance and choose the payout mode. District admins see only their district; riders are never district-restricted."
+        />
+      )}
 
       <KpiStrip
         items={[
@@ -269,6 +305,22 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
                 </option>
               ))}
             </select>
+          </div>
+        ) : null}
+        {zoneId ? (
+          <div className="space-y-1">
+            <Label className="text-[11px] text-muted-foreground">Zone</Label>
+            <div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-[36px]"
+                onClick={() => setZoneId("")}
+                title="Clear the zone filter and show every zone"
+              >
+                {zoneId} · All zones
+              </Button>
+            </div>
           </div>
         ) : null}
         <div className="space-y-1">
@@ -414,6 +466,9 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
                   </TableCell>
                   <TableCell>
                     <StatusPill status={order.status} />
+                    <span className="mt-0.5 block">
+                      <WaitPill readyAt={order.readyAt} expiresAt={order.expiresAt} now={now} />
+                    </span>
                   </TableCell>
                   <TableCell className="text-right">
                     <Button size="sm" variant="outline" onClick={() => void openOrder(order)}>
@@ -593,4 +648,41 @@ export function ManualAllocationBoard({ scope }: { scope: Scope }) {
       </Dialog>
     </div>
   );
+}
+
+/**
+ * A waiting order's age: the 45-second accept window counting down when the offer is out
+ * (`expiresAt`), else how long the order has been ready (`readyAt`). Both timestamps already
+ * ride on the board payload, so nothing is fetched — and an order with neither renders nothing.
+ */
+function WaitPill({
+  readyAt,
+  expiresAt,
+  now,
+}: {
+  readyAt?: string | undefined;
+  expiresAt?: string | undefined;
+  now: number;
+}) {
+  if (expiresAt) {
+    const left = Math.round((new Date(expiresAt).getTime() - now) / 1000);
+    if (Number.isFinite(left)) {
+      return (
+        <span
+          className={
+            left <= 0 ? "num text-[11px] text-muted-foreground" : "num text-[11px] text-warning"
+          }
+        >
+          {left <= 0 ? "offer expired" : `accept ${left}s`}
+        </span>
+      );
+    }
+  }
+  if (readyAt) {
+    const mins = Math.floor((now - new Date(readyAt).getTime()) / 60000);
+    if (Number.isFinite(mins) && mins >= 0) {
+      return <span className="num text-[11px] text-muted-foreground">waiting {mins}m</span>;
+    }
+  }
+  return null;
 }

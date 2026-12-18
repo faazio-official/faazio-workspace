@@ -1,10 +1,14 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ChevronRight, Layers, Plus, RefreshCw } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { AlertTriangle, ChevronRight, Layers, Plus, RefreshCw, Truck } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import { ZONE_PALETTE, ZoneBaseMap, zoneColor } from "@/components/admin/ZoneBaseMap";
+import { ManualAllocationBoard } from "@/components/delivery/ManualAllocationBoard";
+import { can } from "@/lib/auth/permissions";
+import { useSession } from "@/lib/hooks/useSession";
 import { config } from "@/lib/config";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -79,6 +83,31 @@ function errorText(err: unknown): string {
 }
 
 export default function ZonesPage() {
+  const session = useSession();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const canMap = can(session, "districts.read");
+  const canDispatch = can(session, "delivery.dispatch");
+  // `?tab=dispatch` is the Dispatch (manual assign) view the old standalone Assign Rider page
+  // now lives in; anything else is the Zones & Map console. A dispatcher whose grant has no
+  // `districts.read` (SUPER_ZONAL_ADMIN, JILLA_ADMIN) lands on Dispatch instead of a map they
+  // cannot edit.
+  const wantsDispatch = searchParams.get("tab") === "dispatch";
+  const view: "zones" | "dispatch" = wantsDispatch || !canMap ? (canDispatch ? "dispatch" : "zones") : "zones";
+  // `?zoneId=` pre-filters the Dispatch board to the zone the operator clicked on the map, and
+  // its district narrows the board the same way the District dropdown does.
+  const linkedZoneId = searchParams.get("zoneId") ?? "";
+  const goView = useCallback(
+    (next: "zones" | "dispatch") => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (next === "dispatch") params.set("tab", "dispatch");
+      else params.delete("tab");
+      const query = params.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname);
+    },
+    [pathname, router, searchParams],
+  );
   const districts = useDistricts();
   const [stateFilter, setStateFilter] = useState("ALL");
   const [districtFilter, setDistrictFilter] = useState("ALL");
@@ -163,6 +192,13 @@ export default function ZonesPage() {
   const selected = useMemo(
     () => visible.find((z) => z.zoneId === selectedId || z.zoneCode === selectedId) ?? null,
     [selectedId, visible],
+  );
+
+  // The zone named by `?zoneId=` on the Dispatch view, resolved against every loaded zone (not
+  // the filtered list) so its district pre-filter survives a district filter change.
+  const linkedZone = useMemo(
+    () => zones.find((z) => z.zoneId === linkedZoneId || z.zoneCode === linkedZoneId) ?? null,
+    [linkedZoneId, zones],
   );
 
   // The console reads District → Zones: every zone sits under its district, so a district-named
@@ -373,12 +409,44 @@ export default function ZonesPage() {
         title="Zones"
         description="District → many Zones. Paint H3 cells, split or merge zones and watch live demand."
         actions={
-          <Button size="sm" onClick={() => setCreateOpen((v) => !v)}>
-            <Plus className="mr-1.5 size-3.5" /> New Zone
-          </Button>
+          view === "zones" ? (
+            <Button size="sm" onClick={() => setCreateOpen((v) => !v)}>
+              <Plus className="mr-1.5 size-3.5" /> New Zone
+            </Button>
+          ) : null
         }
       />
 
+      {/* One screen for the map and the dispatch board it feeds: Zones & Map stays the default,
+          and Dispatch is the old standalone Assign Rider page folded in as a tab. The toggle
+          only shows when the grant opens both, so a dispatcher is never offered a map they
+          cannot edit. */}
+      {canMap && canDispatch ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <FilterChip
+            label="Zones & Map"
+            active={view === "zones"}
+            onClick={() => goView("zones")}
+          />
+          <FilterChip
+            label="Dispatch (manual assign)"
+            active={view === "dispatch"}
+            onClick={() => goView("dispatch")}
+          />
+        </div>
+      ) : null}
+
+      {view === "dispatch" ? (
+        <ManualAllocationBoard
+          scope="SUPER"
+          embedded
+          initialDistrictCode={linkedZone?.districtCode ?? ""}
+          initialZoneId={linkedZone?.zoneId ?? linkedZoneId}
+        />
+      ) : null}
+
+      {view === "zones" ? (
+        <>
       <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-border bg-card px-3 py-2.5">
         <select
           aria-label="State"
@@ -751,6 +819,22 @@ export default function ZonesPage() {
                     />
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {/* Straight from the zone to its waiting orders: the Dispatch tab opens
+                        pre-filtered to this zone, so the map and the board never disagree. */}
+                    {canDispatch ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const params = new URLSearchParams(searchParams.toString());
+                          params.set("tab", "dispatch");
+                          params.set("zoneId", selected.zoneId);
+                          router.replace(`${pathname}?${params.toString()}`);
+                        }}
+                      >
+                        <Truck className="mr-1.5 size-3.5" /> Manual Assign
+                      </Button>
+                    ) : null}
                     {selected.status === "LIVE" ? (
                       <span className="inline-flex items-center rounded-md border border-border px-2.5 py-1.5 text-[12px] text-muted-foreground">
                         Live since v{selected.boundaryVersion}
@@ -1296,6 +1380,8 @@ export default function ZonesPage() {
         <p className="flex items-center gap-2 text-[12px] text-muted-foreground">
           <Layers className="size-3.5 animate-pulse" /> Saving…
         </p>
+      ) : null}
+        </>
       ) : null}
     </div>
   );

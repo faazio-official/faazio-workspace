@@ -219,6 +219,10 @@ export interface AdminDeliveryOrder {
   storeLongitude?: number;
   districtCode?: string;
   stateCode?: string;
+  /** Delivery zone the order belongs to (zone stamped on the job, else the zone that owns the
+   *  priced H3 cell) — what the Zones inspector filters the board by. Empty before zoning. */
+  zoneId?: string;
+  zoneCode?: string;
   riderId?: string;
   riderName?: string;
   riderPhone?: string;
@@ -273,6 +277,8 @@ export interface AdminDeliveryPayout {
 export async function listAdminDeliveryOrders(
   filter: {
     district?: string | undefined;
+    /** Narrows the board to one delivery zone; never widens the district scope. */
+    zoneId?: string | undefined;
     status?: string | undefined;
     storeId?: string | undefined;
     from?: string | undefined;

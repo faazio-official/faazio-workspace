@@ -52,7 +52,7 @@ import { districtName, stateForDistrict } from "@/lib/api/reference";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { FaazioWordmark } from "@/components/brand/FaazioWordmark";
 import { ThemeMenu } from "@/components/layout/ThemeToggle";
-import { ROLE_LABEL, can } from "@/lib/auth/permissions";
+import { ROLE_LABEL, canEnter } from "@/lib/auth/permissions";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 
 export function AdminShell({
@@ -77,15 +77,17 @@ export function AdminShell({
   // 0179: a delegated admin sees only what they can use, and a deep link to anything else is
   // refused below rather than rendered empty.
   const nav = useMemo(
-    () => fullNav.filter((item) => !item.capability || can(session, item.capability)),
+    () => fullNav.filter((item) => canEnter(session, item)),
     [fullNav, session],
   );
   const groups = useMemo(() => Array.from(new Set(nav.map((i) => i.group))), [nav]);
   const current = activeNavHref(pathname, nav);
   // A hub tab keeps its own capability, so a deep link to a route this grant does not cover
-  // (e.g. Rider Payouts without `deliveryPayouts.read`) still renders the no-access state.
+  // (e.g. Rider Payouts without `deliveryPayouts.read`) still renders the no-access state. An
+  // either-of route (Zones → Dispatch) admits any one of its keys, so a dispatcher never sees
+  // the no-access state on a page their grant opens.
   const route = navGuard(pathname, fullNav);
-  const deniedItem = route && route.capability && !can(session, route.capability) ? route : null;
+  const deniedItem = route && !canEnter(session, route) ? route : null;
   const closeMobileNav = useCallback(() => setMobileNav(false), []);
 
   useEffect(() => {

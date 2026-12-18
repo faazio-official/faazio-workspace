@@ -62,8 +62,8 @@ the super admin must find the order across all districts/states and read its sta
 
 - The delivery SLA is the board's **4-hour-from-placement** convention (there is no per-order
   `promised_at` column yet), not a per-seller promise.
-- The super board is read + status override only — no rider assignment (that is the delivery
-  manual-allocation board).
+- The super board is read + status override only — no rider assignment (that is the Dispatch
+  tab of Settings → Zones, `/admin/super/zones?tab=dispatch`).
 - The board shows the vendor's **district**, not a city: `checkout.addresses` has no structured
   city column, so `AdminOrderRow.districtName` (`admins.district_master`) is the location field and
   the analytics charts group by district.

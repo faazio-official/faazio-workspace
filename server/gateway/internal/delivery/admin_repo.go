@@ -25,27 +25,36 @@ const adminOrderSelect = `
 	       p.payout_mode, p.calculated_fare_paisa,
 	       p.manual_distance_km::float8, p.manual_fare_paisa, p.fare_override_reason,
 	       coalesce(co.status_date, co.placed_at, p.created_at),
-	       p.assigned_at, p.expires_at, p.completed_at, p.created_at
+	       p.assigned_at, p.expires_at, p.completed_at, p.created_at,
+	       coalesce(z.zone_id,''), coalesce(z.zone_code,'')
 	  from (%s) p
 	  join directory.stores st on st.id = p.store_id
 	  left join sellers.sellers sl on sl.seller_id = st.seller_id
 	  left join delivery.delivery_boys r on r.rider_id = p.rider_id
 	  left join checkout.orders co on co.order_id = p.customer_order_id
-	  left join checkout.addresses a on a.address_id = co.address_id`
+	  left join checkout.addresses a on a.address_id = co.address_id
+	  left join delivery.zone_h3_cells zc on zc.h3_cell = co.delivery_zone_id
+	  left join delivery.zones z
+	    on z.zone_id = coalesce(nullif(p.zone_id,''), zc.zone_id)`
 
+// The zone column is the delivery zone stamped on the job (0246) for the assigned leg and empty
+// for the unassigned leg, which is resolved from checkout.orders.delivery_zone_id — that column
+// holds the priced H3 cell, so the outer select maps it through delivery.zone_h3_cells.
 const adminPendingOrdersCTE = `
 	select d.order_id, d.customer_order_id, d.store_id, d.rider_id, d.status::text as status,
 	       d.total_distance_meters as distance_meters, d.payout_mode::text as payout_mode,
 	       d.calculated_fare_paisa, d.manual_distance_km, d.manual_fare_paisa,
 	       coalesce(d.fare_override_reason,'') as fare_override_reason,
-	       d.assigned_at, d.expires_at, d.completed_at, d.created_at
+	       d.assigned_at, d.expires_at, d.completed_at, d.created_at,
+	       coalesce(d.zone_id,'') as zone_id
 	  from delivery.delivery_orders d
 	 where d.status in ('ASSIGNED','REJECTED')
 	union all
 	select ''::text, co.order_id, st.id, ''::text, 'UNASSIGNED'::text,
 	       coalesce(round(co.delivery_distance_km * 1000),0)::int8, 'AUTOMATED'::text,
 	       null::int8, null::numeric, null::int8, ''::text,
-	       null::timestamptz, null::timestamptz, null::timestamptz, co.placed_at
+	       null::timestamptz, null::timestamptz, null::timestamptz, co.placed_at,
+	       ''::text as zone_id
 	  from checkout.orders co
 	  join directory.stores st on st.id = co.vendor_store_ids[1]
 	 where co.status = 'PACKED'
@@ -57,8 +66,10 @@ const adminPendingOrdersCTE = `
 
 // AdminOrders lists the district-scoped allocation board: pending delivery jobs (ASSIGNED /
 // REJECTED) plus PACKED orders that were never auto-dispatched. District admins pass their claim
-// in district; super admins pass "" to see every district.
-func (r *Repo) AdminOrders(ctx context.Context, district, state, status, storeID string, from, to *time.Time, limit int) ([]AdminOrder, error) {
+// in district; super admins pass "" to see every district. zoneID narrows the board to one zone
+// on top of the district claim — it never widens it, so a district admin still only sees their
+// own district's orders.
+func (r *Repo) AdminOrders(ctx context.Context, district, state, status, storeID, zoneID string, from, to *time.Time, limit int) ([]AdminOrder, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
@@ -73,10 +84,12 @@ func (r *Repo) AdminOrders(ctx context.Context, district, state, status, storeID
 		   and ($5::timestamptz is null or p.created_at >= $5)
 		   and ($6::timestamptz is null or p.created_at <= $6)
 		   and ($8 = '' or p.order_id = $8 or p.customer_order_id = $8)
+		   and ($9 = '' or coalesce(z.zone_id,'') = $9)
 		 order by coalesce(sl.district_code,''), p.created_at desc
 		 limit $7`, adminPendingOrdersCTE)
 	rows, err := r.pool.Query(ctx, q, district, strings.ToUpper(strings.TrimSpace(state)),
-		strings.ToUpper(strings.TrimSpace(status)), storeID, from, to, limit, "")
+		strings.ToUpper(strings.TrimSpace(status)), storeID, from, to, limit, "",
+		strings.TrimSpace(zoneID))
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +140,7 @@ func scanAdminOrder(row pgx.Row) (AdminOrder, error) {
 		&o.DropLatitude, &o.DropLongitude, &o.OrderValuePaisa,
 		&o.DistanceMeters, &o.PayoutMode, &o.CalculatedFarePaisa,
 		&o.ManualDistanceKm, &o.ManualFarePaisa, &o.FareOverrideReason,
-		&readyAt, &assigned, &expires, &completed, &created)
+		&readyAt, &assigned, &expires, &completed, &created, &o.ZoneID, &o.ZoneCode)
 	if err != nil {
 		return AdminOrder{}, err
 	}
@@ -233,8 +246,10 @@ func (r *Repo) OrderScope(ctx context.Context, orderID string) (district, state 
 // ReallocateOrder assigns an existing ASSIGNED/REJECTED job to an admin-chosen rider and records
 // the payout mode + calculated fare snapshot. A rider who already declined the job is refused.
 // accepted=true lands the job already accepted (manual immediate) with no offer window and moves
-// the rider's load in the same transaction under a rider-row lock.
-func (r *Repo) ReallocateOrder(ctx context.Context, orderID, riderID, mode, district string, calculatedFare int64, expiresAt *time.Time, totalMeters, etaSeconds int64, accepted bool) (Order, error) {
+// the rider's load in the same transaction under a rider-row lock. zoneID stamps
+// delivery.delivery_orders.zone_id (0246) so the Zones overview live-orders count stays accurate;
+// an empty zoneID keeps whatever zone the job already carried.
+func (r *Repo) ReallocateOrder(ctx context.Context, orderID, riderID, mode, district, zoneID string, calculatedFare int64, expiresAt *time.Time, totalMeters, etaSeconds int64, accepted bool) (Order, error) {
 	if err := r.ready(); err != nil {
 		return Order{}, err
 	}
@@ -269,13 +284,14 @@ func (r *Repo) ReallocateOrder(ctx context.Context, orderID, riderID, mode, dist
 		       completed_at=null, expires_at=$3, total_distance_meters=$4,
 		       estimated_duration_seconds=$5, payout_mode=$6::delivery_payout_mode,
 		       district_code=coalesce(nullif($8,''), district_code),
+		       zone_id=coalesce(nullif($11,''), zone_id),
 		       calculated_fare_paisa=$7, payout_amount_paisa=$7,
 		       manual_distance_km=null, manual_fare_paisa=null, fare_override_reason=null,
 		       dispatch_attempts=dispatch_attempts + 1, updated_at=now()
 		 where order_id=$1 and status in ('ASSIGNED','REJECTED')
 		   and not (excluded_rider_ids ? $2)`,
 		orderID, riderID, expires, totalMeters, etaSeconds, payoutModeOrDefault(mode),
-		calculatedFare, district, status, acceptedAt)
+		calculatedFare, district, status, acceptedAt, zoneID)
 	if err != nil {
 		return Order{}, err
 	}
@@ -289,7 +305,10 @@ func (r *Repo) ReallocateOrder(ctx context.Context, orderID, riderID, mode, dist
 }
 
 // CreateManualOrder creates a delivery job for a PACKED order that was never auto-dispatched.
-func (r *Repo) CreateManualOrder(ctx context.Context, o Order, stops []Stop, expiresAt *time.Time, accepted bool) (Order, error) {
+// zoneID stamps delivery.delivery_orders.zone_id (0246) with the zone the order was priced
+// under, so the Zones overview's live-orders count sees the job; an empty zoneID stores null.
+func (r *Repo) CreateManualOrder(ctx context.Context, o Order, stops []Stop, expiresAt *time.Time, accepted bool, zoneID string) (Order, error) {
+	o.ZoneID = zoneID
 	return r.CreateOrder(ctx, o, stops, "", nil, expiresAt, accepted)
 }
 

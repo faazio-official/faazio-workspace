@@ -51,7 +51,7 @@
 |---|---|
 | Seller console | `/seller` → `/seller/orders`, `products`, `products/new`, `products/[id]/edit`, `inventory`, `menus`, `pricing`, `orders`, `orders/[id]`, `order-history`, `prescriptions`, `payments`, `offers`, `promotions` (→ offers), `ads`, `analytics`, `stores`, `fee-history`, `reviews`, `settings`, `support`, `notifications`, `onboarding`, `outlet-info`, `restaurant-status`, `rush-hour`, `explore` |
 | District admin | `/admin/district` + analytics, addons/queue, audit, blood, content, coupons, customers, delivery-boys, delivery/manual-allocation, delivery/payouts, fee-change-requests, festival, orders, pricing-audit, products, products/queue, sellers, sellers/[id], settings, support |
-| Super admin | `/admin/super` + ads, analytics, app-config, audit, categories, food-master, coupons, coverage, credentials, delivery-boys, delivery/manual-allocation, delivery/payouts, district-admins, districts, districts/[code], fee-change-requests, seller-change-requests, festival, gst-rates, orders, orders/[id], payouts, products, rewards, sdui, sellers, settings, users |
+| Super admin | `/admin/super` + ads, analytics, app-config, audit, categories, food-master, coupons, coverage, credentials, delivery-boys, delivery/payouts, district-admins, districts, districts/[code], fee-change-requests, seller-change-requests, festival, gst-rates, orders, orders/[id], payouts, products, rewards, sdui, sellers, settings, users, zones (+ `?tab=dispatch` manual allocation) |
 
 ## State
 
