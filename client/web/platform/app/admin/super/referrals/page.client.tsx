@@ -74,7 +74,7 @@ function ReferralsPage() {
             aria-label="Status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="h-8 rounded-md border border-border bg-background px-2 text-[13px]"
+            className="h-[36px] rounded-md border border-border bg-background px-2 text-[13px]"
           >
             <option value="">All</option>
             <option value="PENDING">Pending</option>

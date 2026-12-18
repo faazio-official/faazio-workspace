@@ -151,7 +151,7 @@ function SuperFestival() {
           <div className="space-y-1.5">
             <Label>State</Label>
             <Select value={overrideState} onValueChange={setOverrideState}>
-              <SelectTrigger>
+              <SelectTrigger className="h-[36px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -236,7 +236,7 @@ function SuperFestival() {
           <div className="space-y-1.5">
             <Label htmlFor="g-sector">Sector</Label>
             <Select value={sector} onValueChange={(v) => setSector(v as Sector | "ALL")}>
-              <SelectTrigger id="g-sector">
+              <SelectTrigger id="g-sector" className="h-[36px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -324,7 +324,7 @@ function SuperFestival() {
                         toast.success(`Campaign moved to ${value}`);
                       }}
                     >
-                      <SelectTrigger className="ml-auto h-8 w-36">
+                      <SelectTrigger className="ml-auto h-[36px] w-36">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

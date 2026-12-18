@@ -72,7 +72,7 @@ function SuperCoupons() {
               <ComponentHelp id="coupon-sector" label="About the coupon sector" />
             </div>
             <Select value={sector} onValueChange={(v) => setSector(v as Sector | "ALL")}>
-              <SelectTrigger>
+              <SelectTrigger className="h-[36px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

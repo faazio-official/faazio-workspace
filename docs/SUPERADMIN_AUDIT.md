@@ -31,12 +31,12 @@ every route below is audited on its own turn).
 | `/admin/super/menus` (Items to Review / Food Dishes) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Dish rows with per-store grouping and edit drawer | — | Search input and store filter measured 29px → `h-[36px]` in `app/admin/super/menus/page.client.tsx`; no overflow, 0 clipped text | DONE |
 | `/admin/super/categories` (Categories / Categories) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Tree + flat sub-category views, trash section, add/edit dialogs | — | Search + status filter `h-8` (29px) → `h-[36px]`; view-toggle and chip buttons raised to 34px hit area; no overflow, 0 clipped text | DONE |
 | `/admin/super/food-master` (Categories / Food List) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Food list rows with tags/edit | — | Search input `h-8` (29px) → `h-[36px]`; no overflow, 0 clipped text | DONE |
-| `/admin/super/users` (Customers / Directory) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/rewards` (Customers / Rewards) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/referrals` (Customers / Referrals) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/coupons` (Offers & Ads / Coupons) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/festival` (Offers & Ads / Festival) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
-| `/admin/super/ads` (Offers & Ads / Ads) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
+| `/admin/super/users` (Customers / Directory) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Directory table with per-user drilldown | — | Search input + role select measured 29px → `h-[36px]` in `app/admin/super/users/page.client.tsx`; no overflow, 0 clipped text | DONE |
+| `/admin/super/rewards` (Customers / Rewards) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Balances + ledger tables with earn/redeem rate form | — | Redeem-app select had no explicit height → `h-[36px]`; no overflow, 0 clipped text | DONE |
+| `/admin/super/referrals` (Customers / Referrals) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Referral table with status pills | — | Status select `h-8` (29px) → `h-[36px]`; no overflow, 0 clipped text | DONE |
+| `/admin/super/coupons` (Offers & Ads / Coupons) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Coupon table with sector/status pills | — | Sector select had no explicit height (29px) → `h-[36px]`; no overflow, 0 clipped text | DONE |
+| `/admin/super/festival` (Offers & Ads / Festival) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | KPI strip (Campaigns / Live / Scheduled / Ended) + campaign table | — | 2 sector selects + per-campaign status select `h-8` (29px) → `h-[36px]`; 26px StatusPill entries are non-interactive spans, not targets; no overflow, 0 clipped text | DONE |
+| `/admin/super/ads` (Offers & Ads / Ads) | Prod read-only 2026-12-18: zero `4xx`/`5xx` resources | Ads board with placements and creatives | — | All interactive controls ≥36px; no overflow, 0 clipped text | DONE |
 | `/admin/super/sdui` (App Look / Home Layout) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/layouts` (App Look / Past Versions) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/payouts` (Payouts / Seller Payouts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |

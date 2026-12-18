@@ -115,13 +115,13 @@ function PlatformUsers() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, phone, customer id or pincode"
-              className="h-9 w-72"
+              className="h-[36px] w-72"
             />
             <ComponentHelp id="user-search" label="About searching users" />
           </div>
           <div className="flex items-center gap-1.5">
             <Select value={stateCode} onValueChange={setStateCode}>
-              <SelectTrigger className="h-9 w-36">
+              <SelectTrigger className="h-[36px] w-36">
                 <SelectValue placeholder="State" />
               </SelectTrigger>
               <SelectContent>
