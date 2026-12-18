@@ -23,6 +23,9 @@ leg seeded in Valkey with a dummy key) so nothing leaves the machine.
 | Workflow | Apps touched | Test | Persisted outcome asserted |
 | --- | --- | --- | --- |
 | Food order: place → COD → rider online → seller accept/pack (auto-dispatch) → rider accept → pickup OTP → collected → COD gate → handover OTP → complete | customer, seller, delivery partner | `internal/server/food_simulation_integration_test.go` `TestFoodCrossAppSimulation` | `checkout.orders.status = Delivered`, `delivery.delivery_orders.status = ROUTE_COMPLETE`, `payment_received = true`, >=1 `checkout.payments` row `PAID`, >=1 `delivery.delivery_payouts` row |
+| Seller rejection with refund: customer order → COD payment → seller `PUT /seller/orders/{id}/reject` | customer, seller | `internal/server/qa_flows_integration_test.go` `TestSellerRejectRefundsPaidOrder` | `checkout.orders.status = REJECTED` with `rejection_reason`, exactly the paid payment rows moved to `REFUNDED`, none left `PAID` |
+| Rider job rejection/release: pack → auto-dispatch → rider `POST /delivery/{id}/reject` | customer, seller, delivery partner | `TestRiderRejectReleasesDispatchJob` | rejecting rider recorded in `excluded_rider_ids`, `dailyRejectCount >= 1`, job either `REJECTED` (held) or `ASSIGNED` to a different rider with `dispatch_attempts` incremented |
+| Admin control-plane writes: app-config upsert, rider order-block | admin, delivery partner | `TestAdminMutationsPersistBusinessState` | row persisted in `admins.app_config` (`category`, JSON `value`), `delivery.delivery_boys.order_blocked_until` set |
 | Role × route access: anonymous, shopper, SELLER, DISTRICT_ADMIN, DISTRICT_SUB_ADMIN, SUPER_ADMIN over settlements, admin seller payouts, payout invoices, delivery boys, delivery payout settings, app config | admin, seller, delivery, customer | `internal/server/authorization_matrix_test.go` | 401 for anonymous, 403 for un-granted role/capability, 2xx for granted role; delegated `*_SUB_ADMIN` falls back to the authz capability map |
 
 ## Checkout / ordering invariants
@@ -48,10 +51,10 @@ leg seeded in Valkey with a dummy key) so nothing leaves the machine.
 
 ## Open gaps (tracked in DEFECT_REGISTER / TEST_COVERAGE_MATRIX)
 
-- Admin mutations beyond authorization (seller approval/rejection, payout settlement
-  approve/pay, app-config writes) have no cross-app persisted-outcome simulation yet.
-- Seller rejection/cancel → refund path, and delivery failure/reassignment, lack end-to-end
-  tests.
+- Admin mutations beyond the ones simulated above (seller approval/rejection of applications,
+  payout settlement approve/pay) have no cross-app persisted-outcome simulation yet.
+- Delivery failure-at-door / failed-stop recovery and customer-initiated cancel/refund lack
+  end-to-end tests.
 - Maestro mobile flows are not run in CI; Razorpay/FCM/Maps/R2 suites stay
   `BLOCKED_EXTERNAL_CONFIGURATION` without repository secrets.
 - `TestVendorRatingGate` was observed failing once (`item_unavailable`) and passed on rerun —
