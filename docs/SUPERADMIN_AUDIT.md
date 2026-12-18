@@ -20,7 +20,7 @@ every route below is audited on its own turn).
 | `/admin/super/product-views` (Insights / Views) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/coverage` (Insights / Data Map) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/orders` (Orders / All Orders) | Prod read-only 2026-12-18: zero `4xx`/`5xx` on reload, console clean | Was 4-card strip (Total / Open / Out for delivery / Delivered today); now **6 cards** adding **SLA overdue** and **Cancellation rate** (local; prod re-check pending deploy) | KPT / rider-wait / refund-% need gateway aggregates (not exposed on `/admin/orders`) — logged open | Inputs/selects measured **29px** on prod (13px root) → `h-[36px]`; table scrolls inside wrapper at 390px, no page overflow; 3px internal overflow on the `space-y-4` wrapper (cause not identified) | IN_PROGRESS (local fix; F pending deploy) |
-| `/admin/super/delivery/manual-allocation` (Orders / Assign Rider) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
+| `/admin/super/delivery/manual-allocation` (Orders / Assign Rider) | Prod read-only 2026-12-18: zero `4xx`/`5xx` on reload, console clean | Had no KPI strip (plain "0 orders · ₹0" text); now **5 cards** — Orders waiting / Unassigned / Offer pending / Rejected / Value waiting (local; prod re-check pending deploy) | All five derive from the loaded `/admin/delivery/orders` rows; no server aggregate exists yet | 5 filter controls measured **29px** on prod → `h-[36px]`; no page overflow at desktop or 390px; empty state was misleading under active filters → filter-aware empty state + Clear filters button | IN_PROGRESS (local fix; F pending deploy) |
 | `/admin/super/sellers` (Sellers / All Sellers) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/sell-with-us-drafts` (Sellers / New Drafts) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
 | `/admin/super/fee-change-requests` (Sellers / Fee Requests) | Not yet audited | Not yet checked | Not yet checked | Not yet measured | PENDING |
@@ -157,4 +157,43 @@ Playwright E2E, gateway tests (no local stack session). Visually not re-rendered
 
 **F.** Pending deploy — not claimed.
 
-_Next route: `/admin/super/delivery/manual-allocation` (Orders / Assign Rider) — say "next" to start A._
+### `/admin/super/delivery/manual-allocation` — 2026-12-18 (A, B, C, D local; F pending deploy)
+
+**A. Live prod read-only audit** (`https://app.faazio.com/admin/super/delivery/manual-allocation`,
+1440×900 and 390×844; navigation, reload and DOM measurement only, zero mutations):
+- Network: zero `4xx`/`5xx` in `performance` entries on reload. Console (`pageConsole`): clean.
+- Data visible: empty state — "0 orders · ₹0", "Orders awaiting allocation — Nothing waiting / Every
+  delivery-ready order in this scope already has a rider."; banner "DISTRICT PAYOUT ACCOUNT — No
+  verified district payout account yet."
+- Geometry: `scrollWidth == clientWidth` at desktop and 390px (no page overflow, no clipped text).
+- Finding (touch targets): District select, Status select, Store ID, From and To date inputs all
+  measure **29px** tall (13px root ⇒ `h-9`).
+- Finding (missing KPI strip): the page has no `KpiStrip`; a single muted "0 orders · ₹0" line sits
+  at the right edge of the filter row and drops to its own row at 390px.
+- Finding (empty state): when a filter is active the same "Every delivery-ready order in this scope
+  already has a rider" message shows, which is false under an active filter and offers no next step.
+
+**B. Rubric mapping** — "what needs my action now" for allocation: Unassigned (no offer out yet) and
+Rejected (rider declined, needs re-allocation). All derivable from the loaded rows' `status` and
+`orderValuePaisa`.
+
+**C. Fix** (`client/web/platform/src/components/delivery/ManualAllocationBoard.tsx`; shared by the
+SUPER and DISTRICT scopes):
+- `KpiStrip` 5 cards: Orders waiting / Unassigned / Offer pending / Rejected / Value waiting (`…`
+  while loading). Removed the now-duplicate "N orders · ₹X" text line.
+- Touch targets: the 5 filter controls `h-9` → `h-[36px]`.
+- Filter-aware empty state: with any filter set → "No orders match these filters" + Clear filters
+  button (also added to the filter row when filters are active); without filters the existing
+  "Nothing waiting" copy stays.
+- Not changed: no backend/API change.
+
+**D. Local verification** — baseline before edit: `npx vitest run` 26 files / 182 tests passed.
+After edit: `npx tsc --noEmit` exit 0. Not run: `vitest` after edit, `next build`, Playwright E2E,
+gateway tests. Not visually verified locally: the built-in check browser is not available in this
+build and the local portal requires a real session; **prod re-check F pending deploy**.
+
+**E. Migration** — none needed.
+
+**F.** Pending deploy — not claimed.
+
+_Next route: `/admin/super/sellers` (Sellers / All Sellers) — say "next" to start A._
