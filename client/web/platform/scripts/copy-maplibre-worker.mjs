@@ -4,7 +4,7 @@
 // MapLibre derives its default worker URL from import.meta.url of the bundled library, which under
 // Next (Turbopack) points at a sibling file next to a chunk Next never serves — the request hits the
 // HTML 404 page and the browser refuses it ("non-JavaScript MIME type of text/html"). Serving the
-// worker from public/ gives it a real static path with a JavaScript MIME type in dev and on Vercel.
+// worker from public/ gives it a real static path with a JavaScript MIME type in dev and in production.
 //
 // Runs from predev/prebuild so the copy always matches the installed maplibre-gl version.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";

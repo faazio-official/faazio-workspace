@@ -957,12 +957,12 @@ browser                        Next.js route handlers                 Go gateway
 - **Secrets** — `PORTAL_JWT_SECRET` and `PORTAL_PEPPER` are Render env vars (never committed);
   provisioning/rotation/unlock steps live in `docs/RUNBOOKS/PORTAL_AUTH.md`.
 - **Diagnostics** — `GET /api/auth/portal/status` is an unauthenticated, rate-limited probe that joins
-  the two dashboards: it reports `portalEnabled` (Vercel build-time `NEXT_PUBLIC_GATEWAY_URL`),
+  the two dashboards: it reports `portalEnabled` (build-time `NEXT_PUBLIC_GATEWAY_URL`),
   `gatewayBaseHost` (hostname only), `gatewayReachable` (`GET /health`) and `gatewayAuth`
   (`ok` | `portal_auth_unavailable` | `unreachable`, from a zero-credential `POST /auth/portal/login`
   dry-run). The login page calls it on mount and shows a pre-submit banner, so the three distinct
   `503` origins are distinguishable without DevTools. Every route echoes an `X-Request-Id` (propagated
-  to the gateway as `X-Request-Id`), so one Vercel log line correlates with the Render request log.
+  to the gateway as `X-Request-Id`), so one Worker log line correlates with the Render request log.
 - **Error codes** — `src/lib/portal/auth.ts` preserves the gateway/route `code` on a `PortalError`.
   The login page renders code-specific copy: `not_configured` (build has no gateway URL),
   `gateway_unavailable` (gateway unreachable), `portal_auth_unavailable` (Render secret missing),
@@ -1006,20 +1006,31 @@ npm run lint       # eslint (prettier is `npm run format`, not a lint error)
 npm test           # vitest run (logic tests, e.g. src/lib/api/__tests__/createProduct.test.ts)
 ```
 
-## Deployment (Vercel)
+## Deployment (Cloudflare Workers)
 
-The portal is a standard Next.js App Router app and deploys **zero-config** on
-Vercel — set the project **Root Directory** to `client/web/platform`, framework
-preset **Next.js**, build `next build`, and it produces the standard `.next`
-output. There is no custom server and no build output API bundle.
+The portal is a standard Next.js App Router app deployed to **Cloudflare Workers** with
+`@opennextjs/cloudflare` (worker `faazio-portal`). GitHub Actions
+(`.github/workflows/deploy-portal.yml`) builds and deploys on every push to `main` that touches
+`client/web/platform/**` (and on manual dispatch) using `npm run deploy`
+(`opennextjs-cloudflare build` → `opennextjs-cloudflare deploy -- --keep-vars`). Cloudflare never
+builds the app, so no Workers Builds quota is consumed; CI runs Node 22 (`engines.node >=22.19.0`,
+matching Wrangler's minimum).
+The workflow needs repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (Edit
+Cloudflare Workers), and `app.faazio.com` is attached as the Worker's custom domain. No custom
+server or separate output bundle is required.
 
 Readiness config that ships with the app:
 
-- **`vercel.json`** — security headers on every route (`X-Content-Type-Options`,
-  `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`),
-  mirroring the landing page. No rewrites/redirects/regions.
-- **`package.json` `engines.node`** (`>=22.12.0`) — pins the Vercel build Node
-  runtime (matches `client/web/landingpage`).
+- **`wrangler.jsonc`** — Worker `faazio-portal`, entry `.open-next/worker.js`, assets binding
+  `ASSETS` → `.open-next/assets`, self service binding `WORKER_SELF_REFERENCE`, compatibility flags
+  `nodejs_compat` + `global_fetch_strictly_public`, observability enabled.
+- **`open-next.config.ts`** — static-assets incremental cache with cache interception; the portal has
+  no ISR and needs no R2/D1/Durable Object cache.
+- **`next.config.ts`** — security headers on every route (`X-Content-Type-Options`,
+  `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy`), `images.unoptimized`,
+  redirects, and `initOpenNextCloudflareForDev()` for local `next dev`.
+- **`public/_headers`** — same security headers for static assets plus
+  `Cache-Control: public, max-age=31536000, immutable` for `/_next/static/*`.
 - **`public/robots.txt`** — `Disallow: /`; the console is private and every route
   also carries `metadata.robots: { index: false, follow: false }`.
 - **Brand assets** — `src/components/brand/FaazioWordmark.tsx` exports
@@ -1044,19 +1055,19 @@ Readiness config that ships with the app:
   and the landing page's `public/` in one run. `src/styles.css` provides the
   `.brand-wordmark` sizing token (20px for 14px chrome).
 
-No secrets are baked into the build: `NEXT_PUBLIC_*` values are read at build
-time, so a demo deployment that leaves them unset renders in seed mode and
-shows the `SEED MODE — not connected to gateway` badge. Set them in the Vercel
-project's Environment Variables for a live deployment.
+No secrets are baked into the build: `NEXT_PUBLIC_*` values are read at build time and inlined into
+the Worker bundle, so a build with them unset renders in seed mode. Set them as GitHub Actions
+repository variables (`vars.NEXT_PUBLIC_*`, listed in `docs/RUNBOOKS/RELEASE.md` → "Portal env
+vars"); the workflow falls back to `NEXT_PUBLIC_GATEWAY_URL=https://api.faazio.com`.
 
-Set `NEXT_PUBLIC_GATEWAY_URL` to the gateway origin. Those route handlers run on
-Vercel's Node runtime and call the gateway server-side, so the gateway's
-`ALLOWED_ORIGINS` can stay exact (the browser only ever talks to the portal
-origin). The invite-mailer env (`SMTP_*`, `OTP_EMAIL_SECRET`, `PORTAL_PUBLIC_URL`)
-is read at request time and belongs on the same portal project — the key-by-key
-table is in `docs/RUNBOOKS/RELEASE.md` → "Portal env vars". The gateway still needs `PORTAL_JWT_SECRET` + `PORTAL_PEPPER` and
-migrations `0032` + `0033` + `0034` + `0038` applied before the first login (deploy order in
-`docs/RUNBOOKS/PORTAL_AUTH.md`).
+Set `NEXT_PUBLIC_GATEWAY_URL` to the gateway origin. The route handlers run on the Worker's Node
+runtime (`nodejs_compat`) and call the gateway server-side, so the gateway's `ALLOWED_ORIGINS` can
+stay exact (the browser only ever talks to the portal origin). The invite-mailer env (`SMTP_*`,
+`OTP_EMAIL_SECRET`, `PORTAL_PUBLIC_URL`) are Cloudflare Worker runtime secrets/vars
+(`npx wrangler secret put <NAME>`), read at request time — the key-by-key table is in
+`docs/RUNBOOKS/RELEASE.md` → "Portal env vars". The gateway still needs `PORTAL_JWT_SECRET` +
+`PORTAL_PEPPER` and migrations `0032` + `0033` + `0034` + `0038` applied before the first login
+(deploy order in `docs/RUNBOOKS/PORTAL_AUTH.md`).
 ## Freshness and new deployments
 
 The portal never asks the user to reload. Two mechanisms keep a long-lived tab (the seller app's

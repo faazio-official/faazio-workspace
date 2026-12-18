@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "dev": "next dev",
@@ -12,6 +12,10 @@
     "build": "next build",
     "prebuild": "node scripts/check-env.mjs --strict && node scripts/copy-maplibre-worker.mjs",
     "start": "next start",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy -- --keep-vars",
+    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "lint": "eslint .",
     "check:theme": "node scripts/check-theme.mjs",
     "ts:check": "tsc --noEmit",
@@ -59,7 +63,7 @@
     "lucide-react": "^0.575.0",
     "maplibre-gl": "^6.22.0",
     "motion": "^14.10.1",
-    "next": "^16.4.0",
+    "next": "^16.5.3",
     "nodemailer": "^10.6.3",
     "pmtiles": "^4.5.0",
     "qrcode.react": "^4.2.0",
@@ -80,6 +84,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",
+    "@opennextjs/cloudflare": "^1.21.2",
     "@tailwindcss/postcss": "^4.2.1",
     "@types/node": "^22.16.5",
     "@types/nodemailer": "^8.0.2",
@@ -95,6 +100,7 @@
     "prettier": "^3.7.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "wrangler": "^4.176.0"
   }
 }
