@@ -335,7 +335,7 @@ function AppConfigPage() {
                 id="qr-file"
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
-                className="h-9 w-full cursor-pointer"
+                className="h-[36px] w-full cursor-pointer"
                 disabled={qrBusy}
                 onChange={(e) => void handleQrPick(e.target.files?.[0])}
               />
@@ -376,7 +376,7 @@ function AppConfigPage() {
         actions={
           <Link
             href="/admin/super/audit"
-            className="text-[13px] font-medium text-interactive hover:underline"
+            className="inline-flex h-[36px] items-center text-[13px] font-medium text-interactive hover:underline"
           >
             Audit trail →
           </Link>

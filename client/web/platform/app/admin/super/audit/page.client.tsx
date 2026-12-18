@@ -58,7 +58,7 @@ function SuperAudit() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search action, entity id or actor"
-                className="h-9 w-64"
+                className="h-[36px] w-64"
               />
               <ComponentHelp id="audit-search" label="About audit search" />
             </div>
