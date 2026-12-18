@@ -5163,12 +5163,14 @@ export async function reviewPayoutAccount(id: string, status: "VERIFIED" | "REJE
   return true;
 }
 
-/** Executive money board — GET /admin/analytics/financials (PART 2.5). */
+/** Executive money board — GET /admin/analytics/financials (PART 2.5). Every value is int8 paisa. */
 export type Financials = {
   totalSalesPaisa: number;
+  /** Commission + platform GST (the shape the Home board has always shown), not net revenue. */
   platformRevenuePaisa: number;
   sellerPayoutPaisa: number;
   gstPaisa: number;
+  /** Deprecated on the wire: the customer-paid delivery FEE only, never the rider payout. */
   deliveryPayoutPaisa: number;
   rainSurgePaisa: number;
   discountPaisa: number;
@@ -5180,6 +5182,35 @@ export type Financials = {
   onlineOrders: number;
   codCashOrders: number;
   codUpiOrders: number;
+  /** Platform fee ex-GST from the order-time snapshot. */
+  commissionPaisa: number;
+  /** Platform GST on the commission — the platform's own liability, separate from product GST. */
+  platformGstPaisa: number;
+  /** Pass-through product GST owed by the seller. */
+  productGstPaisa: number;
+  /** Realized ads click deductions (ads.sales_deductions) for the window. */
+  adsRevenuePaisa: number;
+  /** Customer delivery fee + surge for the window. */
+  customerDeliveryFeePaisa: number;
+  /** What the rider was paid for the same orders (delivery.delivery_payouts). */
+  riderPayoutPaisa: number;
+  /** customerDeliveryFeePaisa − riderPayoutPaisa; negative when the platform subsidises delivery. */
+  deliveryCutPaisa: number;
+  /** commissionPaisa + adsRevenuePaisa + deliveryCutPaisa (pass-throughs excluded). */
+  netPlatformRevenuePaisa: number;
+  /** IST-day window covered: 0 = all time. */
+  windowDays: number;
+  /** Equal-length window immediately before this one (null for an all-time slice). */
+  previous: FinancialsPrevious | null;
+};
+
+/** The compact comparison snapshot the money board returns for "vs previous period". */
+export type FinancialsPrevious = {
+  totalSalesPaisa: number;
+  netPlatformRevenuePaisa: number;
+  commissionPaisa: number;
+  adsRevenuePaisa: number;
+  deliveryCutPaisa: number;
 };
 
 export type GeoQuery = {
@@ -5197,9 +5228,17 @@ function geoParams(f: GeoQuery): string {
   return s ? `?${s}` : "";
 }
 
-export async function fetchFinancials(f: GeoQuery = {}): Promise<Financials | null> {
+/**
+ * Financials for a geo slice and an optional `days` window. No `days` (or 0) is the all-time
+ * slice the Home board reads; 1–90 is the IST-day window with its previous-period snapshot.
+ */
+export async function fetchFinancials(f: GeoQuery = {}, days?: number): Promise<Financials | null> {
   if (!remoteConfigured()) return null;
-  return remote.get<Financials>(`/admin/analytics/financials${geoParams(f)}`);
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v);
+  if (typeof days === "number" && days > 0) qs.set("days", String(days));
+  const s = qs.toString();
+  return remote.get<Financials>(`/admin/analytics/financials${s ? `?${s}` : ""}`);
 }
 
 /** What is moving — GET /admin/analytics/velocity. */

@@ -17,8 +17,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatINR, formatNumber, formatPercent } from "@/lib/format";
-import { periodDelta, sumGmv, sumOrders } from "@/lib/analytics/derive";
-import { useAnalyticsRanks, useAnalyticsSeries, usePortalLoading, useOrders, useProducts, useRoutingMetrics, useSellers, useStates } from "@/lib/api/hooks";
+import { periodDelta, sumGmv, sumOrders, windowDelta } from "@/lib/analytics/derive";
+import { useAnalyticsRanks, useAnalyticsSeries, useFinancials, usePortalLoading, useOrders, useProducts, useRoutingMetrics, useSellers, useStates } from "@/lib/api/hooks";
 
 
 const PERIODS = [7, 30, 90];
@@ -29,6 +29,7 @@ function SuperAnalytics() {
   const states = useStates();
   const series = useAnalyticsSeries("global", "", days);
   const ranks = useAnalyticsRanks(days);
+  const { data: money } = useFinancials({}, days);
   const sellers = useSellers();
   const products = useProducts();
   const orders = useOrders();
@@ -72,6 +73,17 @@ function SuperAnalytics() {
       return acc;
     }, {}),
   ).map(([label, value]) => ({ label, value }));
+
+  const moneyGmv = money?.totalSalesPaisa ?? 0;
+  const netRevenue = money?.netPlatformRevenuePaisa ?? 0;
+  const commission = money?.commissionPaisa ?? 0;
+  const platformGst = money?.platformGstPaisa ?? 0;
+  const productGst = money?.productGstPaisa ?? 0;
+  const adsRevenue = money?.adsRevenuePaisa ?? 0;
+  const customerDelivery = money?.customerDeliveryFeePaisa ?? 0;
+  const riderPayout = money?.riderPayoutPaisa ?? 0;
+  const deliveryCut = money?.deliveryCutPaisa ?? 0;
+  const takeRate = moneyGmv > 0 ? formatPercent((netRevenue / moneyGmv) * 100) : "0.0%";
 
   return (
     <div className="space-y-4">
@@ -123,6 +135,78 @@ function SuperAnalytics() {
           ]}
         />
       </DataShell>
+
+      <SectionCard
+        title="Platform revenue breakdown"
+        description={`Faazio's own revenue over ${days} days, from order-time snapshots`}
+        actions={<ComponentHelp id="platform-revenue" label="About platform revenue" />}
+      >
+        <KpiStrip
+          items={[
+            {
+              label: `Total sales (GMV, ${days}d)`,
+              value: formatINR(moneyGmv, { compact: true }),
+              deltaPercent: windowDelta(moneyGmv, money?.previous?.totalSalesPaisa),
+              compare: "vs previous period",
+              info:
+                "Paid orders only: cancelled, rejected and returned orders are out, and so is an online order that was never paid.",
+            },
+            {
+              label: "Net platform revenue",
+              value: formatINR(netRevenue, { compact: true }),
+              deltaPercent: windowDelta(netRevenue, money?.previous?.netPlatformRevenuePaisa),
+              compare: "vs previous period",
+              hint: `Take rate ${takeRate}`,
+              info:
+                "Commission + realized ads + delivery cut-out. Product GST, platform GST, TCS/TDS and rider tips are pass-throughs and are not counted here.",
+            },
+            {
+              label: "Commission & platform fee",
+              value: formatINR(commission, { compact: true }),
+              hint: `Platform GST ${formatINR(platformGst, { compact: true })}`,
+              info:
+                "Platform fee ex-GST as snapshotted at order time. The platform GST on that commission is the platform's own liability and is kept apart from product GST.",
+            },
+            {
+              label: "Ads revenue (CPC)",
+              value: formatINR(adsRevenue, { compact: true }),
+              hint: "Realized click deductions",
+              info: "Billed ad clicks for the same window — ads.sales_deductions, never a prepaid wallet top-up.",
+            },
+          ]}
+        />
+
+        <div className="mt-3 rounded-[10px] border border-border px-3 py-2.5">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px]">
+            <span>
+              Customer paid (fee + surge):{" "}
+              <span className="num font-medium">
+                {formatINR(customerDelivery, { compact: true })}
+              </span>
+            </span>
+            <span className="text-muted-foreground">−</span>
+            <span>
+              Rider payouts:{" "}
+              <span className="num font-medium">{formatINR(riderPayout, { compact: true })}</span>
+            </span>
+            <span className="text-muted-foreground">=</span>
+            <span className={deliveryCut < 0 ? "text-warning" : "text-success"}>
+              Delivery cut-out:{" "}
+              <span className="num font-medium">{formatINR(deliveryCut, { compact: true })}</span>
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {deliveryCut < 0
+              ? "Negative: rider payouts exceed what the customer paid for delivery, so the platform subsidises it."
+              : "Delivery margin on the orders in this window."}
+          </p>
+        </div>
+
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          Excludes pass-throughs: product GST ({formatINR(productGst, { compact: true })}), rider tips
+          ({formatINR(money?.tipPaisa ?? 0, { compact: true })}), TCS/TDS. Order-time snapshots.
+        </p>
+      </SectionCard>
 
       <SectionCard
         title="Routing & distance telemetry"

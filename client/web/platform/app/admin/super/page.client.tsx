@@ -198,7 +198,7 @@ function SuperDashboard() {
           <Kpi
             label="Platform revenue"
             value={formatINR(money?.platformRevenuePaisa ?? 0, { compact: true })}
-            note="Fee + platform GST"
+            note="Commission + GST on fee"
           />
           <Kpi
             label="Seller payout"

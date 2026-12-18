@@ -18,6 +18,15 @@ export function periodDelta(points: DailyPoint[], pick: (p: DailyPoint) => numbe
   return ((curr - prev) / prev) * 100;
 }
 
+/**
+ * % change of a money figure against the previous-period snapshot the money board returns with the
+ * window (undefined when there is nothing to compare — no previous snapshot, or a zero baseline).
+ */
+export function windowDelta(current: number, previous: number | undefined): number | undefined {
+  if (typeof previous !== "number" || previous === 0) return undefined;
+  return ((current - previous) / previous) * 100;
+}
+
 export function sparkline(points: DailyPoint[], pick: (p: DailyPoint) => number) {
   return points.slice(-14).map((p) => ({ value: pick(p) }));
 }

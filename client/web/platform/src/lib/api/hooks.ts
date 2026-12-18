@@ -1177,16 +1177,23 @@ export function useAnalyticsSeries(
   return items;
 }
 
-/** Executive money board (GET /admin/analytics/financials), refreshed when the geo slice changes. */
-export function useFinancials(f: api.GeoQuery = {}): { data: api.Financials | null; failed: boolean } {
+/**
+ * Executive money board (GET /admin/analytics/financials), refreshed when the geo slice or the
+ * window changes. `days` omitted is the all-time slice the Home board reads; 7/30/90 is the
+ * IST-day window with its previous-period snapshot.
+ */
+export function useFinancials(
+  f: api.GeoQuery = {},
+  days?: number,
+): { data: api.Financials | null; failed: boolean } {
   const [data, setData] = useState<api.Financials | null>(null);
   const [failed, setFailed] = useState(false);
-  const key = [f.state, f.jilla, f.district, f.zone, f.sellerId].join("|");
+  const key = [f.state, f.jilla, f.district, f.zone, f.sellerId, days ?? 0].join("|");
   useEffect(() => {
     if (!remoteConfigured()) return;
     let cancelled = false;
     api
-      .fetchFinancials(f)
+      .fetchFinancials(f, days)
       .then((rows) => {
         if (!cancelled) {
           setData(rows);

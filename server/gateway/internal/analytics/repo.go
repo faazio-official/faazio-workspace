@@ -38,7 +38,9 @@ type Ranks struct {
 const MaxDays = 90
 
 // ValidOrderFilter excludes non-money orders (cancelled / rejected / returned) from an aggregate.
-// Assumes the orders table is aliased `o`.
+// It is the status half of the filter only: every GMV and revenue read also needs PaidOrderFilter
+// (finance.go), which drops an online order that was never paid. Assumes the orders table is
+// aliased `o`.
 const ValidOrderFilter = `o.status not in ('Cancelled', 'REJECTED', 'RETURNED')`
 
 // Repo reads the live aggregate views.
@@ -51,15 +53,32 @@ func NewRepo(pool *db.Pool) *Repo { return &Repo{pool: pool} }
 
 var errDisabled = fmt.Errorf("analytics: database not configured")
 
-// Since returns the floor timestamp for an N-day window (UTC), clamped to [1, MaxDays].
-func Since(days int) time.Time {
+// ist is the platform's bookkeeping day (Asia/Kolkata). Every analytics window floor and every
+// daily bucket uses it, so the floor and the bucket can never disagree on day 0 (repo.go used to
+// floor in UTC while bucketing in IST). FixedZone keeps the offset without loading tzdata.
+var ist = time.FixedZone("Asia/Kolkata", 5*60*60+30*60)
+
+// clampDays keeps a window inside [1, MaxDays]; a non-positive value means the 30-day default.
+func clampDays(days int) int {
 	if days < 1 {
-		days = 30
+		return 30
 	}
 	if days > MaxDays {
-		days = MaxDays
+		return MaxDays
 	}
-	return time.Now().UTC().AddDate(0, 0, -days)
+	return days
+}
+
+// istDay is IST midnight of the day `offset` days from `at`.
+func istDay(at time.Time, offset int) time.Time {
+	y, m, d := at.In(ist).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, ist).AddDate(0, 0, offset)
+}
+
+// Since returns the floor instant for an N-day window: IST midnight `days` days back, clamped to
+// [1, MaxDays]. It is the same IST day the daily series buckets on.
+func Since(days int) time.Time {
+	return istDay(time.Now(), -clampDays(days))
 }
 
 // storeWhere maps a scope to the extra SQL the daily series needs. join is the extra FROM clause
@@ -97,8 +116,8 @@ func (r *Repo) Series(ctx context.Context, scope, id string, days int) ([]Point,
 		select to_char((o.placed_at at time zone 'Asia/Kolkata')::date, 'YYYY-MM-DD') as day,
 		       count(*) as orders, %s as gmv
 		  from checkout.orders o%s
-		 where o.placed_at >= $1 and %s%s
-		 group by 1 order by 1`, valueExpr, join, ValidOrderFilter, exists), args...)
+		 where o.placed_at >= $1 and %s and %s
+		 group by 1 order by 1`, valueExpr, join, PaidOrderFilter, exists), args...)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: series: %w", err)
 	}
@@ -127,7 +146,7 @@ func (r *Repo) Ranks(ctx context.Context, days int) (*Ranks, error) {
 		select s.seller_id, count(distinct o.order_id), coalesce(sum(o.total_charged_paisa), 0)
 		  from checkout.orders o
 		  join directory.stores s on s.id = any(o.vendor_store_ids)
-		 where o.placed_at >= $1 and `+ValidOrderFilter+`
+		 where o.placed_at >= $1 and `+PaidOrderFilter+`
 		 group by s.seller_id order by 3 desc`, since)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: seller ranks: %w", err)
@@ -150,7 +169,7 @@ func (r *Repo) Ranks(ctx context.Context, days int) (*Ranks, error) {
 		select s.state_code, count(distinct o.order_id), coalesce(sum(o.total_charged_paisa), 0)
 		  from checkout.orders o
 		  join directory.stores s on s.id = any(o.vendor_store_ids)
-		 where o.placed_at >= $1 and `+ValidOrderFilter+`
+		 where o.placed_at >= $1 and `+PaidOrderFilter+`
 		 group by s.state_code order by 3 desc`, since)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: state ranks: %w", err)
@@ -173,7 +192,7 @@ func (r *Repo) Ranks(ctx context.Context, days int) (*Ranks, error) {
 		select oi.product_id, count(distinct o.order_id), coalesce(sum(oi.unit_price_paisa * oi.qty), 0)
 		  from checkout.order_items oi
 		  join checkout.orders o on o.order_id = oi.order_id
-		 where o.placed_at >= $1 and `+ValidOrderFilter+`
+		 where o.placed_at >= $1 and `+PaidOrderFilter+`
 		 group by oi.product_id order by 3 desc`, since)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: product ranks: %w", err)

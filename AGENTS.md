@@ -99,7 +99,7 @@ docs/
 ├── SUPERADMIN_AUDIT.md             # Super Admin per-route audit tracker + verbatim evidence (workflow: client/web/AGENTS.md)
 ├── FAAZIO_USER_FLOW_GUIDE.md       # client-facing visual map: customer-app + partner-portal flows, buttons & Mermaid diagrams (must stay in sync with code)
 ├── BRAND_COLOR_MIGRATION.md        # historical royal-purple → brand-blue accent change log + revert (not the colour definition)
-├── architecture/                   # deep-dives (mvp-backend, monolith-breakdown, mobile-app, web-portal, data-layer-sdui, server-gateway-plan, db-schema, caching-cloudflare-valkey, sdui-product-rail-zero-items, ads-system-audit, pipeline-forensic-inspection, delivery-forensics, delivery-face-gate-forensics)
+├── architecture/                   # deep-dives (mvp-backend, monolith-breakdown, mobile-app, web-portal, data-layer-sdui, server-gateway-plan, db-schema, caching-cloudflare-valkey, sdui-product-rail-zero-items, ads-system-audit, pipeline-forensic-inspection, delivery-forensics, delivery-face-gate-forensics, revenue-forensics)
 ├── user-interaction-workflow/      # authoritative end-to-end flows per app (customer, seller, delivery, shared) + KNOWN_GAPS.md
 └── RUNBOOKS/                       # operational guides (RELEASE, CI_PIPELINE, IOS_RELEASE_WITHOUT_MACOS, DATA_FIXTURES, DATABASE_MIGRATIONS, FIREBASE_AUTH, PORTAL_AUTH, CODE_GRAPH, TROUBLESHOOTING)
 ```

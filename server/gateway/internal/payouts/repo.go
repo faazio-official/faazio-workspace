@@ -105,6 +105,12 @@ var ErrAboveBalance = errors.New("payouts: amount exceeds outstanding balance")
 // the order invoice to the paisa. Order-level TCS and TDS are allocated to each seller
 // proportionally to their gross share of the order (both remain statutory on gross, also matching
 // taxmath).
+//
+// TODO(revenue-forensics): this re-derives commission from the LIVE `directory.stores.platform_fee_pct`
+// instead of reading the order-time snapshot (`checkout.orders.platform_fee_paisa` + the per-split
+// `checkout.order_splits.platform_fee_paisa`, 0051/0221), so a later fee change rewrites what a
+// seller is paid for past orders. Deliberately left alone here — switching this to the snapshot
+// changes real seller payout balances and needs its own review.
 const sellerEarningsCTE = `
 with seller_lines as (
   select st.seller_id,

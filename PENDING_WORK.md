@@ -166,6 +166,48 @@ Headline findings, all 🟡 open (need a design decision first):
   delegated roles, and `/admin/hierarchy/*` writes are missing from the cache-invalidation table.
 ---
 
+## REVENUE — forensic audit (input to the Net Platform Revenue build)
+
+Read-only inspection of **Total Sales (GMV) and the Platform Revenue Breakdown** (commission /
+platform fee, ads fee, delivery charge cut-out) across `client/web/platform`, `server/gateway` and
+`server/supabase/migrations`, every money surface, endpoint, SQL query and DB column mapped with
+file:line citations:
+[docs/architecture/revenue-forensics.md](docs/architecture/revenue-forensics.md).
+Headline findings — the ones **fixed** by the revenue breakdown build are struck out and marked
+✅; the rest stay 🟡 open:
+
+- ✅ `Financials` (`GET /admin/analytics/financials`) took no window and returned no
+  previous-period comparison. It now takes `?days=` (1–90, IST day floor; omitted = the all-time
+  slice `/admin/super` Home still reads) and returns `windowDays` + a `previous` snapshot of the
+  equal-length window before it (`analytics/finance.go`, `handler.go` `parseWindowDays`).
+- 🟡 Multi-seller orders are still counted in full **per seller** in `/analytics/ranks`
+  (`repo.go`) — seller-rank Σ ≠ global Σ.
+- ✅ GMV counted **unpaid online orders**: every GMV/revenue read now uses `PaidOrderFilter`
+  (`status not in (…, 'Cancelled','REJECTED','RETURNED')` and `payment_mode = 'COD_CASH' or
+  payment_status = 'PAID'`).
+- ✅ Ads revenue had **no platform-level/date-windowed endpoint**: `Financials.adsRevenuePaisa` sums
+  `ads.sales_deductions.amount_paisa` for the same window (`0208` is the only realized-revenue
+  ledger; the retired `ads.wallets`/`wallet_ledger` are never read). The `/admin/super/ads`
+  "Sales deducted" KPI is still a client-side Σ over `/ads/orders`.
+- ✅ The delivery cut-out (`orders.delivery_fee_paisa + delivery_surge_paisa −
+  delivery.delivery_payouts.total_paisa`) is now computed as `deliveryCutPaisa`, with
+  `customerDeliveryFeePaisa` and `riderPayoutPaisa` returned apart (negative when the platform
+  subsidises a trip). 🟡 `delivery.rider_incentives`/`rider_penalties` (`0239:91`, `0242:11`) still
+  sit outside `delivery_payouts`, so the margin still overstates.
+- 🟡 Refunds cannot be netted per order (no refund-amount column; `checkout.returns` `0015:273-284`
+  has no money) — a refunded DELIVERED order still counts as sales.
+- 🟡 The commission snapshot exists per order **and** per seller split
+  (`orders.platform_fee_paisa/platform_gst_paisa` `0051:90-91`, `order_splits.*` `0221:24-28`), but
+  the payout board and seller ledger still re-derive from the **live**
+  `directory.stores.platform_fee_pct` (`payouts/repo.go:108-137`, `insights.go:160`) — a later fee
+  change rewrites history there. Flagged, not changed, in `payouts/repo.go`.
+- ✅ **Net Platform Revenue** is assembled (`commissionPaisa + adsRevenuePaisa + deliveryCutPaisa`
+  in `Financials.netPlatformRevenuePaisa`, rendered on `/admin/super/analytics` with its take rate);
+  `productGstPaisa` (pass-through), `platformGstPaisa` (own GST liability), TCS/TDS and `tipPaisa`
+  are returned apart so a caller never counts them as revenue.
+
+---
+
 ## DELIVERY APP — forensic audit (A1–E22, input to the rider backlog)
 
 Read-only inspection of the delivery-partner surfaces (face/anti-fraud, shift slots, order
