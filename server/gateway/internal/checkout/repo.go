@@ -2270,11 +2270,20 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 		}
 	}
 	if idempotencyKey != "" {
-		if _, err := tx.Exec(ctx, `
+		// The idempotency key row is the commit-time authority: with no row returned, a concurrent
+		// order already claimed the (user_id, key) pair — ON CONFLICT DO NOTHING waits out the
+		// other transaction, so this one aborts before committing a second order even when the
+		// checkout cache lock is unavailable.
+		var claimed string
+		if err := tx.QueryRow(ctx, `
 			insert into checkout.idempotency_keys (user_id, key, order_id)
 			values ($1, $2, $3)
-			on conflict (user_id, key) do nothing`,
-			o.UserID, idempotencyKey, o.ID); err != nil {
+			on conflict (user_id, key) do nothing
+			returning order_id`,
+			o.UserID, idempotencyKey, o.ID).Scan(&claimed); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrIdempotencyConflict
+			}
 			return err
 		}
 	}

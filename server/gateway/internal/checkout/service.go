@@ -78,6 +78,10 @@ var ErrUnserviceableDistrict = errors.New("store is outside the delivery distric
 // ErrAddressNotOwned is returned when the supplied addressId does not belong to the caller.
 var ErrAddressNotOwned = errors.New("address does not belong to user")
 
+// ErrIdempotencyConflict is returned when a concurrent order already claimed the idempotency key:
+// the caller must replay the existing order instead of placing a second one.
+var ErrIdempotencyConflict = errors.New("order already placed for this idempotency key")
+
 // ErrInsufficientCoins is returned when a redemption exceeds the caller's server-held balance.
 // The payment amount is settled server-side, so the client can never mint free value by asserting
 // more coins than it owns.
@@ -882,6 +886,14 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		}
 		return s.repo.InsertOrderTx(ctx, tx, order, lines, req.IdempotencyKey, []taxmath.Invoice{invoice}, splits, payments...)
 	}); err != nil {
+		if errors.Is(err, ErrIdempotencyConflict) {
+			// A concurrent request with the same key won the race and committed: replay its order.
+			if existingID, found, lookupErr := s.repo.OrderByIdempotencyKey(ctx, userID, req.IdempotencyKey); lookupErr == nil && found {
+				if existing, ok, loadErr := s.repo.OrderByID(ctx, existingID); loadErr == nil && ok {
+					return existing, nil
+				}
+			}
+		}
 		return Order{}, err
 	}
 	s.cache.Del(ctx, cache.Orders(userID))

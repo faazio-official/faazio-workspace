@@ -199,6 +199,13 @@ The existing `aarvethu-*` containers were not touched.
   dispatch itself had worked), then step ordering (rider online before pack; AT_PICKUP before scan;
   COD collected before handover OTP; verifyOTP performs the delivered transition).
 - **Suite status:** `go test -count=1 ./internal/server/ ./internal/checkout/... ./internal/notifications/...`
-  is green on the throwaway DB. (One intermediate run saw `TestVendorRatingGate` fail with
-  `item_unavailable`; it passed alone and in the full package on rerun — watch for an intermittent
-  time-of-day dependency in that test's fixed product availability.)
+  is green on the throwaway DB, both with `TEST_VALKEY_URL` set and unset. (One intermediate run saw
+  `TestVendorRatingGate` fail with `item_unavailable`; it passed alone and in the full package on
+  rerun — watch for an intermittent time-of-day dependency in that test's fixed product
+  availability.)
+- **Idempotency without cache (fix):** `InsertOrderTx` now claims the `checkout.idempotency_keys`
+  row with `ON CONFLICT (user_id, key) DO NOTHING RETURNING order_id`; a `pgx.ErrNoRows` means a
+  concurrent request won and aborts this transaction with `ErrIdempotencyConflict`, which the
+  service answers by replaying the winner's order. Previously the key insert ignored conflicts, so
+  with the Valkey lock unavailable (cache disabled) two concurrent requests with the same key both
+  committed. The Food simulation now calls `testenv.RequireCache` (skips loudly without Valkey).

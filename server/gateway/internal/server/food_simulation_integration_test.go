@@ -31,6 +31,7 @@ func newSimServer(t *testing.T) (http.Handler, *pgxpool.Pool, *cache.Cache) {
 	t.Cleanup(weatherSrv.Close)
 	pool := testenv.Pool(t)
 	c := testenv.Cache(t)
+	testenv.RequireCache(t, c)
 	cfg := config.Config{
 		AllowedOrigins:            []string{"http://localhost:3000"},
 		ZomatoWeatherUnionBaseURL: weatherSrv.URL,
