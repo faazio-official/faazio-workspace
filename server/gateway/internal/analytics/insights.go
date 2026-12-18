@@ -315,7 +315,7 @@ func (r *Repo) Traffic(ctx context.Context, days int) (*TrafficOverview, error) 
 
 	storeRows, err := r.pool.Query(ctx, `
 		select st.id, st.name, coalesce(st.seller_id, ''),
-		       coalesce(v.views, 0), coalesce(p.products, 0),
+		       coalesce(v.views, 0), coalesce(v.products, 0),
 		       coalesce(o.orders, 0), coalesce(o.gmv, 0)
 		  from directory.stores st
 		  left join (

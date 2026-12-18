@@ -1,6 +1,9 @@
 package sellers
 
-import "strings"
+import (
+	"strings"
+	"testing"
+)
 
 // TestDetailRequestProjectionSelectsSellerPhone pins the review projection against the live
 // sellers.sellers columns: the owner phone is `phone` (migrations 0015/0063; `contact_phone` was
