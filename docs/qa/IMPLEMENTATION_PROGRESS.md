@@ -91,22 +91,33 @@ Read this first when resuming. Update it before ending any session.
   expected to coexist).
 - `docs/qa/DEFECT_REGISTER.md` DEF-002 records the correction.
 
+### Session 2026-02f — the compile error CI reported on 0897a93
+
+- CI on `0897a93`: `apply migrations`, `e2e`, `frontend`, `landing`, `types` passed; `backend` and
+  `test` failed to **compile**: `not enough arguments in call to h.repo.PaidPaymentForOrder` — the
+  23505 fallback in `payOrder` still passed two arguments after I made the lookup
+  (order, user, method).
+- Fixed in `5a32fd6`: the fallback passes `method`; the comment now names the 0252 index.
+- CI on `5a32fd6` was still running at the end of this session (`types`, `landing` passed; the
+  Vercel landing check was rate-limited; the platform deployment succeeded).
+
 ### Tests executed
 
-In CI (not by this agent): `Verify` on `16ca01a` — apply migrations, e2e, landing, types, frontend
-passed; Vercel rate-limited; **test job failed** on the regression above, fixed in this session's
-commit. The next CI run is the first one that exercises DEF-001/DEF-002/DEF-004/DEF-005/DEF-006.
+In CI (not by this agent): `Verify` on `16ca01a` — apply migrations, e2e, landing, types,
+frontend passed; `test` failed on `TestPayOrderCODCreatesReceiptAndInvalidatesCache` (fixed in
+`0897a93`); `0897a93` then failed to compile (fixed in `5a32fd6`). **No run has yet reported a
+green checkout suite.**
 
 ### Next action (exact)
 
-1. Read the `Verify` run of this commit: `test` (and the `backend` job, which runs the same
-   checkout suite with the schema probes). If green, mark DEF-001 / DEF-002 / DEF-004 / DEF-005
-   `VERIFIED_RUNTIME` and DEF-006 `COVERED`.
+1. Read `github_checks status` for `5a32fd6`; if `test` and `backend` pass, mark DEF-001 /
+   DEF-002 / DEF-004 / DEF-005 `VERIFIED_RUNTIME` and DEF-006 `COVERED` in
+   docs/qa/DEFECT_REGISTER.md.
 2. Set the repository variable `E2E_GATEWAY_URL` to the staging gateway (the gateway-backed
    envelope probe skips without it).
 3. Red/green proof for the 0252 index on a throwaway DB: drop `payments_one_paid_per_method_uidx`,
    run `go test -count=1 -run 'PayOrder|InsertPaymentPaid|PlaceOrderConcurrent' ./internal/checkout/...`
-   and confirm the concurrency test fails, then re-apply the migration.
+   and confirm `TestPayOrderConcurrentRetryRecordsOnePayment` fails, then re-apply the migration.
 
 ### Not done (in priority order)
 
