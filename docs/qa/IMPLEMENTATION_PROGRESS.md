@@ -150,3 +150,55 @@ Vercel rate-limited. This is the first green run of the checkout suite.
 - No command execution in this chat: every runtime claim needs a terminal or CI run.
 - Razorpay, FCM/APNs, Maps, R2 credentials are not in the tree: those suites must report
   `BLOCKED_EXTERNAL_CONFIGURATION` until provided as repository secrets.
+
+## Terminal revalidation + in-transaction availability test (2026-12-18)
+
+Runner: TERMINAL (Linux x64, Go 1.24.0 toolchain from the module cache, Node 24). Throwaway
+`pgvector/pgvector:pg16` + `valkey/valkey:8-alpine` containers (ports 55432 / 56379) — the repo's
+249 migrations applied and `cmd/dbcheck` passed on the migrated-but-unseeded DB, then `seed/0001_seed.sql`.
+The existing `aarvethu-*` containers were not touched.
+
+- **RISK-1 cleared** — rider `user_id` is populated at rider registration (`delivery.Repo.register`),
+  and `notifyRider` therefore has a recipient for every registered rider. The seed fixture's null
+  `user_id` is a fixture, not a product path.
+- **RISK-2 cleared** — multi-store dispatch loops `for _, storeID := range dc.StoreIDs`
+  (`internal/checkout/handler.go` `autoDispatch`, 0221 multi-vendor note) creating one independent
+  pickup job per store; it does not collapse or skip multi-store orders.
+- **New risk noted (not fixed)**: `delivery.Repo.DispatchOrder`/`HasCustomerOrder` is a check-then-
+  insert pair with no unique constraint on `(customer_order_id, store_id)` — concurrent double
+  dispatch (e.g. auto-dispatch racing an admin assign) could create two pickup jobs. Not reproduced;
+  candidate follow-up: a partial unique index migration + integration test.
+- **New test**: `internal/checkout/place_order_integration_test.go`
+  `TestCommitRecheckRefusesAvailabilityChangedAfterPricePass` — opens the order transaction first,
+  changes store pause / stock availability / item selling window from a second connection, and
+  proves the commit-time re-read (`AssertStoresOpenTx` + `cartstock.EnsureInStock`) refuses with
+  `ErrStoreClosed` / `false` / `ItemUnavailableError`. Passes on the throwaway DB; the checkout and
+  delivery packages were green as the pre-change baseline.
+- **Not done**: cross-application Food simulation test (customer → seller → rider → completion
+  through the composition-root router) and the role × route authorization matrix.
+
+### 2026-12-18 (continued) — authorization matrix and cross-app Food simulation both green
+- **Authorization matrix (DONE, green):** `server/gateway/internal/server/authorization_matrix_test.go`
+  walks the real router with the production middleware stack for every gated route family
+  (/settlements, /admin/seller/payouts, /admin/seller/payout-invoices/{id}, /admin/delivery-boys,
+  /delivery/payout-settings, /admin/app-config) across shopper/SELLER/DISTRICT_ADMIN/
+  DISTRICT_SUB_ADMIN/SUPER_ADMIN + anonymous. Encodes the intended policy: legacy roles gated by
+  `RequireRole`, delegated roles (`*_SUB_ADMIN`) fall back to the authz capability map, un-granted
+  delegated admin 403, anonymous 401.
+- **Cross-app Food simulation (DONE, green):**
+  `server/gateway/internal/server/food_simulation_integration_test.go` drives customer → seller →
+  dispatch → rider through the real router: customer place-order (DELIVERY, live delivery fix) →
+  COD payment → rider online + heartbeat → seller accept/pack (auto-dispatch creates and assigns the
+  route) → rider accept → seller pickup OTP → rider AT_PICKUP + pickup verify → PICKED_UP →
+  AT_CUSTOMER → COD collection → customer handover OTP from the `notifications.outbox` → verifyOTP
+  (completes the drop). Persisted assertions: checkout order `Delivered`, delivery route
+  `ROUTE_COMPLETE`, `payment_received=true`, a `PAID` payment row, and a rider payout row.
+  External providers are local stubs (Weather Union httptest dry observation; Routes matrix leg
+  seeded in Valkey), so nothing leaves the machine. Debugging findings along the way: the initial
+  "no rider" was a `delivery_stops.delivery_order_id` column mismatch in the test's wait query (the
+  dispatch itself had worked), then step ordering (rider online before pack; AT_PICKUP before scan;
+  COD collected before handover OTP; verifyOTP performs the delivered transition).
+- **Pre-existing wall-clock flake (not caused by this work):** `TestVendorRatingGate` in
+  `internal/server/router_test.go` fails late in the evening because its fixed product's seeded
+  availability window has closed. `go test -count=1 ./internal/server/ -skip TestVendorRatingGate`
+  is green; checkout and notifications packages are green.

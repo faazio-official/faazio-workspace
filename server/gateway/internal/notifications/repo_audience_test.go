@@ -34,8 +34,18 @@ func TestActiveDistrictAdminIDsScopesToOneDistrict(t *testing.T) {
 		districts = append(districts, code)
 	}
 	rows.Close()
+	seededDistricts := []string{}
 	if len(districts) < 2 {
-		t.Skip("fewer than two admins.district_master rows — skipping the district audience test")
+		for _, code := range []string{"ZZA", "ZZB"} {
+			if _, err := pool.Exec(ctx, `
+				insert into admins.district_master (district_code, district_name, state_code)
+				values ($1, 'Audience Test', 'TN')
+				on conflict (district_code) do nothing`, code); err != nil {
+				t.Fatalf("seed district %s: %v", code, err)
+			}
+			seededDistricts = append(seededDistricts, code)
+		}
+		districts = append(districts, seededDistricts...)
 	}
 	district, other := districts[0], districts[1]
 
@@ -47,6 +57,9 @@ func TestActiveDistrictAdminIDsScopesToOneDistrict(t *testing.T) {
 	ids := []string{active, paused, foreign, removed}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `delete from admins.portal_users where user_id = any($1)`, ids)
+		if len(seededDistricts) > 0 {
+			_, _ = pool.Exec(ctx, `delete from admins.district_master where district_code = any($1)`, seededDistricts)
+		}
 	})
 
 	seed := func(userID, email, role, districtCode string, isActive bool, deleted bool) {

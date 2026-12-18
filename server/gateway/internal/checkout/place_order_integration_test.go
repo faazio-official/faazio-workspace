@@ -3,6 +3,7 @@ package checkout
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -407,5 +408,99 @@ func TestPayOrderRepeatedIsIdempotent(t *testing.T) {
 	pool.QueryRow(ctx, `select payment_status from checkout.orders where order_id=$1`, order.ID).Scan(&payStatus)
 	if payStatus != "PAID" {
 		t.Fatalf("payment_status = %q, want PAID", payStatus)
+	}
+}
+
+// TestCommitRecheckRefusesAvailabilityChangedAfterPricePass pins the in-transaction gate in
+// CreateOrder (service.go:871-887). The price pass reads the shop, item windows and stock BEFORE
+// the order transaction opens; a concurrent change committed in that gap must still refuse the
+// order when the transaction re-reads them via AssertStoresOpenTx and EnsureInStock. Each case opens
+// the order transaction first, changes the row from a second connection, then runs the commit-time
+// check on the open transaction — exactly the window the gate exists to close.
+func TestCommitRecheckRefusesAvailabilityChangedAfterPricePass(t *testing.T) {
+	pool := testenv.Pool(t)
+	c := testenv.Cache(t)
+	ctx := context.Background()
+	productID, storeID := pickInStockProduct(t, pool)
+
+	repo := NewWithCache(pool, c)
+	stock := cartstock.New(pool)
+
+	// 1) Shop paused after the transaction began → ErrStoreClosed.
+	var wasManualClosed bool
+	if err := pool.QueryRow(ctx, `select coalesce(manual_closed, false) from directory.stores where id = $1`, storeID).Scan(&wasManualClosed); err != nil {
+		t.Fatalf("read store manual_closed: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `update directory.stores set manual_closed = $2 where id = $1`, storeID, wasManualClosed)
+	})
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `update directory.stores set manual_closed = true where id = $1`, storeID); err != nil {
+		tx.Rollback(ctx)
+		t.Fatalf("pause store: %v", err)
+	}
+	err = repo.AssertStoresOpenTx(ctx, tx, []string{storeID}, []string{productID})
+	tx.Rollback(ctx)
+	if !errors.Is(err, ErrStoreClosed) {
+		t.Fatalf("AssertStoresOpenTx after pause = %v, want ErrStoreClosed", err)
+	}
+	if _, err := pool.Exec(ctx, `update directory.stores set manual_closed = $2 where id = $1`, storeID, wasManualClosed); err != nil {
+		t.Fatalf("restore store: %v", err)
+	}
+
+	// 2) Stock drained after the transaction began → EnsureInStock returns false.
+	var wasAvailable bool
+	if err := pool.QueryRow(ctx, `select available from inventory.stock where product_id = $1`, productID).Scan(&wasAvailable); err != nil {
+		t.Fatalf("read stock available: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `update inventory.stock set available = $2 where product_id = $1`, productID, wasAvailable)
+	})
+
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `update inventory.stock set available = false where product_id = $1`, productID); err != nil {
+		tx.Rollback(ctx)
+		t.Fatalf("drain stock: %v", err)
+	}
+	ok, err := stock.EnsureInStock(ctx, tx, productID)
+	tx.Rollback(ctx)
+	if err != nil {
+		t.Fatalf("EnsureInStock: %v", err)
+	}
+	if ok {
+		t.Fatalf("EnsureInStock after drain = true, want false")
+	}
+	if _, err := pool.Exec(ctx, `update inventory.stock set available = $2 where product_id = $1`, productID, wasAvailable); err != nil {
+		t.Fatalf("restore stock: %v", err)
+	}
+
+	// 3) Item's own selling window closed after the transaction began → ItemUnavailableError.
+	nowIST := time.Now().In(time.FixedZone("IST", 5*3600+30*60))
+	mins := nowIST.Hour()*60 + nowIST.Minute()
+	start, end := mins+120, mins+180
+	if end >= 1440 {
+		start, end = mins-180, mins-120
+	}
+	slot := fmt.Sprintf(`[{"start":"%02d:%02d","end":"%02d:%02d"}]`, start/60, start%60, end/60, end%60)
+	if _, err := pool.Exec(ctx, `update catalog.products set availability_slots = $2::jsonb where id = $1`, productID, slot); err != nil {
+		t.Fatalf("close item window: %v", err)
+	}
+
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	err = repo.AssertStoresOpenTx(ctx, tx, []string{storeID}, []string{productID})
+	tx.Rollback(ctx)
+	var windowErr *ItemUnavailableError
+	if !errors.As(err, &windowErr) {
+		t.Fatalf("AssertStoresOpenTx after window close = %v, want ItemUnavailableError", err)
 	}
 }
