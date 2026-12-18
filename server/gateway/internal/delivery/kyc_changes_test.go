@@ -442,15 +442,6 @@ func TestRequestChangesThenResubmit(t *testing.T) {
 
 // ---------------------------------------------------------------- helpers
 
-func containsString(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
-}
-
 func withoutDoc(docs []DocumentInput, docType string) []DocumentInput {
 	out := make([]DocumentInput, 0, len(docs))
 	for _, d := range docs {
