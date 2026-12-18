@@ -198,7 +198,7 @@ The existing `aarvethu-*` containers were not touched.
   "no rider" was a `delivery_stops.delivery_order_id` column mismatch in the test's wait query (the
   dispatch itself had worked), then step ordering (rider online before pack; AT_PICKUP before scan;
   COD collected before handover OTP; verifyOTP performs the delivered transition).
-- **Pre-existing wall-clock flake (not caused by this work):** `TestVendorRatingGate` in
-  `internal/server/router_test.go` fails late in the evening because its fixed product's seeded
-  availability window has closed. `go test -count=1 ./internal/server/ -skip TestVendorRatingGate`
-  is green; checkout and notifications packages are green.
+- **Suite status:** `go test -count=1 ./internal/server/ ./internal/checkout/... ./internal/notifications/...`
+  is green on the throwaway DB. (One intermediate run saw `TestVendorRatingGate` fail with
+  `item_unavailable`; it passed alone and in the full package on rerun — watch for an intermittent
+  time-of-day dependency in that test's fixed product availability.)
