@@ -60,5 +60,17 @@ lines.push("/** Canonical capability keys, deduped and sorted, for menus and per
 lines.push("export const OWNER_ONLY_CAPABILITIES = CAPABILITIES.filter((c) => c.risk === \"owner-only\").map((c) => c.key);");
 lines.push("");
 
-writeFileSync(outPath, lines.join("\n"), "utf8");
+// `make gen-types` compares the regenerated file byte for byte with the one in git, so a final
+// newline added or lost by an editor would read as registry drift that is not drift at all. The
+// committed file's own end-of-file convention is therefore preserved.
+const body = lines.join("\n").replace(/\n+$/, "");
+let existing = "";
+try {
+  existing = readFileSync(outPath, "utf8");
+} catch {
+  existing = "";
+}
+const tail = existing.endsWith("\n") ? "\n" : "";
+
+writeFileSync(outPath, body + tail, "utf8");
 console.log(`wrote ${outPath} (${caps.length} capabilities, ${Object.keys(registry.roles).length} roles)`);

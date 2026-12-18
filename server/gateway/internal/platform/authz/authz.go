@@ -195,7 +195,6 @@ func build() map[string]string {
 	add("sellers.manage", "DELETE /admin/sellers/{id}/devices/{sessionId}")
 
 	add("content.manage", "PUT /media/{id}/status", "DELETE /media/{id}", "POST /media/gc")
-	add("notifications.manage", "POST /notifications/drain")
 	add("appConfig.manage", "PUT /app-config/delivery-upi-qr")
 
 	add("promo.read", "GET /promo/campaigns/{id}", "GET /promo/coupons")

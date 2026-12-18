@@ -43,6 +43,8 @@ gen-types:
 	@cd $(WEB) && node scripts/gen-capabilities.mjs
 	@if ! git diff --quiet -- $(WEB)/src/lib/auth/capabilities.generated.ts; then \
 		echo "gen-types FAILED: $(WEB)/src/lib/auth/capabilities.generated.ts is out of sync with $(GATEWAY)/internal/platform/auth/capabilities.json." >&2; \
+		echo "--- regenerated diff (what the generator wants) ---" >&2; \
+		git --no-pager diff -- $(WEB)/src/lib/auth/capabilities.generated.ts | head -60 >&2; \
 		echo "Run 'make gen-types' and commit the regenerated file." >&2; \
 		exit 1; \
 	fi
