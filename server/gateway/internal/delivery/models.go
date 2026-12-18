@@ -38,6 +38,11 @@ const (
 	StatusSuspended     = "SUSPENDED"
 	StatusBlacklisted   = "BLACKLISTED"
 	StatusRejected      = "REJECTED"
+	// StatusChangesRequested is the fix-and-resubmit loop (0249): an admin sent the application
+	// back for one or more documents instead of rejecting it. It is neither a pending review nor a
+	// hard rejection — the rider resubmits through POST /delivery/register and lands back in
+	// PENDING_REVIEW.
+	StatusChangesRequested = "CHANGES_REQUESTED"
 )
 
 // Document statuses mirror delivery_doc_status.
@@ -523,7 +528,7 @@ func HasCapacity(rider Rider) bool {
 // validRiderStatus reports whether status is one of the delivery_partner_status enum values.
 func validRiderStatus(status string) bool {
 	switch status {
-	case StatusApplied, StatusPendingReview, StatusVerified, StatusActive,
+	case StatusApplied, StatusPendingReview, StatusChangesRequested, StatusVerified, StatusActive,
 		StatusSuspended, StatusBlacklisted, StatusRejected:
 		return true
 	default:
@@ -554,9 +559,11 @@ func NormalizePhone(raw string) (string, bool) {
 	return "+91" + s, true
 }
 
-// requiredDocsFor returns the mandatory document set for a vehicle type.
+// requiredDocsFor returns the mandatory document set for a vehicle type. 0249: Aadhaar and PAN are
+// captured front and back (the reverse carries the address / signature an admin has to check), so
+// both sides of each are required while AADHAAR and PAN keep their meaning as the front slot.
 func requiredDocsFor(vehicle string) []string {
-	base := []string{"AADHAAR", "PAN", "SELFIE"}
+	base := []string{"AADHAAR", "AADHAAR_BACK", "PAN", "PAN_BACK", "SELFIE"}
 	if strings.EqualFold(vehicle, VehicleBicycle) {
 		return base
 	}

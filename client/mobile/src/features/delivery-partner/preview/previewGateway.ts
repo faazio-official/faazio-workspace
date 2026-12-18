@@ -56,6 +56,18 @@ import { PREVIEW_UPI_ID } from '../../../../data/delivery/offers';
 /** The fixed fix the preview GPS reports: Lalgudi, Tiruchirappalli. */
 export const PREVIEW_COORDINATES = { latitude: 10.8765, longitude: 78.8185 } as const;
 
+/**
+ * The preview's zone ring: a real-looking boundary around the preview fix, so the embedded zone
+ * map draws a polygon in the preview APK. The production ring comes from the gateway's H3 cells.
+ */
+const PREVIEW_ZONE_POLYGON = Array.from({ length: 12 }, (_, index) => {
+  const angle = (index / 12) * Math.PI * 2;
+  return {
+    latitude: PREVIEW_COORDINATES.latitude + Math.sin(angle) * 0.035,
+    longitude: PREVIEW_COORDINATES.longitude + Math.cos(angle) * 0.035,
+  };
+});
+
 const KYC_SAMPLE = require('../../../../data/delivery/assets/kyc-sample.png');
 const UPI_QR = require('../../../../data/delivery/assets/upi-qr.png');
 
@@ -201,6 +213,15 @@ export function installPreviewGateway(): void {
     longitude: PREVIEW_COORDINATES.longitude,
     documentSampleUri: assetUri(KYC_SAMPLE),
     qrImageUri: assetUri(UPI_QR),
+    // The preview place belongs to the preview fix, so the locked address fields fill in a build
+    // whose demo phone has no native geocoder.
+    place: {
+      name: 'Bharathi Street',
+      street: 'Bharathi Street',
+      city: 'Lalgudi',
+      adminDistrict: 'Tiruchirappalli',
+      postalCode: '621601',
+    },
   });
   installPreviewSession();
 
@@ -237,6 +258,8 @@ export function installPreviewGateway(): void {
         zoneCode: 'TTC',
         zoneName: 'Tiruchirappalli',
         city: 'Tiruchirappalli',
+        polygon: PREVIEW_ZONE_POLYGON,
+        nearestZones: [],
       };
     },
 

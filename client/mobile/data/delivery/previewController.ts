@@ -37,7 +37,15 @@ import { PREVIEW_NOTIFICATIONS, previewUnreadCount } from './notifications';
 import { previewCallFixture, PREVIEW_CALLS } from './calls';
 import { istToday, minutesAgo, PREVIEW_RATE_CARD, PREVIEW_RIDER, PREVIEW_VEHICLE } from './rider';
 
-type KycKey = 'applied' | 'pending' | 'verified' | 'active' | 'suspended' | 'blacklisted' | 'rejected';
+type KycKey =
+  | 'applied'
+  | 'pending'
+  | 'verified'
+  | 'active'
+  | 'suspended'
+  | 'blacklisted'
+  | 'rejected'
+  | 'changes';
 
 export interface PreviewState {
   scenario: PreviewScenarioId;
@@ -146,6 +154,12 @@ export const SCENARIOS: PreviewScenarioDefinition[] = [
     orders: () => [],
   },
   {
+    id: 'kyc-changes',
+    label: 'KYC · changes requested',
+    hint: 'Registration prefilled from the returned application: only the Aadhaar back is flagged.',
+    orders: () => [],
+  },
+  {
     id: 'kyc-states',
     label: 'All KYC states',
     hint: 'Registration + status: draft pills (required / uploaded / verified), rider in PENDING_REVIEW.',
@@ -179,6 +193,7 @@ const KYC_BY_SCENARIO: Partial<Record<PreviewScenarioId, KycKey>> = {
   'kyc-suspended': 'suspended',
   'kyc-blacklisted': 'blacklisted',
   'kyc-rejected': 'rejected',
+  'kyc-changes': 'changes',
   // The form draft and the review state in one scenario: captured documents stay PENDING.
   'kyc-states': 'pending',
 };
@@ -297,6 +312,8 @@ function kycKeyForStatus(status: DeliveryPartnerStatus): KycKey {
       return 'blacklisted';
     case 'REJECTED':
       return 'rejected';
+    case 'CHANGES_REQUESTED':
+      return 'changes';
     default:
       return 'active';
   }

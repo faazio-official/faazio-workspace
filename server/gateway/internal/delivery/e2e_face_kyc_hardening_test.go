@@ -168,8 +168,8 @@ func seedMediaAsset(t *testing.T, pool *pgxpool.Pool, ownerID string) (string, s
 func registrationPayload(t *testing.T, pool *pgxpool.Pool, phone, dl, rc, bank string, ownerID string) map[string]any {
 	t.Helper()
 	docs := []map[string]any{}
-	for _, dt := range []string{"AADHAAR", "PAN", "SELFIE", "DL_FRONT", "DL_BACK", "RC_FRONT", "RC_BACK",
-		"INSURANCE_FRONT", "INSURANCE_BACK"} {
+	for _, dt := range []string{"AADHAAR", "AADHAAR_BACK", "PAN", "PAN_BACK", "SELFIE",
+		"DL_FRONT", "DL_BACK", "RC_FRONT", "RC_BACK", "INSURANCE_FRONT", "INSURANCE_BACK"} {
 		id, key := seedMediaAsset(t, pool, ownerID)
 		docs = append(docs, map[string]any{"docType": dt, "fileKey": key, "assetId": id})
 	}
@@ -711,8 +711,8 @@ func TestE2EApprovalAndReversibleLifecycle(t *testing.T) {
 
 	// Mark every document VERIFIED through the real review endpoint, leaving the bank PENDING
 	// and the face enrolled: approval must still be refused.
-	for _, dt := range []string{"AADHAAR", "PAN", "SELFIE", "DL_FRONT", "DL_BACK", "RC_FRONT", "RC_BACK",
-		"INSURANCE_FRONT", "INSURANCE_BACK"} {
+	for _, dt := range []string{"AADHAAR", "AADHAAR_BACK", "PAN", "PAN_BACK", "SELFIE",
+		"DL_FRONT", "DL_BACK", "RC_FRONT", "RC_BACK", "INSURANCE_FRONT", "INSURANCE_BACK"} {
 		if _, err := pool.Exec(context.Background(), `
 			insert into delivery.delivery_documents (doc_id, rider_id, doc_type, file_key, status)
 			values ($1,$2,$3::delivery_doc_type,$4,'PENDING')
@@ -732,8 +732,8 @@ func TestE2EApprovalAndReversibleLifecycle(t *testing.T) {
 		update delivery.delivery_boys set status='PENDING_REVIEW' where rider_id=$1`, rider.riderID); err != nil {
 		t.Fatalf("set pending review: %v", err)
 	}
-	for _, dt := range []string{"AADHAAR", "PAN", "SELFIE", "DL_FRONT", "DL_BACK", "RC_FRONT", "RC_BACK",
-		"INSURANCE_FRONT", "INSURANCE_BACK"} {
+	for _, dt := range []string{"AADHAAR", "AADHAAR_BACK", "PAN", "PAN_BACK", "SELFIE",
+		"DL_FRONT", "DL_BACK", "RC_FRONT", "RC_BACK", "INSURANCE_FRONT", "INSURANCE_BACK"} {
 		code, body := e2eDo(t, srv, "PUT", "/delivery/register/"+rider.riderID+"/verify", "", "SUPER_ADMIN",
 			map[string]any{"docType": dt})
 		if code != http.StatusOK {

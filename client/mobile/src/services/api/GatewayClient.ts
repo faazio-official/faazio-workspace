@@ -3892,6 +3892,7 @@ export type DeliveryVehicleType = 'BICYCLE' | 'TWO_WHEELER' | 'FOUR_WHEELER';
 export type DeliveryPartnerStatus =
   | 'APPLIED'
   | 'PENDING_REVIEW'
+  | 'CHANGES_REQUESTED'
   | 'VERIFIED'
   | 'ACTIVE'
   | 'SUSPENDED'
@@ -3899,7 +3900,9 @@ export type DeliveryPartnerStatus =
   | 'REJECTED';
 export type DeliveryDocType =
   | 'AADHAAR'
+  | 'AADHAAR_BACK'
   | 'PAN'
+  | 'PAN_BACK'
   | 'SELFIE'
   | 'DL_FRONT'
   | 'DL_BACK'
@@ -3938,6 +3941,14 @@ export interface DeliveryPartnerRider {
   createdAt: string;
   /** True once the rider's on-device face reference embedding is stored (0203). */
   faceRegistered?: boolean;
+  /**
+   * 0249: `GET /delivery/me` also carries the rider's own KYC set and payout account, so a
+   * CHANGES_REQUESTED / REJECTED rider reopens a prefilled form and only re-captures what the
+   * admin flagged. Statuses, reviewer notes and the masked tails only — the raw DL / RC /
+   * account number is never returned.
+   */
+  documents?: DeliveryPartnerDocument[];
+  bankAccount?: DeliveryBankAccount;
   /** 0239 enterprise controls (server-derived flags; never trust a local clock). */
   upiQrUrl?: string;
   upiQrAssetId?: string;
@@ -4017,6 +4028,8 @@ export interface NearestDeliveryZone {
   districtCode: string;
   stateCode: string;
   distanceKm: number;
+  /** The zone's real H3 outer ring, so the map can draw the nearest boundaries before a pick. */
+  polygon?: { latitude: number; longitude: number }[];
 }
 
 /**
@@ -4132,6 +4145,9 @@ export interface DeliveryBankAccount {
 export interface DeliveryPartnerDetail extends DeliveryPartnerRider {
   documents: DeliveryPartnerDocument[];
   bankAccount?: DeliveryBankAccount;
+  /** 0241: the masked tail of the driving licence / RC number; the raw number is never returned. */
+  dlNumberMasked?: string;
+  rcNumberMasked?: string;
 }
 
 export interface DeliveryStop {

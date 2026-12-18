@@ -444,6 +444,10 @@ export async function reverseGeocode(
   latitude: number,
   longitude: number,
 ): Promise<ReverseGeocodeResult | null> {
+  // Preview build only: the native module may be missing on a demo phone, so the preview bridge
+  // answers the place its fixed fix belongs to. In production nothing sets it.
+  const previewPlace = previewBridge()?.place;
+  if (previewPlace) return previewPlace;
   if (!nativeGeocoder?.reverseGeocode) return null;
   const key = geocodeCell(latitude, longitude);
   const cached = readGeocodeCache(key);

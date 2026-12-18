@@ -42,6 +42,17 @@ export interface PreviewBridgeState {
   gigDays?: PreviewGigDay[];
   /** Preview-only incentive milestone matrix. */
   incentive?: PreviewIncentive;
+  /**
+   * The place the preview fix belongs to (address / city / pincode), answered by
+   * `reverseGeocode` when the demo phone has no native geocoder. Never set in production.
+   */
+  place?: {
+    city?: string | null;
+    adminDistrict?: string | null;
+    postalCode?: string | null;
+    street?: string | null;
+    name?: string | null;
+  };
 }
 
 const BRIDGE_KEY = '__FAZIO_DELIVERY_PREVIEW__';

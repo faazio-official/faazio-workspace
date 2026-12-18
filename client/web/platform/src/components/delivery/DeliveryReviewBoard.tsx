@@ -38,6 +38,7 @@ import {
   listDeliveryApplications,
   listDeliveryRiders,
   rejectDeliveryApplication,
+  requestDeliveryChanges,
   resetDeliveryFace,
   unblacklistDeliveryPartner,
   unsuspendDeliveryPartner,
@@ -92,12 +93,54 @@ const categoryOf = (rider: DeliveryRider): DeliveryRiderCategory =>
 const APPLICATION_STATUSES: (DeliveryStatus | "ALL")[] = [
   "ALL",
   "PENDING_REVIEW",
+  "CHANGES_REQUESTED",
   "VERIFIED",
   "ACTIVE",
   "REJECTED",
 ];
 
 const vehicleLabel = (v: string) => v.replace(/_/g, " ").toLowerCase();
+
+/**
+ * The document grid the review dialog mirrors from the rider's form (0249): Aadhaar and PAN are
+ * captured front and back, the licence / RC / insurance are front/back pairs, and the selfie is
+ * a single live capture. A slot the rider never submitted is shown as missing rather than hidden.
+ */
+const REVIEW_DOC_GROUPS: { label: string; docTypes: string[] }[] = [
+  { label: "Aadhaar", docTypes: ["AADHAAR", "AADHAAR_BACK"] },
+  { label: "PAN", docTypes: ["PAN", "PAN_BACK"] },
+  { label: "Driving licence", docTypes: ["DL_FRONT", "DL_BACK"] },
+  { label: "RC", docTypes: ["RC_FRONT", "RC_BACK"] },
+  { label: "Insurance", docTypes: ["INSURANCE_FRONT", "INSURANCE_BACK"] },
+  { label: "Selfie", docTypes: ["SELFIE"] },
+];
+
+/** The statuses an admin may send back for changes: anything still under review (0249). */
+const RETURNABLE_STATUSES: DeliveryStatus[] = [
+  "APPLIED",
+  "PENDING_REVIEW",
+  "CHANGES_REQUESTED",
+  "VERIFIED",
+  "REJECTED",
+];
+
+/** One labelled value in a review section. */
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex gap-2">
+      <dt className="w-36 shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="break-words font-medium">{value}</dd>
+    </div>
+  );
+}
+
+/** The short side word printed on a tile: AADHAAR_BACK is the Back, AADHAAR the Front. */
+function docSide(docType: string): string {
+  if (docType.endsWith("_BACK")) return "Back";
+  if (docType.endsWith("_FRONT")) return "Front";
+  if (docType === "SELFIE") return "Selfie";
+  return "Front";
+}
 
 export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
   const [tab, setTab] = useState<Tab>("APPLICATIONS");
@@ -115,6 +158,16 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
   const [locationRider, setLocationRider] = useState<DeliveryRider | null>(null);
   const [uploadDocType, setUploadDocType] = useState<string | null>(null);
   const replacementInput = useRef<HTMLInputElement>(null);
+  /** Slots the admin ticked for a fix-and-resubmit (a document type, or "BANK"). */
+  const [flagged, setFlagged] = useState<string[]>([]);
+  /** Short-lived presigned URLs for the inline KYC thumbnails, keyed by asset id. */
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  /** The document open in the zoom lightbox. */
+  const [preview, setPreview] = useState<{
+    label: string;
+    assetId?: string | undefined;
+    url?: string | undefined;
+  } | null>(null);
 
   const load = useCallback(async () => {
     if (!remoteConfigured()) {
@@ -175,6 +228,7 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
   const openDetail = useCallback(async (id: string) => {
     setBusy(true);
     setReason("");
+    setFlagged([]);
     setLocation(null);
     setLocationRider(null);
     try {
@@ -188,6 +242,40 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
       setBusy(false);
     }
   }, []);
+
+  // 0249: the alert bell links here with `?riderId=` so clicking it opens that rider's review
+  // dialog straight away instead of landing on the board's default filter.
+  useEffect(() => {
+    if (typeof window === "undefined" || !remoteConfigured()) return;
+    const riderId = new URLSearchParams(window.location.search).get("riderId");
+    if (riderId) void openDetail(riderId);
+  }, [openDetail]);
+
+  // The inline thumbnails: one short-lived presigned GET per asset, best-effort. A document
+  // without a preview still renders its status pill, its note and its review controls.
+  useEffect(() => {
+    if (!detail) return;
+    const pending = detail.documents.filter((doc) => doc.assetId && !thumbs[doc.assetId]);
+    if (pending.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const doc of pending) {
+        if (!doc.assetId) continue;
+        try {
+          const url = await fetchPrivateDocumentUrl(doc.assetId);
+          if (cancelled || !url) continue;
+          setThumbs((prev) => ({ ...prev, [doc.assetId as string]: url }));
+        } catch {
+          // No preview for this slot.
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Thumbs are keyed by asset id, so a new detail only fetches what it has not fetched yet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail]);
 
   const run = useCallback(
     async (label: string, action: () => Promise<DeliveryDetail | void>) => {
@@ -231,18 +319,55 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
     [detail, load, uploadDocType],
   );
 
-  const openDocument = useCallback(async (assetId?: string, fileKey?: string) => {
-    try {
-      const url = assetId ? await fetchPrivateDocumentUrl(assetId) : null;
-      if (url) window.open(url, "_blank", "noopener,noreferrer");
-      else
-        toast.error("No downloadable file for this document", {
-          description: fileKey ? `Private key: ${fileKey}` : undefined,
+  /** Open a KYC document in the zoom lightbox (never a forced new tab). */
+  const openDocument = useCallback(
+    (docType: string, assetId?: string, fileKey?: string) => {
+      const cached = assetId ? thumbs[assetId] : undefined;
+      setPreview({ label: docType.replace(/_/g, " ").toLowerCase(), assetId, url: cached });
+      if (cached || !assetId) return;
+      void fetchPrivateDocumentUrl(assetId)
+        .then((url) => {
+          if (!url) return;
+          setThumbs((prev) => ({ ...prev, [assetId]: url }));
+          setPreview((current) =>
+            current?.assetId === assetId ? { ...current, url } : current,
+          );
+        })
+        .catch(() => {
+          toast.error("Could not create a private document link", { description: fileKey });
         });
-    } catch {
-      toast.error("Could not create a private document link");
-    }
+    },
+    [thumbs],
+  );
+
+  const toggleFlag = useCallback((docType: string) => {
+    setFlagged((prev) =>
+      prev.includes(docType) ? prev.filter((t) => t !== docType) : [...prev, docType],
+    );
   }, []);
+
+  /** Send the application back to the rider: the ticked slots (or every unverified one). */
+  const requestChanges = useCallback(async () => {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      const next = await requestDeliveryChanges(detail.riderId, reason.trim(), flagged);
+      setDetail(next);
+      setFlagged([]);
+      toast.success("Changes requested", {
+        description: flagged.length
+          ? `${flagged.length} item${flagged.length === 1 ? "" : "s"} sent back to the rider.`
+          : "Every unverified document was sent back to the rider.",
+      });
+      await load();
+    } catch (err) {
+      toast.error("Could not request changes", {
+        description: err instanceof Error ? err.message : "The gateway rejected the change.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }, [detail, flagged, load, reason]);
 
   const viewLocation = useCallback(async (rider: DeliveryRider) => {
     setLocationRider(rider);
@@ -412,97 +537,44 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
               <div className="flex flex-wrap items-center gap-2">
                 <StatusPill status={detail.status} />
                 <span className="text-[12px] text-muted-foreground">
-                  Hub: {detail.hubZone || "—"}
-                </span>
-                <span className="text-[12px] text-muted-foreground">PIN: {detail.pincode}</span>
-                <span className="text-[12px] text-muted-foreground">
-                  Emergency: {detail.emergencyContact || "—"}
+                  District: {detail.districtCode || "—"}
                 </span>
               </div>
-              <p className="text-[12px] text-muted-foreground">Address: {detail.address || "—"}</p>
 
-              <div>
-                <p className="mb-2 text-[12px] font-semibold text-muted-foreground">
-                  KYC documents
-                </p>
-                <ul className="space-y-2">
-                  {detail.documents.map((doc) => (
-                    <li
-                      key={doc.docId}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
-                    >
-                      <div>
-                        <p className="text-[13px] font-medium">{doc.docType.replace(/_/g, " ")}</p>
-                        <p className="num text-[11px] text-muted-foreground">
-                          {doc.assetId ?? doc.fileKey}
-                        </p>
-                        {doc.rejectionReason ? (
-                          <p className="text-[11px] text-destructive">{doc.rejectionReason}</p>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <StatusPill status={doc.status} />
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void openDocument(doc.assetId, doc.fileKey)}
-                        >
-                          View
-                        </Button>
-                        {doc.status !== "VERIFIED" ? (
-                          <Button
-                            size="sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void run(`${doc.docType} verified`, () =>
-                                verifyDeliveryDocument(detail.riderId, doc.docType),
-                              )
-                            }
-                          >
-                            Verify
-                          </Button>
-                        ) : null}
-                        {doc.status !== "VERIFIED" ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => {
-                              setUploadDocType(doc.docType);
-                              replacementInput.current?.click();
-                            }}
-                          >
-                            Upload replacement
-                          </Button>
-                        ) : null}
-                        <ComponentHelp
-                          helpKey="pattern:delivery-doc-verify"
-                          label="About verifying a document"
-                        />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-                <input
-                  ref={replacementInput}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/avif"
-                  className="hidden"
-                  onChange={(event) => void uploadReplacement(event)}
-                />
-              </div>
+              {/* 1 — Personal & location: the same first card the rider filled in. */}
+              <section className="rounded-lg border border-border p-3">
+                <p className="mb-2 text-[12px] font-semibold">Personal &amp; location</p>
+                <dl className="grid gap-x-4 gap-y-1 text-[12px] sm:grid-cols-2">
+                  <Row label="Phone" value={detail.phone || "—"} />
+                  <Row label="Email" value={detail.email || "—"} />
+                  <Row label="Emergency contact" value={detail.emergencyContact || "—"} />
+                  <Row label="Hub zone" value={detail.hubZone || "—"} />
+                  <Row label="Address" value={detail.address || "—"} />
+                  <Row label="City" value={detail.city || "—"} />
+                  <Row label="Pincode" value={detail.pincode || "—"} />
+                  <Row label="District" value={detail.districtCode || "—"} />
+                </dl>
+              </section>
 
-              {review ? (
-                <div className="space-y-2 rounded-lg border border-border p-3 text-[12px]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">KYC & face</span>
+              {/* 2 — Vehicle & capacity, with the face KYC the rider enrolled against it. */}
+              <section className="rounded-lg border border-border p-3">
+                <p className="mb-2 text-[12px] font-semibold">Vehicle &amp; capacity</p>
+                <dl className="grid gap-x-4 gap-y-1 text-[12px] sm:grid-cols-2">
+                  <Row label="Vehicle" value={vehicleLabel(detail.vehicleType)} />
+                  <Row label="Orders at once" value={String(detail.maxCapacity)} />
+                  <Row label="Driving licence" value={review?.dlNumberMasked || "—"} />
+                  <Row label="RC" value={review?.rcNumberMasked || "—"} />
+                  <Row
+                    label="Face"
+                    value={faceEnrolled ? "Enrolled (3 poses)" : "Not enrolled"}
+                  />
+                </dl>
+                {review ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
                     <StatusPill status={faceEnrolled ? "VERIFIED" : "PENDING"} />
-                    <span className="text-muted-foreground">
-                      {faceEnrolled ? "Enrolled (3 poses)" : "Not Enrolled"}
-                    </span>
                     {review.duplicateFaceFlag ? (
                       <span className="rounded-full border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600">
-                        Duplicate Face Match
+                        Duplicate face match
                       </span>
                     ) : null}
                     {review.duplicateFaceMatchRiderId && scope === "SUPER" ? (
@@ -515,7 +587,7 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                     ) : null}
                     {review.pendingVehicleReview ? (
                       <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium">
-                        Pending Vehicle Upgrade: {review.pendingVehicleType}
+                        Pending vehicle upgrade: {review.pendingVehicleType}
                       </span>
                     ) : null}
                     {review.faceCheckRequired ? (
@@ -524,64 +596,184 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                       </span>
                     ) : null}
                   </div>
-                  <p className="text-muted-foreground">
-                    Payout account:{" "}
-                    <span className="font-medium text-foreground">
-                      {review.bankAccount?.status ?? "missing"}
-                    </span>
-                    {review.bankAccount && review.bankAccount.status !== "VERIFIED" ? (
-                      <>
-                        {" "}
+                ) : null}
+                {approvalBlockers.length > 0 && detail.status === "PENDING_REVIEW" ? (
+                  <p className="mt-2 text-[12px] text-amber-600">
+                    Approval blocked: {approvalBlockers.join("; ")}.
+                  </p>
+                ) : null}
+              </section>
+
+              {/* 3 — Documents: the rider's own front / back grid, as inline thumbnails. */}
+              <section className="rounded-lg border border-border p-3">
+                <p className="mb-3 text-[12px] font-semibold">Documents</p>
+
+                {REVIEW_DOC_GROUPS.map((group) => (
+                  <div key={group.label} className="mb-3">
+                    <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                      {group.label}
+                    </p>
+                    <div
+                      className={
+                        group.docTypes.length > 1
+                          ? "grid grid-cols-2 gap-2"
+                          : "grid grid-cols-1 gap-2"
+                      }
+                    >
+                      {group.docTypes.map((docType) => {
+                        const doc = detail.documents.find((d) => d.docType === docType);
+                        const url = doc?.assetId ? thumbs[doc.assetId] : undefined;
+                        const marked = flagged.includes(docType);
+                        return (
+                          <div
+                            key={docType}
+                            className={`rounded-lg border p-2 ${
+                              marked
+                                ? "border-amber-500 bg-amber-500/10"
+                                : "border-border bg-muted/20"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              disabled={!doc}
+                              className="block w-full overflow-hidden rounded bg-muted/40"
+                              title={doc ? "Open the document" : "The rider has not submitted this"}
+                              onClick={() =>
+                                doc ? openDocument(docType, doc.assetId, doc.fileKey) : undefined
+                              }
+                            >
+                              {url ? (
+                                <img
+                                  src={url}
+                                  alt={docType.replace(/_/g, " ").toLowerCase()}
+                                  className="h-24 w-full object-cover"
+                                />
+                              ) : (
+                                <span className="flex h-24 items-center justify-center text-[11px] text-muted-foreground">
+                                  {doc ? "Loading preview…" : "Not submitted"}
+                                </span>
+                              )}
+                            </button>
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[12px] font-medium">{docSide(docType)}</span>
+                              {doc ? (
+                                <StatusPill status={doc.status} />
+                              ) : (
+                                <span className="text-[11px] text-destructive">Missing</span>
+                              )}
+                            </div>
+                            {doc?.rejectionReason ? (
+                              <p className="mt-1 text-[11px] text-destructive">
+                                {doc.rejectionReason}
+                              </p>
+                            ) : null}
+                            {doc ? (
+                              <div className="mt-2 flex flex-wrap items-center gap-2">
+                                {doc.status !== "VERIFIED" ? (
+                                  <Button
+                                    size="sm"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void run(`${doc.docType} verified`, () =>
+                                        verifyDeliveryDocument(detail.riderId, doc.docType),
+                                      )
+                                    }
+                                  >
+                                    Verify
+                                  </Button>
+                                ) : null}
+                                {doc.status !== "VERIFIED" ? (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setUploadDocType(doc.docType);
+                                      replacementInput.current?.click();
+                                    }}
+                                  >
+                                    Replace
+                                  </Button>
+                                ) : null}
+                                <Button
+                                  size="sm"
+                                  variant={marked ? "default" : "outline"}
+                                  disabled={busy}
+                                  onClick={() => toggleFlag(docType)}
+                                >
+                                  {marked ? "Flagged" : "Flag for re-upload"}
+                                </Button>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+                <ComponentHelp
+                  helpKey="pattern:delivery-doc-verify"
+                  label="About verifying a document"
+                />
+                <input
+                  ref={replacementInput}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/avif"
+                  className="hidden"
+                  onChange={(event) => void uploadReplacement(event)}
+                />
+              </section>
+
+              {/* 4 — Bank account: the payout account the rider entered, masked to its tail. */}
+              <section className="rounded-lg border border-border p-3 text-[12px]">
+                <p className="mb-2 font-semibold">Bank account</p>
+                {detail.bankAccount ? (
+                  <>
+                    <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                      <Row label="Account holder" value={detail.bankAccount.accountName} />
+                      <Row label="Account number" value={detail.bankAccount.accountNumberMasked} />
+                      <Row label="IFSC" value={detail.bankAccount.ifsc} />
+                    </dl>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <StatusPill status={detail.bankAccount.status} />
+                      {detail.bankAccount.rejectionReason ? (
+                        <span className="text-[11px] text-destructive">
+                          {detail.bankAccount.rejectionReason}
+                        </span>
+                      ) : null}
+                      {detail.bankAccount.status !== "VERIFIED" ? (
                         <Button
                           size="sm"
                           variant="outline"
                           disabled={busy}
                           onClick={() =>
                             void run("Payout account verified", () =>
-                              verifyDeliveryBank(review.riderId),
+                              verifyDeliveryBank(detail.riderId),
                             )
                           }
                         >
-                          Verify bank account
+                          Verify bank
                         </Button>
-                      </>
-                    ) : null}
-                    {review.faceRegistered ? (
-                      <span className="ml-2 text-muted-foreground">
-                        Face: enrolled{" "}
-                        <span className="text-foreground">(3 poses)</span>
-                      </span>
-                    ) : (
-                      <span className="ml-2 text-amber-600">Face: not enrolled</span>
-                    )}
-                  </p>
-                  <p className="text-muted-foreground">
-                    DL: {review.dlNumberMasked || "—"} · RC: {review.rcNumberMasked || "—"} ·
-                    District: {review.districtCode || "—"}
-                  </p>
-                  {approvalBlockers.length > 0 && review.status === "PENDING_REVIEW" ? (
-                    <p className="text-amber-600">
-                      Approval blocked: {approvalBlockers.join("; ")}.
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {detail.bankAccount ? (
-                <div className="rounded-lg border border-border p-3 text-[12px]">
-                  <p className="mb-1 font-semibold">Payout account (pending review)</p>
-                  <p className="text-muted-foreground">
-                    {detail.bankAccount.accountName} · {detail.bankAccount.accountNumberMasked} ·{" "}
-                    {detail.bankAccount.ifsc}
-                  </p>
-                  <StatusPill status={detail.bankAccount.status} />
-                </div>
-              ) : null}
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant={flagged.includes("BANK") ? "default" : "outline"}
+                        disabled={busy}
+                        onClick={() => toggleFlag("BANK")}
+                      >
+                        {flagged.includes("BANK") ? "Flagged" : "Flag for re-upload"}
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-muted-foreground">No payout account on file.</p>
+                )}
+              </section>
 
               <Textarea
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Reason (required to reject / suspend)"
+                placeholder="Reason (required to request changes, reject or suspend)"
               />
 
               <div className="flex flex-wrap gap-2">
@@ -604,7 +796,28 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                   helpKey="pattern:delivery-profile-approve"
                   label="About approving a rider profile"
                 />
-                {detail.status === "PENDING_REVIEW" || detail.status === "VERIFIED" ? (
+                {/* 0249: send the application back for a fix-and-resubmit instead of rejecting it.
+                    The ticked slots (or every unverified document when none is ticked) go back to
+                    the rider with the reason, and the rider resubmits from a prefilled form. */}
+                {RETURNABLE_STATUSES.includes(detail.status) ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy || reason.trim().length < 4}
+                    title={
+                      reason.trim().length < 4
+                        ? "Type a short reason first"
+                        : flagged.length > 0
+                          ? `Send back: ${flagged.join(", ")}`
+                          : "Send back every document that is not verified yet"
+                    }
+                    onClick={() => void requestChanges()}
+                  >
+                    Request changes
+                  </Button>
+                ) : null}
+                {detail.status === "PENDING_REVIEW" ||
+                detail.status === "CHANGES_REQUESTED" ||
+                detail.status === "VERIFIED" ? (
                   <Button
                     variant="destructive"
                     disabled={busy || reason.trim().length < 4}
@@ -765,6 +978,27 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                 </a>
               ) : null}
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* The KYC document lightbox: a clean zoom of the presigned private image, never a new tab. */}
+      <Dialog open={preview !== null} onOpenChange={(open) => (open ? null : setPreview(null))}>
+        <DialogContent className="max-h-[92vh] max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="capitalize">{preview?.label ?? "Document"}</DialogTitle>
+            <DialogDescription>{detail?.fullName || "Rider document"}</DialogDescription>
+          </DialogHeader>
+          {preview?.url ? (
+            <img
+              src={preview.url}
+              alt={preview.label ?? "Document"}
+              className="max-h-[70vh] w-full rounded-lg border border-border object-contain"
+            />
+          ) : (
+            <p className="text-[13px] text-muted-foreground">
+              {preview?.assetId ? "Loading the private image…" : "This document has no image."}
+            </p>
           )}
         </DialogContent>
       </Dialog>

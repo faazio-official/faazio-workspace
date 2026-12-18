@@ -29,13 +29,15 @@ type Zone struct {
 }
 
 // NearestZone is one tap-to-pick fallback entry: a real DB zone close to the fix. Never free
-// text and never a synthesized zone.
+// text and never a synthesized zone. Polygon is the same ordered outer ring a matched zone
+// carries (0245 H3 boundary), so the rider's map draws the nearest boundaries before they pick.
 type NearestZone struct {
-	ZoneCode     string  `json:"zoneCode"`
-	ZoneName     string  `json:"zoneName"`
-	DistrictCode string  `json:"districtCode"`
-	StateCode    string  `json:"stateCode"`
-	DistanceKm   float64 `json:"distanceKm"`
+	ZoneCode     string              `json:"zoneCode"`
+	ZoneName     string              `json:"zoneName"`
+	DistrictCode string              `json:"districtCode"`
+	StateCode    string              `json:"stateCode"`
+	DistanceKm   float64             `json:"distanceKm"`
+	Polygon      []map[string]float64 `json:"polygon,omitempty"`
 }
 
 // ZoneResolution is the GET /delivery/geo/resolve-zone response. Matched is true for an exact H3
@@ -98,6 +100,7 @@ func (z zoneIndex) nearestZones(lat, lng float64, limit int) []NearestZone {
 			DistrictCode: zone.DistrictCode,
 			StateCode:    zone.StateCode,
 			DistanceKm:   math.Round(km*100) / 100,
+			Polygon:      zoneOuterRing(zone),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -139,12 +142,6 @@ func zoneDistanceKm(zone Zone, lat, lng float64) (float64, bool) {
 // district name as the city, and the ordered outer ring of its real H3 polygon (the same
 // polygon shape /delivery/me/zone-boundary returns).
 func zoneMatch(zone Zone) ZoneResolution {
-	polygon := []map[string]float64{}
-	if loops := geo.ZoneBoundaryGeoJSON(zone.H3Cells); len(loops) > 0 {
-		for _, p := range loops[0] {
-			polygon = append(polygon, map[string]float64{"latitude": p[0], "longitude": p[1]})
-		}
-	}
 	return ZoneResolution{
 		Matched:      true,
 		StateCode:    zone.StateCode,
@@ -153,8 +150,20 @@ func zoneMatch(zone Zone) ZoneResolution {
 		ZoneCode:     zone.ZoneCode,
 		ZoneName:     zone.ZoneName,
 		City:         zone.DistrictName,
-		Polygon:      polygon,
+		Polygon:      zoneOuterRing(zone),
 	}
+}
+
+// zoneOuterRing is the zone's largest H3 loop as latitude/longitude points, never an invented
+// shape: a zone with no stored cells answers an empty ring rather than a fabricated polygon.
+func zoneOuterRing(zone Zone) []map[string]float64 {
+	polygon := []map[string]float64{}
+	if loops := geo.ZoneBoundaryGeoJSON(zone.H3Cells); len(loops) > 0 {
+		for _, p := range loops[0] {
+			polygon = append(polygon, map[string]float64{"latitude": p[0], "longitude": p[1]})
+		}
+	}
+	return polygon
 }
 
 // resolveZone handles GET /delivery/geo/resolve-zone?lat=&lng=. A live GPS fix becomes an exact

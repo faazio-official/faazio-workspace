@@ -125,6 +125,11 @@ func main() {
 		// 0247: a zone with no H3 cell is DRAFT, never a fake LIVE. 0246's backfill had stamped
 		// every active-district zone LIVE, which the gateway's Go-Live guard cannot produce.
 		{"0247 no LIVE zone without an H3 cell", `select (count(*)=0)::text from delivery.zones z where z.status in ('LIVE','SOFT_LAUNCH') and not exists (select 1 from delivery.zone_h3_cells c where c.zone_id = z.zone_id)`, "true"},
+		// 0249: the front/back KYC pair plus the fix-and-resubmit review state. AADHAAR and PAN
+		// keep their pre-0249 meaning as the front slot, so no stored row is renamed.
+		{"0249 AADHAAR_BACK + PAN_BACK doc types", `select (count(*)=2)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='delivery_doc_type' and e.enumlabel in ('AADHAAR_BACK','PAN_BACK')`, "true"},
+		{"0249 AADHAAR + PAN front slots kept", `select (count(*)=2)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='delivery_doc_type' and e.enumlabel in ('AADHAAR','PAN')`, "true"},
+		{"0249 CHANGES_REQUESTED partner status", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='delivery_partner_status' and e.enumlabel='CHANGES_REQUESTED'`, "true"},
 	}
 	for _, p := range probes {
 		var got string

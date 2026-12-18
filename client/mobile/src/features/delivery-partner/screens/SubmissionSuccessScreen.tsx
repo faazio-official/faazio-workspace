@@ -3,36 +3,46 @@ import { RefreshControl, StyleSheet, TouchableOpacity, View } from 'react-native
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
 import { FaazioLogo } from '@/components/FaazioLogo';
-import {
-  DPPage,
-  DPPageHeader,
-  DPButton,
-  DPSectionCard,
-  DPStatusPill,
-  DPKpiStrip,
-  DPKpiCard,
-  DPEmptyState,
-} from '@/components/shared/dp';
+import { DPPage, DPButton, DPSectionCard, DPStatusPill, DPEmptyState } from '@/components/shared/dp';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
 import { gateway, type DeliveryPartnerRider } from '@/services/api/GatewayClient';
 import { useAuthStore } from '@/state/authStore';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, vs } from '@/utils/responsive';
-import { formatNumber } from '../format';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { enterCockpitAfterAuth } from '@/delivery/face/faceGate';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'SubmissionSuccess'>;
 
-const COPY: Record<string, string> = {
-  APPLIED: 'Your application has been received. An admin will review it shortly.',
-  PENDING_REVIEW: 'Your documents are with the admin team. This usually takes 1–2 working days.',
-  VERIFIED: 'Verified. A super admin will activate your account before you can go online.',
-  ACTIVE: 'You are active. Go online to receive delivery offers.',
-  SUSPENDED: 'Your account is suspended. Contact Faazio support for a review.',
-  BLACKLISTED: 'Your account is blocked. Contact Faazio support.',
-  REJECTED: 'Your application was rejected. You can correct the details and re-apply.',
+/** The chip word for each status: one line, no codes. */
+const CHIP: Record<string, { label: string; tone: string }> = {
+  APPLIED: { label: 'Under review', tone: 'PENDING_REVIEW' },
+  PENDING_REVIEW: { label: 'Under review', tone: 'PENDING_REVIEW' },
+  CHANGES_REQUESTED: { label: 'Changes needed', tone: 'CHANGES_REQUESTED' },
+  VERIFIED: { label: 'Verified', tone: 'VERIFIED' },
+  ACTIVE: { label: 'Active', tone: 'ACTIVE' },
+  SUSPENDED: { label: 'Suspended', tone: 'SUSPENDED' },
+  BLACKLISTED: { label: 'Blocked', tone: 'BLACKLISTED' },
+  REJECTED: { label: 'Not approved', tone: 'REJECTED' },
 };
+
+const COPY: Record<string, string> = {
+  APPLIED: "We'll review your documents and contact you soon.",
+  PENDING_REVIEW: "We'll review your documents and contact you soon.",
+  CHANGES_REQUESTED: 'Update the flagged items and resubmit.',
+  VERIFIED: 'Your documents are approved. An admin activates your account next.',
+  ACTIVE: 'You can go online now.',
+  SUSPENDED: 'Your account is suspended. Contact support for a review.',
+  BLACKLISTED: 'Your account is blocked. Contact support.',
+  REJECTED: 'Update your details and resubmit.',
+};
+
+/** The slots an admin flagged, with their note. */
+function flaggedDocs(rider: DeliveryPartnerRider) {
+  return (rider.documents ?? []).filter(
+    (doc) => doc.status === 'REUPLOAD_REQUESTED' || doc.status === 'REJECTED',
+  );
+}
 
 export function SubmissionSuccessScreen({ navigation }: Props) {
   const rider = useDeliveryPartnerStore((s) => s.rider);
@@ -67,24 +77,50 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
     navigation.replace('PhoneEntry');
   }, [logout, navigation, reset]);
 
+  const chip = rider ? CHIP[rider.status] : null;
+  const flagged = rider ? flaggedDocs(rider) : [];
+  const returned = rider?.status === 'CHANGES_REQUESTED' || rider?.status === 'REJECTED';
+
   return (
     <DPPage
       contentStyle={styles.body}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
-      <DPPageHeader
-        leading={<FaazioLogo size={24} variant="welcome" />}
-        title="Application status"
-      />
+      <View style={styles.header}>
+        <FaazioLogo size={24} variant="welcome" />
+        <AppText style={styles.title}>Application received</AppText>
+      </View>
 
-      {rider ? <RiderSummary rider={rider} /> : null}
       {error ? <AppText style={styles.error}>{error}</AppText> : null}
 
       {rider ? (
-        <DPSectionCard style={styles.copyCard}>
-          <AppText style={styles.copy}>{COPY[rider.status] ?? 'Application status updated.'}</AppText>
+        <DPSectionCard style={styles.card}>
+          <View style={styles.row}>
+            <View style={styles.flex}>
+              <AppText style={styles.name}>{rider.fullName || 'Applicant'}</AppText>
+              <AppText style={styles.meta}>
+                {rider.city} · {rider.stateCode}
+              </AppText>
+            </View>
+            {chip ? <DPStatusPill status={chip.tone} label={chip.label} /> : null}
+          </View>
+          <AppText style={styles.copy}>{COPY[rider.status] ?? 'Status updated.'}</AppText>
           {rider.rejectionReason ? (
-            <AppText style={styles.reason}>Reason: {rider.rejectionReason}</AppText>
+            <AppText style={styles.reason}>{rider.rejectionReason}</AppText>
+          ) : null}
+          {flagged.length > 0 ? (
+            <View style={styles.flagged}>
+              {flagged.map((doc) => (
+                <View key={doc.docId} style={styles.flaggedRow}>
+                  <AppText style={styles.flaggedLabel}>
+                    {doc.docType.replace(/_/g, ' ').toLowerCase()}
+                  </AppText>
+                  {doc.rejectionReason ? (
+                    <AppText style={styles.flaggedNote}>{doc.rejectionReason}</AppText>
+                  ) : null}
+                </View>
+              ))}
+            </View>
           ) : null}
         </DPSectionCard>
       ) : !loading ? (
@@ -98,55 +134,55 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
 
       {rider?.status === 'ACTIVE' ? (
         <DPButton label="Open home" onPress={() => void enterCockpitAfterAuth(navigation)} />
-      ) : null}
-      {rider?.status === 'REJECTED' ? (
-        <DPButton label="Correct & re-apply" onPress={() => navigation.replace('Register')} />
+      ) : returned ? (
+        <DPButton label="Fix & resubmit" onPress={() => navigation.replace('Register')} />
       ) : rider ? (
-        <DPButton label="Refresh status" variant="outline" onPress={() => void refresh()} loading={loading} />
+        <DPButton
+          label="Refresh status"
+          variant="outline"
+          onPress={() => void refresh()}
+          loading={loading}
+        />
       ) : (
         <DPButton label="Start application" onPress={() => navigation.replace('Register')} />
       )}
-      <TouchableOpacity onPress={() => void onLogout()} style={styles.linkWrap} accessibilityRole="button">
+
+      <TouchableOpacity
+        onPress={() => void onLogout()}
+        style={styles.linkWrap}
+        accessibilityRole="button"
+      >
         <AppText style={styles.link}>Sign out</AppText>
       </TouchableOpacity>
     </DPPage>
   );
 }
 
-function RiderSummary({ rider }: { rider: DeliveryPartnerRider }) {
-  return (
-    <DPSectionCard style={styles.summary}>
-      <View style={styles.summaryHead}>
-        <View style={styles.flex}>
-          <AppText style={styles.name}>{rider.fullName || 'Applicant'}</AppText>
-          <AppText style={styles.meta}>
-            {rider.city} · {rider.stateCode} · {rider.vehicleType.replace(/_/g, ' ').toLowerCase()}
-          </AppText>
-        </View>
-        <DPStatusPill status={rider.status} />
-      </View>
-      <DPKpiStrip style={styles.stats}>
-        <DPKpiCard label="Capacity" value={String(rider.maxCapacity)} />
-        <DPKpiCard label="Load" value={`${rider.currentLoad}/${rider.maxCapacity}`} />
-        <DPKpiCard label="Rating" value={rider.rating ? formatNumber(rider.rating, 1) : '—'} />
-        <DPKpiCard label="Deliveries" value={String(rider.completedOrders)} />
-      </DPKpiStrip>
-    </DPSectionCard>
-  );
-}
-
 const styles = StyleSheet.create({
   body: { paddingTop: vs(8) },
-  summary: { marginBottom: vs(12) },
-  summaryHead: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(10) },
+  header: { alignItems: 'center', gap: vs(10), marginBottom: vs(16) },
+  title: { ...DP_TYPE.title, color: DELIVERY.ink },
+  card: { marginBottom: vs(14) },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(10) },
   flex: { flex: 1 },
   name: { ...DP_TYPE.title, color: DELIVERY.ink },
-  meta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(3), textTransform: 'capitalize' },
-  stats: { marginTop: vs(14) },
-  copyCard: { marginBottom: vs(14) },
-  copy: { ...DP_TYPE.body, color: DELIVERY.ink },
-  reason: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(8) },
+  meta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(3) },
+  copy: { ...DP_TYPE.body, color: DELIVERY.ink, marginTop: vs(12) },
+  reason: { ...DP_TYPE.caption, color: DELIVERY.warning, marginTop: vs(8) },
+  flagged: { marginTop: vs(12), gap: vs(8) },
+  flaggedRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: DELIVERY.border,
+    paddingTop: vs(8),
+  },
+  flaggedLabel: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600', textTransform: 'capitalize' },
+  flaggedNote: { ...DP_TYPE.caption, color: DELIVERY.warning, marginTop: vs(3) },
   error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },
-  linkWrap: { minHeight: DELIVERY.touch.min, alignItems: 'center', justifyContent: 'center', marginTop: vs(12) },
+  linkWrap: {
+    minHeight: DELIVERY.touch.min,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: vs(12),
+  },
   link: { ...DP_TYPE.label, color: DELIVERY.inkMuted, fontWeight: '500' },
 });

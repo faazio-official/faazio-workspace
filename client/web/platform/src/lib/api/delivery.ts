@@ -6,7 +6,14 @@ import { remoteConfigured } from "@/lib/config";
 import { fileToProductImage, uploadMimeFor } from "@/lib/media/imageCompression";
 
 export type DeliveryStatus =
-  "APPLIED" | "PENDING_REVIEW" | "VERIFIED" | "ACTIVE" | "SUSPENDED" | "BLACKLISTED" | "REJECTED";
+  | "APPLIED"
+  | "PENDING_REVIEW"
+  | "CHANGES_REQUESTED"
+  | "VERIFIED"
+  | "ACTIVE"
+  | "SUSPENDED"
+  | "BLACKLISTED"
+  | "REJECTED";
 
 export type DeliveryVehicle = "BICYCLE" | "TWO_WHEELER" | "FOUR_WHEELER";
 export type DeliveryDocStatus = "PENDING" | "VERIFIED" | "REJECTED" | "REUPLOAD_REQUESTED";
@@ -38,6 +45,8 @@ export interface DeliveryBankAccount {
 export interface DeliveryRider {
   riderId: string;
   phone?: string;
+  /** Contact email the rider submitted with the application (shown in the review dialog). */
+  email?: string;
   fullName: string;
   stateCode: string;
   hubZone: string;
@@ -111,6 +120,18 @@ export function rejectDeliveryApplication(id: string, reason: string) {
   return remote.put<DeliveryDetail>(`/delivery/register/${encodeURIComponent(id)}/reject`, {
     reason,
   });
+}
+
+/**
+ * Send an application back to the rider for a fix-and-resubmit (CHANGES_REQUESTED) instead of
+ * rejecting it. `docTypes` names the flagged documents (`"BANK"` flags the payout account); an
+ * empty list flags every document that is not VERIFIED yet.
+ */
+export function requestDeliveryChanges(id: string, reason: string, docTypes: string[] = []) {
+  return remote.put<DeliveryDetail>(
+    `/delivery/register/${encodeURIComponent(id)}/reupload-request`,
+    { reason, ...(docTypes.length > 0 ? { docTypes } : {}) },
+  );
 }
 
 /**

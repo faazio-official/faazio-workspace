@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import MapView, { Circle, Marker, Polygon } from 'react-native-maps';
+import MapView, { Marker, Polygon } from 'react-native-maps';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Crosshair, Maximize, Store } from 'lucide-react-native';
@@ -14,6 +14,15 @@ import type { DeliveryPartnerStackParamList } from '@/features/delivery-partner/
 import { hs, ms, vs } from '@/utils/responsive';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'ZoneMap'>;
+
+/**
+ * The zone boundary look, shared with the application form's zone card: a crisp solid border
+ * over a translucent fill, so the boundary reads on the dark rider map without hiding the roads.
+ */
+const ZONE_STROKE = 'rgba(22,163,74,1)';
+const ZONE_FILL = 'rgba(22,163,74,0.22)';
+const ZONE_OUTSIDE_STROKE = 'rgba(217,119,6,0.95)';
+const ZONE_OUTSIDE_FILL = 'rgba(217,119,6,0.22)';
 
 export function ZoneMapScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
@@ -111,16 +120,17 @@ export function ZoneMapScreen({ navigation }: Props) {
         {zone.length > 0 ? (
           <Polygon
             coordinates={zone}
-            strokeColor={inZone ? COCKPIT.success : COCKPIT.warning}
-            strokeWidth={2}
-            fillColor={inZone ? 'rgba(22,163,74,0.10)' : 'rgba(217,119,6,0.10)'}
+            strokeColor={inZone ? ZONE_STROKE : ZONE_OUTSIDE_STROKE}
+            strokeWidth={2.5}
+            fillColor={inZone ? ZONE_FILL : ZONE_OUTSIDE_FILL}
           />
         ) : null}
         {position ? (
-          <>
-            <Circle center={position} radius={64} fillColor="rgba(22,39,233,0.18)" strokeColor="transparent" />
-            <Circle center={position} radius={10} fillColor={COCKPIT.brand} strokeColor={COCKPIT.onBrand} strokeWidth={3} />
-          </>
+          <Marker coordinate={position} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
+            <View style={styles.riderDot}>
+              <View style={styles.riderDotCore} />
+            </View>
+          </Marker>
         ) : null}
         {stores.map((store) => (
           <Marker
@@ -289,5 +299,21 @@ const styles = StyleSheet.create({
     borderColor: COCKPIT.warning,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  riderDot: {
+    width: ms(26),
+    height: ms(26),
+    borderRadius: ms(13),
+    backgroundColor: 'rgba(22,39,233,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  riderDotCore: {
+    width: ms(12),
+    height: ms(12),
+    borderRadius: ms(6),
+    backgroundColor: COCKPIT.brand,
+    borderWidth: 2,
+    borderColor: COCKPIT.onBrand,
   },
 });

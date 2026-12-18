@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { AlertTriangle, Layers, MapPin, Plus, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
-import { ZoneBaseMap } from "@/components/admin/ZoneBaseMap";
+import { ZoneBaseMap, zoneColor } from "@/components/admin/ZoneBaseMap";
 import { config } from "@/lib/config";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
@@ -88,7 +88,9 @@ export default function ZonesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [overlay, setOverlay] = useState<"status" | "demand" | "cash">("status");
+  // Default "colors": every zone keeps its own deterministic boundary colour. Status and Demand
+  // are a switch away for the operator, and the legend + inspector always carry the status.
+  const [overlay, setOverlay] = useState<"colors" | "status" | "demand" | "cash">("colors");
   const [tab, setTab] = useState("overview");
   const [boundaryDraft, setBoundaryDraft] = useState("");
   const [paintOn, setPaintOn] = useState(false);
@@ -439,15 +441,18 @@ export default function ZonesPage() {
                   const path = polygonPath(zone.polygon);
                   if (!path) return null;
                   const active = selected?.zoneId === zone.zoneId;
-                  const tone = STATUS_TONE[zone.status] ?? "var(--color-muted-foreground)";
+                  const tone =
+                    overlay === "colors"
+                      ? zoneColor(zone.zoneId, zone.zoneCode)
+                      : (STATUS_TONE[zone.status] ?? "var(--color-muted-foreground)");
                   return (
                     <path
                       key={zone.zoneId}
                       d={path}
-                      fill={overlay === "demand" && zone.liveOrders > 0 ? "#0e7c5b" : "transparent"}
-                      fillOpacity={active ? 0.28 : 0.12}
+                      fill={overlay === "demand" && zone.liveOrders > 0 ? "#0e7c5b" : tone}
+                      fillOpacity={active ? 0.34 : 0.22}
                       stroke={active ? "#22d3ee" : tone}
-                      strokeWidth={active ? 3 : 1.5}
+                      strokeWidth={active ? 3 : 2}
                       className="cursor-pointer transition-all"
                       onClick={() => setSelectedId(zone.zoneId)}
                     >
@@ -470,7 +475,7 @@ export default function ZonesPage() {
                 </>
               )}
               <div className="absolute left-3 top-3 flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300">
-                {(["status", "demand", "cash"] as const).map((mode) => (
+                {(["colors", "status", "demand", "cash"] as const).map((mode) => (
                   <button
                     key={mode}
                     type="button"
@@ -481,7 +486,13 @@ export default function ZonesPage() {
                         : "rounded-full px-2 py-0.5"
                     }
                   >
-                    {mode === "status" ? "Status" : mode === "demand" ? "Demand" : "Cash Risk"}
+                    {mode === "colors"
+                      ? "Zone Colors"
+                      : mode === "status"
+                        ? "Status"
+                        : mode === "demand"
+                          ? "Demand"
+                          : "Cash Risk"}
                   </button>
                 ))}
               </div>

@@ -20,6 +20,9 @@ const TONE_BY_STATUS: Record<string, DpTone> = {
   APPLIED: 'warning',
   PENDING: 'warning',
   PENDING_REVIEW: 'warning',
+  // 0249: a returned application is work the rider can act on, not a failure — amber, never red.
+  CHANGES_REQUESTED: 'warning',
+  REUPLOAD_REQUESTED: 'warning',
   PARTIAL: 'warning',
   AT_PICKUP: 'warning',
   AT_CUSTOMER: 'warning',

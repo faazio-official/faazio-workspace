@@ -6,7 +6,19 @@
 import type { DeliveryBankAccount, DeliveryDocType, DeliveryPartnerDocument, DeliveryPartnerStatus } from './types';
 import { minutesAgo, PREVIEW_BANK_ACCOUNT, PREVIEW_DOCUMENTS, PREVIEW_RIDER } from './rider';
 
-const REQUIRED_DOCS: DeliveryDocType[] = ['AADHAAR', 'PAN', 'DL_FRONT', 'RC_FRONT', 'SELFIE'];
+const REQUIRED_DOCS: DeliveryDocType[] = [
+  'AADHAAR',
+  'AADHAAR_BACK',
+  'PAN',
+  'PAN_BACK',
+  'DL_FRONT',
+  'DL_BACK',
+  'RC_FRONT',
+  'RC_BACK',
+  'INSURANCE_FRONT',
+  'INSURANCE_BACK',
+  'SELFIE',
+];
 
 function doc(docType: DeliveryDocType, index: number): DeliveryPartnerDocument {
   const existing = PREVIEW_DOCUMENTS.find((entry) => entry.docType === docType);
@@ -66,11 +78,22 @@ const SEEDS: Record<string, KycSeed> = {
     docs: {
       DL_FRONT: {
         status: 'REUPLOAD_REQUESTED',
-        rejectionReason: 'Licence photo is blurred at the expiry date. Re-upload a flat, well-lit photo of the front side.',
+        rejectionReason: 'Licence photo is blurred at the expiry date. Capture the front again.',
       },
       RC_FRONT: {
         status: 'REJECTED',
-        rejectionReason: 'RC belongs to TN-45-BP-4821 but the applicant entered a different plate. Update the vehicle or upload the correct RC.',
+        rejectionReason: 'RC belongs to TN-45-BP-4821 but the applicant entered a different plate.',
+      },
+    },
+  },
+  changes: {
+    status: 'CHANGES_REQUESTED',
+    isAvailable: false,
+    rejectionReason: 'The back of the Aadhaar card is cut off. Capture it flat and in one frame.',
+    docs: {
+      AADHAAR_BACK: {
+        status: 'REUPLOAD_REQUESTED',
+        rejectionReason: 'The back of the Aadhaar card is cut off. Capture it flat and in one frame.',
       },
     },
   },
@@ -109,13 +132,14 @@ export function previewKycProfile(set: keyof typeof SEEDS) {
 
 /** The reviewer copy SubmissionSuccessScreen shows for a rider's application status. */
 export const KYC_STATUS_COPY: Record<DeliveryPartnerStatus, string> = {
-  APPLIED: 'Application received. Upload your documents to move it to review.',
+  APPLIED: 'Application received. Capture your documents to move it to review.',
   PENDING_REVIEW: 'Our Lalgudi hub team is reviewing your documents. This usually takes a day.',
+  CHANGES_REQUESTED: 'Update the flagged items and resubmit — everything else stays as it is.',
   VERIFIED: 'Verified. A super admin will activate your account before you can go online.',
   ACTIVE: 'You are active. Go online to receive delivery offers.',
   SUSPENDED: 'Your account is suspended. Contact the Lalgudi hub to resolve it.',
   BLACKLISTED: 'This account is blocked. Only the regional office can reopen it.',
-  REJECTED: 'Some documents need a re-upload. Fix them and re-submit your application.',
+  REJECTED: 'Some documents need a fresh capture. Update them and resubmit your application.',
 };
 
 export const KYC_SETS = Object.keys(SEEDS) as (keyof typeof SEEDS)[];

@@ -35,6 +35,33 @@ const HEX_HOVER = "#64748b";
 /** Paint hexes only make sense once a resolution-7 cell is smaller than the viewport. */
 export const PAINT_MIN_ZOOM = 10;
 
+/**
+ * One colour per zone, so adjacent zones never share a border colour and every outline reads as
+ * its own boundary at a glance. Hashed (never assigned by status) so a zone keeps its colour as
+ * it moves between DRAFT / LIVE / PAUSED, and the legend + inspector still carry the status.
+ */
+const ZONE_PALETTE = [
+  "#10b981",
+  "#f59e0b",
+  "#06b6d4",
+  "#8b5cf6",
+  "#f43f5e",
+  "#84cc16",
+  "#38bdf8",
+  "#fb923c",
+] as const;
+
+/** The deterministic palette colour for one zone, hashed by its id then its code. */
+export function zoneColor(zoneId: string, zoneCode = ""): string {
+  const seed = `${zoneId}|${zoneCode}`;
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) % 100_000;
+  }
+  return ZONE_PALETTE[Math.abs(hash) % ZONE_PALETTE.length]!;
+}
+
+/** Status colour per lifecycle state: the legend and the Status overlay both read this table. */
 const STATUS_MATCH: unknown[] = [
   "match",
   ["get", "status"],
@@ -53,7 +80,22 @@ const HEX_STATE_MATCH: unknown[] = ["match", ["get", "state"], "draft", HEX_DRAF
 
 let protocolRegistered = false;
 
-function zoneFillColor(selectedZoneId: string | null, overlay: string): ExpressionSpecification {
+type ZoneOverlay = "colors" | "status" | "demand" | "cash";
+
+/**
+ * Zone paint. "colors" is the default: every zone keeps its own deterministic boundary colour
+ * (the map the console is opened on), painted translucently so the basemap still reads through.
+ * "status" colours by lifecycle state, and "demand" highlights the zones carrying live orders.
+ */
+function zoneFillColor(selectedZoneId: string | null, overlay: ZoneOverlay): ExpressionSpecification {
+  if (overlay === "colors") {
+    return [
+      "case",
+      ["==", ["get", "zoneId"], selectedZoneId ?? ""],
+      SELECTED_LINE,
+      ["coalesce", ["get", "zoneColor"], HEX_HOVER],
+    ] as unknown as ExpressionSpecification;
+  }
   return [
     "case",
     ["==", ["get", "zoneId"], selectedZoneId ?? ""],
@@ -64,7 +106,15 @@ function zoneFillColor(selectedZoneId: string | null, overlay: string): Expressi
   ] as unknown as ExpressionSpecification;
 }
 
-function zoneLineColor(selectedZoneId: string | null): ExpressionSpecification {
+function zoneLineColor(selectedZoneId: string | null, overlay: ZoneOverlay): ExpressionSpecification {
+  if (overlay === "colors") {
+    return [
+      "case",
+      ["==", ["get", "zoneId"], selectedZoneId ?? ""],
+      SELECTED_LINE,
+      ["coalesce", ["get", "zoneColor"], ZONE_DRAFT],
+    ] as unknown as ExpressionSpecification;
+  }
   return [
     "case",
     ["==", ["get", "zoneId"], selectedZoneId ?? ""],
@@ -107,6 +157,9 @@ function zoneFeatureCollection(zones: AdminZone[]) {
             status: z.status,
             liveOrders: z.liveOrders,
             freeRiders: z.freeRiders,
+            // The zone's own boundary colour: hashed once here so every paint expression and the
+            // legend read the same value without recomputing it per frame.
+            zoneColor: zoneColor(z.zoneId, z.zoneCode),
           },
           geometry,
         },
@@ -147,7 +200,12 @@ interface ZoneBaseMapProps {
   zones: AdminZone[];
   hotspots: UnservedHotspot[];
   selectedZoneId: string | null;
-  overlay: "status" | "demand" | "cash";
+  /**
+   * What the zone paint means: "colors" (default) is the per-zone boundary colour, "status" the
+   * lifecycle state, "demand" the live-order heat. The legend and the inspector always carry the
+   * status, so switching the paint never hides it.
+   */
+  overlay: "colors" | "status" | "demand" | "cash";
   onSelect: (zoneId: string) => void;
   /** The live MapLibre zoom level, so the console header describes what is actually drawn. */
   onZoomChange?: (zoom: number) => void;
@@ -359,7 +417,7 @@ export function ZoneBaseMap({
             source: "zones",
             paint: {
               "fill-color": zoneFillColor(selectedZoneId, overlay),
-              "fill-opacity": 0.28,
+              "fill-opacity": 0.22,
             },
           });
           instance.addLayer({
@@ -367,12 +425,12 @@ export function ZoneBaseMap({
             type: "line",
             source: "zones",
             paint: {
-              "line-color": zoneLineColor(selectedZoneId),
+              "line-color": zoneLineColor(selectedZoneId, overlay),
               "line-width": [
                 "case",
                 ["==", ["get", "zoneId"], selectedZoneId ?? ""],
                 3,
-                1.5,
+                2,
               ],
             },
           });
@@ -555,14 +613,25 @@ export function ZoneBaseMap({
     if (!map || status !== "ready" || !map.getStyle()) return;
     if (map.getLayer("zones-fill")) {
       map.setPaintProperty("zones-fill", "fill-color", zoneFillColor(selectedZoneId, overlay));
+      // A selected / hovered zone lifts slightly (0.22 → 0.34) so its boundary stays the focus.
+      map.setPaintProperty(
+        "zones-fill",
+        "fill-opacity",
+        [
+          "case",
+          ["==", ["get", "zoneId"], selectedZoneId ?? ""],
+          0.34,
+          0.22,
+        ] as unknown as ExpressionSpecification,
+      );
     }
     if (map.getLayer("zones-line")) {
-      map.setPaintProperty("zones-line", "line-color", zoneLineColor(selectedZoneId));
+      map.setPaintProperty("zones-line", "line-color", zoneLineColor(selectedZoneId, overlay));
       map.setPaintProperty("zones-line", "line-width", [
         "case",
         ["==", ["get", "zoneId"], selectedZoneId ?? ""],
         3,
-        1.5,
+        2,
       ]);
     }
   }, [selectedZoneId, overlay, status]);

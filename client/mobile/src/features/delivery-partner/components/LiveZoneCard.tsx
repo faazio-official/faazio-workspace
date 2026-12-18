@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import MapView, { Marker, Polygon } from 'react-native-maps';
 import { MapPin, RefreshCw } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import SelectDropdown from '@/components/shared/SelectDropdown';
-import { DPButton, DPStatusPill } from '@/components/shared/dp';
+import { DPButton, DPField, DPStatusPill } from '@/components/shared/dp';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
 import {
   getHighAccuracyPosition,
   requestLocationAccess,
   reverseGeocode,
-  type ReverseGeocodeResult,
 } from '@/services/location';
 import { gateway, type NearestDeliveryZone } from '@/services/api/GatewayClient';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -25,14 +25,33 @@ export interface ResolvedZone {
   city: string;
 }
 
+/**
+ * The rider's address, filled only by the GPS fix and the on-device OS reverse geocoder. The
+ * rider never types it: a typed address is a string nobody can verify.
+ */
+export interface LiveLocation {
+  address: string;
+  city: string;
+  pincode: string;
+}
+
 type ZoneStatus = 'locating' | 'ready' | 'needs-pick' | 'denied' | 'unavailable';
+
+interface Point {
+  latitude: number;
+  longitude: number;
+}
 
 interface Props {
   /** The zone already on the rider's record (profile edit). Cleared when GPS resolves. */
   value: ResolvedZone | null;
   onResolved: (zone: ResolvedZone) => void;
-  /** On-device OS reverse geocoder result for the same fix (city/pincode prefill, ₹0). */
-  onPlace?: (place: ReverseGeocodeResult | null) => void;
+  /** Render the locked Address / City / Pincode fields under the map (the application form). */
+  showLocation?: boolean;
+  /** The address on file from a previous submission (a returned application), until GPS wins. */
+  initialLocation?: LiveLocation;
+  /** Fires with the GPS-derived address whenever a fresh fix is geocoded. */
+  onLocation?: (location: LiveLocation) => void;
 }
 
 /** The read-only badge the rider sees: pin + `Karaikal · Karaikal, PY`. */
@@ -41,16 +60,90 @@ function zoneBadge(zone: ResolvedZone): string {
   return `${zone.zoneName} · ${place}`;
 }
 
+/** The zone boundary look: a crisp solid border over a translucent fill. */
+const ZONE_STROKE = 'rgba(22,39,233,1)';
+const ZONE_FILL = 'rgba(22,39,233,0.22)';
+const OUTSIDE_STROKE = 'rgba(217,119,6,0.95)';
+const OUTSIDE_FILL = 'rgba(217,119,6,0.16)';
+
+/** How much of the frame one embedded map shows, at minimum. */
+const MIN_DELTA = 0.02;
+
+/**
+ * The region that frames a boundary (or a bare fix), padded so no border sits on the edge of the
+ * little map. Falls back to the fix's neighbourhood when there is nothing to frame.
+ */
+function regionFor(points: Point[], fix: Point | null) {
+  const framed = points.length > 0 ? points : fix ? [fix] : [];
+  if (framed.length === 0) {
+    return {
+      latitude: 10.8765,
+      longitude: 78.8185,
+      latitudeDelta: MIN_DELTA,
+      longitudeDelta: MIN_DELTA,
+    };
+  }
+  let minLat = framed[0].latitude;
+  let maxLat = framed[0].latitude;
+  let minLng = framed[0].longitude;
+  let maxLng = framed[0].longitude;
+  for (const point of framed) {
+    minLat = Math.min(minLat, point.latitude);
+    maxLat = Math.max(maxLat, point.latitude);
+    minLng = Math.min(minLng, point.longitude);
+    maxLng = Math.max(maxLng, point.longitude);
+  }
+  if (fix) {
+    minLat = Math.min(minLat, fix.latitude);
+    maxLat = Math.max(maxLat, fix.latitude);
+    minLng = Math.min(minLng, fix.longitude);
+    maxLng = Math.max(maxLng, fix.longitude);
+  }
+  return {
+    latitude: (minLat + maxLat) / 2,
+    longitude: (minLng + maxLng) / 2,
+    latitudeDelta: Math.max(MIN_DELTA, (maxLat - minLat) * 1.6),
+    longitudeDelta: Math.max(MIN_DELTA, (maxLng - minLng) * 1.6),
+  };
+}
+
+/** The one-line street address the OS geocoder reported, or `""` when it knows none. */
+function addressFromPlace(
+  place: { street?: string | null; name?: string | null; district?: string | null } | null,
+): string {
+  const parts = [place?.name, place?.street]
+    .map((part) => (part ?? '').trim())
+    .filter(Boolean);
+  const unique = parts.filter((part, index) => parts.indexOf(part) === index);
+  return unique.join(', ') || (place?.district ?? '').trim();
+}
+
 /**
  * Live zone card: the rider's GPS fix resolved to a real `delivery.zones` row by the gateway
- * (`GET /delivery/geo/resolve-zone`, H3 resolution-7 cell → GIN-indexed cells, ₹0). A fix just
- * outside every polygon shows a tap-to-pick list of the real nearest zones. There is no free-text
- * zone field: the gateway rejects any code the database does not know.
+ * (`GET /delivery/geo/resolve-zone`, H3 resolution-7 cell → GIN-indexed cells, ₹0). The card
+ * embeds a compact map of the zone's real polygon — or of the nearest polygons when the fix is
+ * just outside every zone, where the rider taps one from the list. There is no free-text zone
+ * field and no free-text address: the gateway rejects any code the database does not know.
  */
-export function LiveZoneCard({ value, onResolved, onPlace }: Props) {
+export function LiveZoneCard({
+  value,
+  onResolved,
+  showLocation = false,
+  initialLocation,
+  onLocation,
+}: Props) {
   const [status, setStatus] = useState<ZoneStatus>(value ? 'ready' : 'locating');
   const [matched, setMatched] = useState<ResolvedZone | null>(value);
+  const [polygon, setPolygon] = useState<Point[]>([]);
   const [nearest, setNearest] = useState<NearestDeliveryZone[]>([]);
+  const [fix, setFix] = useState<Point | null>(null);
+  // A returned application shows the address already on file until a fresh fix replaces it; a new
+  // application starts empty and fills from the OS geocoder only.
+  const [location, setLocation] = useState<LiveLocation>({
+    address: initialLocation?.address ?? '',
+    city: initialLocation?.city ?? '',
+    pincode: initialLocation?.pincode ?? '',
+  });
   const [message, setMessage] = useState<string | null>(null);
   const mounted = useRef(true);
 
@@ -75,15 +168,17 @@ export function LiveZoneCard({ value, onResolved, onPlace }: Props) {
       );
       return;
     }
-    const fix = await getHighAccuracyPosition().catch(() => null);
+    const position = await getHighAccuracyPosition().catch(() => null);
     if (!mounted.current) return;
-    if (!fix) {
+    if (!position) {
       setStatus('unavailable');
       setMessage('Could not read your GPS fix. Turn location on and try again.');
       return;
     }
+    const here: Point = { latitude: position.latitude, longitude: position.longitude };
+    setFix(here);
     const resolved = await gateway
-      .resolveDeliveryZone(fix.latitude, fix.longitude)
+      .resolveDeliveryZone(here.latitude, here.longitude)
       .catch(() => null);
     if (!mounted.current) return;
     if (!resolved) {
@@ -91,16 +186,18 @@ export function LiveZoneCard({ value, onResolved, onPlace }: Props) {
       setMessage('Could not reach the zone service. Check your connection and try again.');
       return;
     }
-    const place = await reverseGeocode(fix.latitude, fix.longitude);
+    const place = await reverseGeocode(here.latitude, here.longitude).catch(() => null);
     if (!mounted.current) return;
-    onPlace?.(place);
+    const postcode = (place?.postalCode ?? '').trim();
+    const next: LiveLocation = {
+      address: addressFromPlace(place),
+      city: (place?.city || place?.adminDistrict || '').trim(),
+      pincode: /^\d{6}$/.test(postcode) ? postcode : '',
+    };
+    setLocation(next);
+    onLocation?.(next);
 
-    if (
-      resolved.matched &&
-      resolved.zoneCode &&
-      resolved.stateCode &&
-      resolved.districtCode
-    ) {
+    if (resolved.matched && resolved.zoneCode && resolved.stateCode && resolved.districtCode) {
       const zone: ResolvedZone = {
         stateCode: resolved.stateCode,
         stateName: resolved.stateName ?? resolved.stateCode,
@@ -110,6 +207,7 @@ export function LiveZoneCard({ value, onResolved, onPlace }: Props) {
         city: resolved.city ?? '',
       };
       setMatched(zone);
+      setPolygon(resolved.polygon ?? []);
       setNearest([]);
       setStatus('ready');
       onResolved(zone);
@@ -118,12 +216,13 @@ export function LiveZoneCard({ value, onResolved, onPlace }: Props) {
 
     const options = resolved.nearestZones ?? [];
     setMatched(null);
+    setPolygon([]);
     setNearest(options);
     setStatus(options.length > 0 ? 'needs-pick' : 'unavailable');
     if (options.length === 0) {
       setMessage('No delivery zone covers your area yet. Try again from your hub.');
     }
-  }, [onPlace, onResolved]);
+  }, [onLocation, onResolved]);
 
   useEffect(() => {
     void locate();
@@ -151,48 +250,107 @@ export function LiveZoneCard({ value, onResolved, onPlace }: Props) {
         city: '',
       };
       setMatched(zone);
+      setPolygon(picked.polygon ?? []);
       setStatus('ready');
       onResolved(zone);
     },
     [nearest, onResolved],
   );
 
+  // The little map frames the zone the rider is in — or every nearest boundary when the fix sits
+  // outside them all, so the tap-to-pick list has its polygons drawn behind it.
+  const pickedRing = useMemo(() => {
+    if (polygon.length >= 3) return polygon;
+    if (!matched) return [];
+    return nearest.find((z) => z.zoneCode === matched.zoneCode)?.polygon ?? [];
+  }, [matched, nearest, polygon]);
+  const framed = useMemo(() => {
+    if (pickedRing.length >= 3) return pickedRing;
+    return nearest.flatMap((z) => z.polygon ?? []);
+  }, [nearest, pickedRing]);
+  const region = useMemo(() => regionFor(framed, fix), [fix, framed]);
+
   return (
     <View style={styles.card}>
-      <View style={styles.row}>
-        <AppText style={styles.label}>Hub zone (live GPS)</AppText>
+      <View style={styles.head}>
+        <AppText style={styles.label}>Delivery zone</AppText>
         <DPButton
-          label="Refresh GPS"
+          label="Refresh location"
           iconOnly
           size="sm"
           variant="outline"
           fullWidth={false}
           onPress={() => void locate()}
           icon={<RefreshCw size={ms(15)} color={DELIVERY.brand} strokeWidth={2} />}
-          accessibilityLabel="Refresh GPS"
+          accessibilityLabel="Refresh location"
         />
       </View>
 
-      {status === 'locating' ? (
-        <View style={styles.locating}>
-          <ActivityIndicator color={DELIVERY.brand} />
-          <AppText style={styles.hint}>Finding your zone…</AppText>
-        </View>
-      ) : null}
+      <View style={styles.mapWrap}>
+        <MapView
+          style={StyleSheet.absoluteFill}
+          region={region}
+          scrollEnabled={false}
+          zoomEnabled={false}
+          rotateEnabled={false}
+          pitchEnabled={false}
+          toolbarEnabled={false}
+          showsUserLocation={false}
+          showsPointsOfInterest={false}
+          showsBuildings={false}
+          showsCompass={false}
+          pointerEvents="none"
+        >
+          {pickedRing.length >= 3 ? (
+            <Polygon
+              coordinates={pickedRing}
+              strokeColor={ZONE_STROKE}
+              strokeWidth={2}
+              fillColor={ZONE_FILL}
+            />
+          ) : null}
+          {status === 'needs-pick'
+            ? nearest
+                .filter((z) => (z.polygon?.length ?? 0) >= 3)
+                .map((z) => (
+                  <Polygon
+                    key={z.zoneCode}
+                    coordinates={z.polygon ?? []}
+                    strokeColor={OUTSIDE_STROKE}
+                    strokeWidth={2}
+                    fillColor={OUTSIDE_FILL}
+                  />
+                ))
+            : null}
+          {fix ? (
+            <Marker coordinate={fix} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
+              <View style={styles.riderDot} />
+            </Marker>
+          ) : null}
+        </MapView>
+        {status === 'locating' ? (
+          <View style={styles.mapOverlay}>
+            <ActivityIndicator color={DELIVERY.brand} />
+          </View>
+        ) : null}
+      </View>
 
       {status === 'ready' && matched ? (
         <View style={styles.badge}>
           <MapPin size={ms(14)} color={DELIVERY.brand} strokeWidth={2.2} />
-          <AppText style={styles.badgeText} accessibilityLabel={`Hub zone: ${matched.zoneName}`}>
+          <AppText
+            style={styles.badgeText}
+            accessibilityLabel={`Delivery zone: ${matched.zoneName}`}
+          >
             {zoneBadge(matched)}
           </AppText>
         </View>
       ) : null}
 
       {status === 'needs-pick' ? (
-        <View>
+        <View style={styles.pick}>
           <AppText style={styles.hint}>
-            You&apos;re just outside every zone. Pick the closest one:
+            You&apos;re just outside every zone. Pick the closest one.
           </AppText>
           <SelectDropdown
             label="Nearest zones"
@@ -210,13 +368,35 @@ export function LiveZoneCard({ value, onResolved, onPlace }: Props) {
             <DPStatusPill status="PENDING" label="Zone not resolved" />
           </View>
           {message ? <AppText style={styles.hint}>{message}</AppText> : null}
-          <DPButton
-            label="Try GPS again"
-            size="sm"
-            variant="outline"
-            onPress={() => void locate()}
-            style={styles.retry}
+        </View>
+      ) : null}
+
+      {showLocation ? (
+        <View style={styles.location}>
+          <DPField
+            label="Address"
+            value={location.address}
+            editable={false}
+            placeholder="Tap refresh to fetch location"
           />
+          <View style={styles.row}>
+            <View style={styles.rowItem}>
+              <DPField
+                label="City"
+                value={location.city}
+                editable={false}
+                placeholder="Tap refresh to fetch location"
+              />
+            </View>
+            <View style={styles.rowItem}>
+              <DPField
+                label="Pincode"
+                value={location.pincode}
+                editable={false}
+                placeholder="Tap refresh to fetch location"
+              />
+            </View>
+          </View>
         </View>
       ) : null}
     </View>
@@ -232,11 +412,31 @@ const styles = StyleSheet.create({
     padding: hs(12),
     marginBottom: vs(12),
   },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(8) },
+  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(8) },
   label: { ...DP_TYPE.label, color: DELIVERY.inkMuted },
-  locating: { flexDirection: 'row', alignItems: 'center', gap: hs(8), marginTop: vs(8) },
+  mapWrap: {
+    height: vs(150),
+    borderRadius: DELIVERY.radius.md,
+    overflow: 'hidden',
+    marginTop: vs(10),
+    backgroundColor: DELIVERY.surfaceAlt,
+  },
+  mapOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.55)',
+  },
+  riderDot: {
+    width: ms(14),
+    height: ms(14),
+    borderRadius: ms(7),
+    backgroundColor: DELIVERY.brand,
+    borderWidth: 2,
+    borderColor: DELIVERY.onBrand,
+  },
   badge: {
-    marginTop: vs(8),
+    marginTop: vs(10),
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(6),
@@ -245,8 +445,11 @@ const styles = StyleSheet.create({
     paddingVertical: vs(8),
     paddingHorizontal: hs(10),
   },
-  badgeText: { ...DP_TYPE.label, color: DELIVERY.brand },
-  pillRow: { marginTop: vs(8) },
+  badgeText: { ...DP_TYPE.label, color: DELIVERY.brand, flex: 1 },
+  pick: { marginTop: vs(4) },
+  pillRow: { marginTop: vs(10) },
   hint: { ...DP_TYPE.caption, color: DELIVERY.inkSubtle, marginTop: vs(8) },
-  retry: { marginTop: vs(10) },
+  location: { marginTop: vs(12) },
+  row: { flexDirection: 'row', gap: hs(10) },
+  rowItem: { flex: 1 },
 });

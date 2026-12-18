@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/platform/cache"
@@ -283,6 +284,43 @@ func (r *Repo) ActiveSuperAdminIDs(ctx context.Context) ([]string, error) {
 		   and active
 		   and (locked_until is null or locked_until < now())
 		 order by user_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// ActiveDistrictAdminIDs resolves the login ids of every active, unlocked District Admin scoped to
+// one district, so a module can fan one inbox row out to the admin who actually reviews that
+// district (0249: the delivery context's rider application). Mirrors ActiveSuperAdminIDs: a
+// tokenless admin still gets the in-app row, so this returns user ids rather than pushing. A
+// legacy district admin with no district_code is not matched by any district and is skipped.
+func (r *Repo) ActiveDistrictAdminIDs(ctx context.Context, districtCode string) ([]string, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("notifications: database not configured")
+	}
+	district := strings.ToUpper(strings.TrimSpace(districtCode))
+	if district == "" {
+		return nil, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		select user_id
+		  from admins.portal_users
+		 where role = 'DISTRICT_ADMIN'
+		   and upper(district_code) = $1
+		   and active
+		   and deleted_at is null
+		   and (locked_until is null or locked_until < now())
+		 order by user_id`, district)
 	if err != nil {
 		return nil, err
 	}

@@ -153,7 +153,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/delivery/register/{id}/verify", h.verifyApplication)
 		g.Put("/delivery/register/{id}/reject", h.rejectApplication)
 		g.Put("/delivery/register/{id}/documents/{docType}/reupload", h.adminUploadDocumentReplacement)
-		// Deprecated: rider-side re-upload is disabled; admins upload replacements instead.
+		// 0249: send an application back for a fix-and-resubmit (CHANGES_REQUESTED).
 		g.Put("/delivery/register/{id}/reupload-request", h.requestReupload)
 		g.Get("/delivery/online-riders", h.onlineRiders)
 		g.Get("/admin/delivery-boys", h.adminRiders)
@@ -220,7 +220,10 @@ type documentInput = DocumentInput
 type bankInput = BankInput
 
 var validDocTypes = map[string]bool{
-	"AADHAAR": true, "PAN": true, "SELFIE": true, "DL_FRONT": true, "DL_BACK": true,
+	// 0249: AADHAAR and PAN are the front slot (they keep their pre-0249 meaning, so every stored
+	// row stays valid); the _BACK pair is the reverse of the same card.
+	"AADHAAR": true, "AADHAAR_BACK": true, "PAN": true, "PAN_BACK": true, "SELFIE": true,
+	"DL_FRONT": true, "DL_BACK": true,
 	"RC_FRONT": true, "RC_BACK": true, "INSURANCE_FRONT": true, "INSURANCE_BACK": true,
 }
 
@@ -302,7 +305,77 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	h.auditEvent(r.Context(), "DELIVERY_BOY_APPLY", rider.RiderID, nil, map[string]any{
 		"vehicleType": rider.VehicleType, "stateCode": rider.StateCode, "districtCode": district,
 	})
+	// 0249: a new submission or a resubmission rings the Super Admin review board. Best-effort: the
+	// application is already stored and a notification hiccup must never fail the rider's submit.
+	h.notifyApplicationSubmitted(r.Context(), rider)
 	httpx.JSON(w, http.StatusAccepted, rider)
+}
+
+// adminAudience is the slice of the notifications repo the delivery handler needs to fan a rider
+// application out to the admins who review it. It is asserted off the injected Notifier so the
+// handler keeps working with a test double that only implements the base interface (mirrors
+// internal/directory).
+type adminAudience interface {
+	ActiveSuperAdminIDs(ctx context.Context) ([]string, error)
+	ActiveDistrictAdminIDs(ctx context.Context, districtCode string) ([]string, error)
+}
+
+// notifyApplicationSubmitted puts one inbox row per active Super Admin (plus the matching District
+// Admin when the application carries a district) so the review board learns about a new or
+// resubmitted rider. The payload carries ids only — no phone, no address, no document key. The bell
+// opens the rider straight from `deepLink`.
+func (h *Handler) notifyApplicationSubmitted(ctx context.Context, rider Rider) {
+	if h.notifier == nil || rider.RiderID == "" {
+		return
+	}
+	aud, ok := h.notifier.(adminAudience)
+	if !ok {
+		return
+	}
+	ids, err := aud.ActiveSuperAdminIDs(ctx)
+	if err != nil {
+		return
+	}
+	if rider.DistrictCode != "" {
+		// A district admin sees the applications of their own district; a legacy rider row with no
+		// district is Super Admin-only, the same rule canActForRider applies.
+		if districtIDs, derr := aud.ActiveDistrictAdminIDs(ctx, rider.DistrictCode); derr == nil {
+			ids = appendUnique(ids, districtIDs...)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	zone := rider.HubZone
+	if name, zerr := h.repo.ZoneName(ctx, rider.StateCode, rider.HubZone); zerr == nil && name != "" {
+		zone = name
+	}
+	// EnqueueManyInbox, not EnqueueMany: an admin signs in to the web portal and holds no push
+	// token, so EnqueueMany would drop every recipient before the row was ever written.
+	_ = h.notifier.EnqueueManyInbox(ctx, ids, "RIDER_APPLICATION_SUBMITTED",
+		"New rider application", rider.FullName+" · "+zone,
+		map[string]any{
+			"riderId":      rider.RiderID,
+			"zoneId":       rider.HubZone,
+			"districtCode": rider.DistrictCode,
+			"deepLink":     "/admin/super/delivery-boys?riderId=" + rider.RiderID,
+		})
+}
+
+// appendUnique appends the ids not already in list, preserving order and dropping empties.
+func appendUnique(list []string, extra ...string) []string {
+	seen := make(map[string]bool, len(list))
+	for _, id := range list {
+		seen[id] = true
+	}
+	for _, id := range extra {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		list = append(list, id)
+	}
+	return list
 }
 
 // applicantOwnerIDs are the owner ids a rider's own media upload can carry: the partner app
@@ -609,7 +682,7 @@ func (h *Handler) rejectApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch d.Status {
-	case StatusApplied, StatusPendingReview, StatusVerified, StatusRejected:
+	case StatusApplied, StatusPendingReview, StatusChangesRequested, StatusVerified, StatusRejected:
 	default:
 		httpx.Fail(w, http.StatusConflict, "invalid_transition", "suspend or blacklist an active rider instead")
 		return
@@ -668,11 +741,92 @@ func (h *Handler) adminUploadDocumentReplacement(w http.ResponseWriter, r *http.
 	h.respondDetail(w, r, id)
 }
 
-// requestReupload is retired: riders no longer re-upload documents from the app. Admins collect a
-// clear photo offline and upload it through adminUploadDocumentReplacement.
-func (h *Handler) requestReupload(w http.ResponseWriter, _ *http.Request) {
-	httpx.Fail(w, http.StatusGone, "reupload_disabled",
-		"rider re-upload is disabled; an admin uploads the replacement document")
+// requestReupload sends an application back to the rider for a fix-and-resubmit (0249). It replaces
+// the retired 410 stub: the admin names the documents the rider has to re-capture (or leaves the list
+// empty to flag every document that is not VERIFIED yet) with one short reason, the rider's status
+// becomes CHANGES_REQUESTED and the rider resubmits through POST /delivery/register. A permanent
+// rejection stays on PUT /delivery/register/{id}/reject, and an admin-supplied replacement photo
+// stays on PUT /delivery/register/{id}/documents/{docType}/reupload.
+func (h *Handler) requestReupload(w http.ResponseWriter, r *http.Request) {
+	var req reuploadRequest
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_body", "invalid changes payload")
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if len(req.Reason) < 4 {
+		httpx.Fail(w, http.StatusBadRequest, "reason_required", "a reason for the changes is required")
+		return
+	}
+	docTypes, bank, ok := changeTargets(req.DocTypes)
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_doc_type", "unknown document type")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	d, ok, err := h.repo.Detail(r.Context(), id)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if !ok || !canActForRider(r.Context(), d.Rider) {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "application not found")
+		return
+	}
+	switch d.Status {
+	case StatusApplied, StatusPendingReview, StatusChangesRequested, StatusVerified, StatusRejected:
+	default:
+		httpx.Fail(w, http.StatusConflict, "invalid_transition",
+			"suspend or blacklist an active rider instead")
+		return
+	}
+	if err := h.repo.RequestChanges(r.Context(), id, docTypes, bank, req.Reason,
+		auth.UserID(r.Context())); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_BOY_CHANGES_REQUESTED", id, nil, map[string]any{
+		"reason": req.Reason, "docTypes": docTypes, "bank": bank,
+	})
+	h.respondDetail(w, r, id)
+}
+
+// reuploadRequest is the admin "request changes" payload: the documents the rider has to re-capture
+// (empty means every document not yet VERIFIED) plus the short note shown on the flagged tiles.
+type reuploadRequest struct {
+	Reason   string   `json:"reason"`
+	DocTypes []string `json:"docTypes"`
+}
+
+// changeTargets normalizes the admin's flagged document list. "BANK" flags the payout account
+// instead of a document (the same convention the per-document verify endpoint uses), an empty list
+// flags nothing explicitly, and an unknown type is a 400 rather than a silent no-op.
+func changeTargets(raw []string) (docTypes []string, bank bool, ok bool) {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, entry := range raw {
+		dt := strings.ToUpper(strings.TrimSpace(entry))
+		if dt == "" {
+			continue
+		}
+		if dt == "BANK" {
+			bank = true
+			continue
+		}
+		if !validDocTypes[dt] {
+			return nil, false, false
+		}
+		if seen[dt] {
+			continue
+		}
+		seen[dt] = true
+		out = append(out, dt)
+	}
+	if len(raw) > 0 && len(out) == 0 && !bank {
+		// Every entry was blank: the payload named nothing at all.
+		return nil, false, false
+	}
+	return out, bank, true
 }
 
 func (h *Handler) activateApplication(w http.ResponseWriter, r *http.Request) {
@@ -780,7 +934,10 @@ func (h *Handler) respondDetail(w http.ResponseWriter, r *http.Request, id strin
 }
 
 // me returns the authenticated rider's current application/active record (any status) so the
-// partner app can render "under review", "verified", "suspended" etc. on cold start.
+// partner app can render "under review", "verified", "suspended" etc. on cold start. 0249: the
+// response also carries the rider's own document set and payout account (statuses, reviewer notes
+// and the masked tails only — never a raw DL / RC / account number), so a CHANGES_REQUESTED or
+// REJECTED rider reopens a prefilled form with only the flagged documents to re-capture.
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	phone, ok := NormalizePhone(auth.Phone(r.Context()))
 	if !ok {
@@ -796,7 +953,25 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, rider)
+	docs, err := h.repo.documents(r.Context(), rider.RiderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	bank, err := h.repo.bank(r.Context(), rider.RiderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, riderSelf{Rider: rider, Documents: docs, BankAccount: bank})
+}
+
+// riderSelf is the GET /delivery/me projection: the rider row plus their own KYC set and payout
+// account (the same shape the admin detail carries, minus the admin-only duplicate-face match).
+type riderSelf struct {
+	Rider
+	Documents   []Document   `json:"documents"`
+	BankAccount *BankAccount `json:"bankAccount,omitempty"`
 }
 
 type updateMeRequest struct {

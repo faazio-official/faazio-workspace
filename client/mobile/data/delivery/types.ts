@@ -48,6 +48,7 @@ export type PreviewScenarioId =
   | 'kyc-suspended'
   | 'kyc-blacklisted'
   | 'kyc-rejected'
+  | 'kyc-changes'
   | 'kyc-states'
   | 'earnings-day'
   | 'notifications'

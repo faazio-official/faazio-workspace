@@ -45,7 +45,9 @@ func (r *Repo) ready() error {
 }
 
 // CreateApplication upserts a rider application in PENDING_REVIEW and replaces its document/bank
-// rows. An ACTIVE/VERIFIED/SUSPENDED/BLACKLISTED rider cannot re-apply through this path.
+// rows. An ACTIVE/VERIFIED/SUSPENDED/BLACKLISTED rider cannot re-apply through this path; a
+// CHANGES_REQUESTED rider can (0249) — that is the fix-and-resubmit half of the review loop, and
+// the resubmission lands back in PENDING_REVIEW with the admin's note cleared.
 //
 // 0241: only the SHA-256 hash and masked tail of the DL, RC and bank account are stored; a
 // credential already held by another non-rejected rider is a conflict (409 DUPLICATE_CREDENTIAL)
@@ -731,6 +733,89 @@ func (r *Repo) SetDocumentStatus(ctx context.Context, riderID, docType, status, 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// RequestChanges sends an application back to the rider for a fix-and-resubmit (0249). Every named
+// document becomes REUPLOAD_REQUESTED with the admin's note, the payout account is flagged when
+// bank is true, and the rider's status becomes CHANGES_REQUESTED with the same note at the top
+// level. An empty docTypes list flags every document that is not VERIFIED yet (the ones the admin
+// has not accepted). Nothing is deleted: the admin board keeps the existing photos and their review
+// state until the rider submits a fresh set through POST /delivery/register.
+//
+// The rider row is locked for update so a concurrent approve or reject cannot interleave with the
+// status flip, and a rider that is already ACTIVE, SUSPENDED or BLACKLISTED is a conflict — their
+// documents are no longer under review.
+func (r *Repo) RequestChanges(ctx context.Context, riderID string, docTypes []string, bank bool, reason, reviewer string) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	note := strings.TrimSpace(reason)
+	if len(note) < 4 {
+		return fmt.Errorf("%w: a reason for the changes is required", ErrConflict)
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var status string
+	if err := tx.QueryRow(ctx, `
+		select status::text from delivery.delivery_boys where rider_id=$1 for update`, riderID).
+		Scan(&status); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	switch status {
+	case StatusApplied, StatusPendingReview, StatusChangesRequested, StatusVerified, StatusRejected:
+	default:
+		return fmt.Errorf("%w: only an application under review can be sent back for changes", ErrConflict)
+	}
+
+	if len(docTypes) > 0 {
+		// doc_type is compared as text so no enum-array cast is needed; the named documents must
+		// exist on this rider (a DL on a BICYCLE application is a client bug, not a silent no-op).
+		ct, err := tx.Exec(ctx, `
+			update delivery.delivery_documents
+			   set status='REUPLOAD_REQUESTED'::delivery_doc_status, rejection_reason=$3,
+			       reviewed_by=$4, reviewed_at=now()
+			 where rider_id=$1 and doc_type::text = any($2::text[])`,
+			riderID, docTypes, note, reviewer)
+		if err != nil {
+			return err
+		}
+		if ct.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			update delivery.delivery_documents
+			   set status='REUPLOAD_REQUESTED'::delivery_doc_status, rejection_reason=$2,
+			       reviewed_by=$3, reviewed_at=now()
+			 where rider_id=$1 and status <> 'VERIFIED'::delivery_doc_status`,
+			riderID, note, reviewer); err != nil {
+			return err
+		}
+	}
+	if bank {
+		if _, err := tx.Exec(ctx, `
+			update delivery.delivery_bank_accounts
+			   set status='REJECTED'::delivery_bank_status, rejection_reason=$2,
+			       reviewed_by=$3, reviewed_at=now()
+			 where rider_id=$1`, riderID, note, reviewer); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		update delivery.delivery_boys
+		   set status='CHANGES_REQUESTED'::delivery_partner_status, rejection_reason=$2,
+		       updated_at=now()
+		 where rider_id=$1`, riderID, note); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // AdminUploadDocumentReplacement swaps in a new private object for one rider document. It is the
@@ -2453,6 +2538,30 @@ func (r *Repo) ZoneActive(ctx context.Context, stateCode, zoneCode string) (bool
 		                  and is_active)`,
 		strings.TrimSpace(zoneCode), strings.TrimSpace(stateCode)).Scan(&exists)
 	return exists, err
+}
+
+// ZoneName returns the display name of the active zone a rider's hub_zone names, so an admin
+// alert can say which zone an application came from instead of echoing a raw code. An unknown
+// zone answers an empty name (the caller falls back to the code it already has).
+func (r *Repo) ZoneName(ctx context.Context, stateCode, zoneCode string) (string, error) {
+	if r.pool == nil {
+		return "", fmt.Errorf("delivery: database not configured")
+	}
+	var name string
+	err := r.pool.QueryRow(ctx, `
+		select zone_name from delivery.zones
+		 where is_active
+		   and ($1 = '' or upper(state_code::text) = upper($1))
+		   and (lower(zone_code) = lower($2) or lower(coalesce(zone_id,'')) = lower($2))
+		 order by zone_code
+		 limit 1`, strings.TrimSpace(stateCode), strings.TrimSpace(zoneCode)).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(name), nil
 }
 
 // ZoneCells resolves the delivery zone that owns the rider's hub_zone and returns its H3

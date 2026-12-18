@@ -126,7 +126,9 @@ func TestValidateApplicationRequiresVehicleDocuments(t *testing.T) {
 	bike.MaxCapacity = 2 // the bicycle cap: 2 orders at once
 	bike.Documents = []DocumentInput{
 		{DocType: "aadhaar", FileKey: " kyc/a "},
+		{DocType: "AADHAAR_BACK", FileKey: "kyc/a2"},
 		{DocType: "PAN", FileKey: "kyc/p"},
+		{DocType: "PAN_BACK", FileKey: "kyc/p2"},
 		{DocType: "SELFIE", FileKey: "kyc/s"},
 	}
 	if msg, ok := validateApplication(&bike); !ok {
@@ -255,7 +257,9 @@ func TestValidateApplicationRequiresContactAndLocation(t *testing.T) {
 		},
 		Documents: []DocumentInput{
 			{DocType: "AADHAAR", FileKey: "kyc/a"},
+			{DocType: "AADHAAR_BACK", FileKey: "kyc/a2"},
 			{DocType: "PAN", FileKey: "kyc/p"},
+			{DocType: "PAN_BACK", FileKey: "kyc/p2"},
 			{DocType: "SELFIE", FileKey: "kyc/s"},
 		},
 	}
@@ -283,7 +287,7 @@ func TestValidateApplicationRequiresContactAndLocation(t *testing.T) {
 func TestValidRiderStatus(t *testing.T) {
 	for _, status := range []string{
 		StatusApplied, StatusPendingReview, StatusVerified, StatusActive,
-		StatusSuspended, StatusBlacklisted, StatusRejected,
+		StatusSuspended, StatusBlacklisted, StatusRejected, StatusChangesRequested,
 	} {
 		if !validRiderStatus(status) {
 			t.Fatalf("%s must be valid", status)
