@@ -21,7 +21,7 @@ export function FilterChip({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "focus-ringed rounded-md border px-2.5 py-1 text-[12px] transition-colors",
+        "focus-ringed inline-flex min-h-[36px] items-center rounded-md border px-2.5 py-1 text-[12px] transition-colors",
         active
           ? "border-primary bg-primary text-primary-foreground"
           : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",

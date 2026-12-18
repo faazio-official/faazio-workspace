@@ -1,7 +1,8 @@
 # Super admin — global catalog + seller product requests
 
 **App / route:** portal `/admin/super/products` (`app/admin/super/products/page.client.tsx`)
-**Status:** Shipped — seven counted tabs (Pending review / Changes requested / Active / Rejected /
+**Status:** Shipped — a five-card **KPI strip** (Pending review / Live / Changes requested / Rejected
+/ Delisted, from the same folded-group counts as the tabs) above seven counted tabs (Pending review / Changes requested / Active / Rejected /
 Delisted / Trash / All), group-aware search + sector + store filters, 25/50 pagination, expandable
 per-option rows, inline moderation, `Promise.allSettled` bulk actions, an editable review dialog
 (shared `src/components/admin/ProductReviewDialog.tsx`) that also works on a live listing and can
