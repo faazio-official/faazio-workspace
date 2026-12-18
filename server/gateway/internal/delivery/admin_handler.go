@@ -155,6 +155,24 @@ func (h *Handler) adminOrderRiders(w http.ResponseWriter, r *http.Request) {
 		}
 		return di < dj
 	})
+	// Each candidate carries their zone and its status so the picker can badge a rider whose
+	// zone is not live before the operator allocates into it. Best-effort: a zone lookup failure
+	// must never hide a rider from the picker, the badge is just absent.
+	if len(out) > 0 {
+		ids := make([]string, 0, len(out))
+		for _, cand := range out {
+			ids = append(ids, cand.RiderID)
+		}
+		if zones, zErr := h.repo.RiderZones(r.Context(), ids); zErr == nil {
+			for i := range out {
+				if z, ok := zones[out[i].RiderID]; ok {
+					out[i].ZoneID = z.ZoneID
+					out[i].ZoneCode = z.ZoneCode
+					out[i].ZoneStatus = z.ZoneStatus
+				}
+			}
+		}
+	}
 	if limit := httpx.LimitParam(r, 50, 200); len(out) > limit {
 		out = out[:limit]
 	}
@@ -168,6 +186,10 @@ type allocateRequest struct {
 	// 45 s offer window, so a rider already carrying a stacked route takes it without ringing.
 	// Auto-dispatch never sets it.
 	Immediate bool `json:"immediate"`
+	// AllowInactiveZone is the operator's explicit override for allocating to a rider whose zone
+	// is not live (DRAFT, PAUSED or ARCHIVED). Without it a non-live zone answers 409
+	// zone_not_live, so a rider is never quietly sent work in a zone the platform has not opened.
+	AllowInactiveZone bool `json:"allowInactiveZone"`
 }
 
 // allocateOrder is the mandatory manual assignment path: the admin picks the rider and the payout
@@ -200,6 +222,21 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if rider.Status != StatusActive || !rider.IsAvailable || rider.CurrentLoad >= rider.MaxCapacity {
 		httpx.Fail(w, http.StatusConflict, "rider_unavailable", "rider is not available for a new order")
+		return
+	}
+	// Zone gate: a rider parked in a zone the platform has not opened (DRAFT, PAUSED, ARCHIVED)
+	// needs the operator's explicit override. A rider with no zone (legacy row) is not gated, and
+	// a zone whose status is LIVE or SOFT_LAUNCH allocates as before.
+	if zoneID, zoneCode, zoneStatus, zErr := h.repo.RiderZone(r.Context(), rider.RiderID); zErr == nil &&
+		!zoneStatusAllowsAllocation(zoneStatus) && !req.AllowInactiveZone {
+		httpx.JSON(w, http.StatusConflict, httpx.Error{
+			Error:   "this rider's zone is not live — allocate anyway to override",
+			Message: "this rider's zone is not live — allocate anyway to override",
+			Code:    "zone_not_live",
+			Details: map[string]string{
+				"zoneId": zoneID, "zoneCode": zoneCode, "zoneStatus": zoneStatus,
+			},
+		})
 		return
 	}
 	if pending, err := h.repo.PendingOfferRiderIDs(r.Context(), []string{rider.RiderID}, o.OrderID); err != nil {
@@ -293,6 +330,7 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	h.auditOrderEvent(r.Context(), "DELIVERY_MANUAL_ALLOCATE", created.OrderID, nil, map[string]any{
 		"riderId": rider.RiderID, "districtCode": o.DistrictCode, "payoutMode": mode,
 		"calculatedFarePaisa": fare, "immediate": req.Immediate,
+		"zoneId": o.ZoneID, "allowInactiveZone": req.AllowInactiveZone,
 	})
 	h.notifyRider(r.Context(), rider, created)
 	httpx.JSON(w, http.StatusCreated, created)

@@ -319,6 +319,23 @@ func Middleware(cfg Config) func(http.Handler) http.Handler {
 	}
 }
 
+// routeCapabilities returns every capability that opens the route: one key for an ordinary route,
+// several when any one of them is enough (the Zones operations read). ok is false when the route
+// is outside the authz map.
+func routeCapabilities(r *http.Request) ([]string, bool) {
+	return authz.Allowed(r.Method, chi.RouteContext(r.Context()).RoutePattern())
+}
+
+// holdsAny reports whether the identity holds any one of the keys.
+func holdsAny(id Identity, keys []string) bool {
+	for _, key := range keys {
+		if id.HasCapability(key) {
+			return true
+		}
+	}
+	return false
+}
+
 // Require rejects unauthenticated requests (no resolved app user id). It also enforces the
 // route → capability map (internal/platform/authz): when the resolved pattern requires a capability
 // the caller's effective set lacks, the request is refused with 403 and the missing key. Routes
@@ -329,16 +346,16 @@ func Require(next http.Handler) http.Handler {
 			unauthorized(w)
 			return
 		}
-		if required, ok := authz.Lookup(r.Method, chi.RouteContext(r.Context()).RoutePattern()); ok {
+		if required, ok := routeCapabilities(r); ok {
 			if id, found := IdentityFromContext(r.Context()); !found {
-				forbiddenCapability(w, required)
+				forbiddenCapability(w, required[0])
 				return
-			} else if IsAdminRole(id.Role) && !id.HasCapability(required) {
+			} else if IsAdminRole(id.Role) && !holdsAny(id, required) {
 				// Only the admin hierarchy is authorized by the capability map. Sellers keep
 				// their per-handler ownership checks on the JWT seller_id, and a shopper (no
 				// portal role) still reads its own tickets, returns and public offers — both
 				// carry no capability baseline, so the map must not lock them out.
-				forbiddenCapability(w, required)
+				forbiddenCapability(w, required[0])
 				return
 			}
 		}
@@ -377,12 +394,12 @@ func RequireRole(roles ...string) func(http.Handler) http.Handler {
 			// holds its capability, and refused with that capability named. Legacy roles keep their
 			// role-list semantics unchanged, so nothing widens for SELLER/DISTRICT_ADMIN.
 			if isDelegatedRole(id.Role) {
-				if required, mapped := authz.Lookup(r.Method, chi.RouteContext(r.Context()).RoutePattern()); mapped {
-					if id.HasCapability(required) {
+				if required, mapped := routeCapabilities(r); mapped {
+					if holdsAny(id, required) {
 						next.ServeHTTP(w, r)
 						return
 					}
-					forbiddenCapability(w, required)
+					forbiddenCapability(w, required[0])
 					return
 				}
 			}

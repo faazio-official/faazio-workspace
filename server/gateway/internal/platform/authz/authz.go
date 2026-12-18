@@ -10,10 +10,27 @@
 // Keys are "METHOD /route/pattern", exactly as chi reports them (RoutePattern()).
 package authz
 
-// Lookup returns the capability a route requires and whether the route is in the map.
+// Lookup returns the capability a route requires and whether the route is in the map. For an
+// either-of route it returns the first key, so the 403 message and the coverage test keep one
+// shape; Allowed is what a caller must consult to honour every key.
 func Lookup(method, pattern string) (string, bool) {
 	c, ok := routes[method+" "+pattern]
 	return c, ok
+}
+
+// Allowed returns every capability that opens a route: one key for an ordinary route, several
+// when any one of them is enough (the Zones operations read, which both the map console on
+// districts.read and the Dispatch tab on delivery.dispatch must open). ok is false when the route
+// is outside the map.
+func Allowed(method, pattern string) ([]string, bool) {
+	key := method + " " + pattern
+	if keys, ok := either[key]; ok {
+		return keys, true
+	}
+	if c, ok := routes[key]; ok {
+		return []string{c}, true
+	}
+	return nil, false
 }
 
 // Size reports the number of mapped routes (the coverage test asserts it is non-trivial).
@@ -32,6 +49,25 @@ func Routes() map[string]string {
 // intent readable and the diff small when a route moves.
 var routes = build()
 
+// either holds the routes two grants may open. The first key is also listed in `routes`, so
+// Lookup, the coverage walk and the 403 message all stay single-key; only the allow check reads
+// this table.
+var either = buildEither()
+
+func buildEither() map[string][]string {
+	m := map[string][]string{}
+	add := func(keys []string, routes ...string) {
+		for _, k := range routes {
+			m[k] = keys
+		}
+	}
+	// The zone operations read: the map console holds districts.read, the Dispatch tab holds
+	// delivery.dispatch (and delivery.read for the board itself). Either opens it.
+	add([]string{"districts.read", "delivery.dispatch"},
+		"GET /admin/zones/{zoneId}/health")
+	return m
+}
+
 func build() map[string]string {
 	m := map[string]string{}
 	add := func(capability string, keys ...string) {
@@ -49,7 +85,9 @@ func build() map[string]string {
 
 	add("districts.read", "GET /admin/districts", "GET /admin/districts/trash",
 		// 0246 H3 zones console: read-only zone list, inspector and unserved demand.
-		"GET /admin/zones", "GET /admin/zones/{zoneId}", "GET /admin/zones/unserved-hotspots")
+		"GET /admin/zones", "GET /admin/zones/{zoneId}", "GET /admin/zones/unserved-hotspots",
+		// 0253 zone operations read. Also reachable with delivery.dispatch — see buildEither.
+		"GET /admin/zones/{zoneId}/health")
 	add("districts.manage",
 		"POST /admin/districts", "PUT /admin/districts/{code}", "DELETE /admin/districts/{code}",
 		"DELETE /admin/districts/{code}/permanent", "POST /admin/districts/{code}/restore",

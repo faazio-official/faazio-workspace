@@ -45,3 +45,35 @@ func TestEveryMappedRouteNamesACapability(t *testing.T) {
 		}
 	}
 }
+
+// TestEitherOfRoutesOpenOnAnyKey pins the zones operations read: the map console holds
+// districts.read, the Dispatch tab holds delivery.dispatch, and either one opens it. Lookup
+// still names a single key so the coverage walk and the 403 message keep their shape.
+func TestEitherOfRoutesOpenOnAnyKey(t *testing.T) {
+	keys, ok := Allowed("GET", "/admin/zones/{zoneId}/health")
+	if !ok {
+		t.Fatal("GET /admin/zones/{zoneId}/health is not in the authz map")
+	}
+	want := map[string]bool{"districts.read": true, "delivery.dispatch": true}
+	if len(keys) != len(want) {
+		t.Fatalf("health route keys = %v, want %v", keys, want)
+	}
+	for _, key := range keys {
+		if !want[key] {
+			t.Errorf("health route admits %q, want only %v", key, want)
+		}
+	}
+	if first, mapped := Lookup("GET", "/admin/zones/{zoneId}/health"); !mapped || first != "districts.read" {
+		t.Errorf("Lookup = %q (mapped=%v), want districts.read", first, mapped)
+	}
+
+	// An ordinary route answers exactly one key through Allowed, so the either-of table never
+	// widens a grant it does not name.
+	ordinary, ok := Allowed("GET", "/admin/zones")
+	if !ok || len(ordinary) != 1 || ordinary[0] != "districts.read" {
+		t.Errorf("Allowed(GET /admin/zones) = %v (ok=%v), want [districts.read]", ordinary, ok)
+	}
+	if _, ok := Allowed("GET", "/not/a/mapped/route"); ok {
+		t.Error("an unmapped route must not answer Allowed")
+	}
+}

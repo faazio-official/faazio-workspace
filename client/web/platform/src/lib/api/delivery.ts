@@ -249,6 +249,11 @@ export interface AdminDeliveryOrder {
 export interface DeliveryRiderCandidate extends DeliveryRider {
   distanceMeters: number;
   online: boolean;
+  /** The rider's delivery zone and its status, so the picker can warn before allocating into
+   *  a zone the platform has not opened (anything other than LIVE / SOFT_LAUNCH). */
+  zoneId?: string;
+  zoneCode?: string;
+  zoneStatus?: string;
 }
 
 export interface AdminDeliveryPayout {
@@ -305,7 +310,12 @@ export async function listAdminOrderRiders(id: string, includeOffline = false) {
 
 export function allocateDeliveryOrder(
   id: string,
-  input: { riderId: string; payoutMode: DeliveryPayoutMode },
+  input: {
+    riderId: string;
+    payoutMode: DeliveryPayoutMode;
+    /** The operator's explicit override for a rider whose zone is DRAFT, PAUSED or ARCHIVED. */
+    allowInactiveZone?: boolean;
+  },
 ) {
   return remote.post<{ orderId: string }>(
     `/admin/delivery/orders/${encodeURIComponent(id)}/allocate`,

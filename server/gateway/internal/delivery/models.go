@@ -420,6 +420,9 @@ type RiderCandidate struct {
 	Rider
 	DistanceMeters int64 `json:"distanceMeters"`
 	Online         bool  `json:"online"`
+	ZoneID         string `json:"zoneId,omitempty"`
+	ZoneCode       string `json:"zoneCode,omitempty"`
+	ZoneStatus     string `json:"zoneStatus,omitempty"`
 }
 
 // AdminPayout is one row on the settlement board. A completed order with no payout row yet is

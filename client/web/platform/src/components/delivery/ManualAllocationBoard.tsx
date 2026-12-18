@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
@@ -27,6 +28,7 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { remoteConfigured } from "@/lib/config";
+import { ApiError } from "@/lib/api/http";
 import { districtName } from "@/lib/api/reference";
 import { useDistricts } from "@/lib/api/hooks";
 import { fetchPayoutAccounts, type PayoutAccountRow } from "@/lib/api";
@@ -45,6 +47,11 @@ type Scope = "SUPER" | "DISTRICT";
 type StatusFilter = "ALL" | "UNASSIGNED" | "ASSIGNED" | "REJECTED";
 
 const STATUSES: StatusFilter[] = ["ALL", "UNASSIGNED", "ASSIGNED", "REJECTED"];
+
+/** A zone takes allocations without an override only when the platform has opened it. */
+function zoneIsLive(status: string | undefined) {
+  return status === "LIVE" || status === "SOFT_LAUNCH";
+}
 
 export function ManualAllocationBoard({
   scope,
@@ -180,22 +187,39 @@ export function ManualAllocationBoard({
     [loadRiders, orderKey],
   );
 
-  const allocate = useCallback(async () => {
-    if (!selected || !riderId || !payoutMode) return;
-    setBusy(true);
-    try {
-      await allocateDeliveryOrder(orderKey(selected), { riderId, payoutMode });
-      toast.success("Rider allocated — 45 second accept window started");
-      setSelected(null);
-      await load();
-    } catch (err) {
-      toast.error("Allocation failed", {
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setBusy(false);
-    }
-  }, [load, orderKey, payoutMode, riderId, selected]);
+  const allocate = useCallback<(allowInactiveZone?: boolean) => Promise<void>>(
+    async (allowInactiveZone = false) => {
+      if (!selected || !riderId || !payoutMode) return;
+      setBusy(true);
+      try {
+        await allocateDeliveryOrder(orderKey(selected), {
+          riderId,
+          payoutMode,
+          allowInactiveZone,
+        });
+        toast.success("Rider allocated — 45 second accept window started");
+        setSelected(null);
+        await load();
+      } catch (err) {
+        // The gateway refuses a rider parked in a zone the platform has not opened (DRAFT,
+        // PAUSED, ARCHIVED). The override is an explicit second press, never silent.
+        if (err instanceof ApiError && err.code === "zone_not_live") {
+          const zoneStatus = err.details?.["zoneStatus"] ?? "";
+          toast.message("This rider's zone is not live", {
+            description: `${zoneStatus || "Not LIVE"} — allocate anyway to override.`,
+            action: { label: "Allocate anyway", onClick: () => void allocate(true) },
+          });
+          return;
+        }
+        toast.error("Allocation failed", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [load, orderKey, payoutMode, riderId, selected],
+  );
 
   const totalValue = useMemo(
     () => orders.reduce((sum, o) => sum + o.orderValuePaisa, 0),
@@ -575,6 +599,14 @@ export function ManualAllocationBoard({
                             {rider.phone || "—"} · load {rider.currentLoad}/{rider.maxCapacity} ·
                             rating {rider.rating.toFixed(1)}
                           </span>
+                          {/* A rider parked in a zone the platform has not opened needs the
+                              override, so the picker says so before the allocation is tried. */}
+                          {rider.zoneStatus && !zoneIsLive(rider.zoneStatus) ? (
+                            <span className="mt-0.5 inline-flex items-center gap-1 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">
+                              <AlertTriangle className="size-3" />
+                              zone {rider.zoneCode || rider.zoneId} · {rider.zoneStatus}
+                            </span>
+                          ) : null}
                         </span>
                         <span className="num shrink-0 text-right text-[11px]">
                           <span className="block font-semibold">

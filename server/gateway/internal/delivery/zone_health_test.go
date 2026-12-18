@@ -1,0 +1,247 @@
+package delivery
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/faazio/server/gateway/internal/platform/testenv"
+)
+
+// fmtMinutes renders an optional stage average for a test message: "nil" for no samples.
+func fmtMinutes(v *float64) string {
+	if v == nil {
+		return "nil"
+	}
+	return fmt.Sprintf("%.1fm", *v)
+}
+
+// TestStageAverageNoSamplesIsNull pins the "—" case: a stage with nothing in the two-hour window
+// is nil, never a fabricated 0m, so the Stage Breakdown strip can say "no samples" honestly.
+func TestStageAverageNoSamplesIsNull(t *testing.T) {
+	if got := stageAverage(nil); got != nil {
+		t.Errorf("stageAverage(nil) = %v, want nil", *got)
+	}
+	if got := stageAverage([]float64{}); got != nil {
+		t.Errorf("stageAverage(empty) = %v, want nil", *got)
+	}
+}
+
+// TestStageAverageRealTimestamps averages real staged timestamps: two accepted→arrived pickups
+// of 1.5 and 4.5 minutes answer 3.0, and a clock-skewed negative sample cannot drag the mean
+// below zero (it contributes 0, it is never dropped).
+func TestStageAverageRealTimestamps(t *testing.T) {
+	base := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+	accepted := base
+	arrivedA := accepted.Add(90 * time.Second)
+	arrivedB := accepted.Add(4*time.Minute + 30*time.Second)
+	samples := []float64{
+		arrivedA.Sub(accepted).Minutes(),
+		arrivedB.Sub(accepted).Minutes(),
+	}
+	got := stageAverage(samples)
+	if got == nil {
+		t.Fatal("stageAverage(2 samples) = nil, want 3.0")
+	}
+	if *got != 3.0 {
+		t.Errorf("stageAverage = %v, want 3.0", *got)
+	}
+
+	skewed := stageAverage([]float64{-2, 6})
+	if skewed == nil || *skewed != 2.0 {
+		t.Errorf("stageAverage(-2, 6) = %v, want 2.0 (negative clamped to 0)", skewed)
+	}
+}
+
+// TestZoneHealthStageAndTrendIndexes pins the row → slot maps: the four stage names each land
+// in their own slot, and the trend is oldest-first so bucket 7 (the furthest back) is index 0.
+func TestZoneHealthStageAndTrendIndexes(t *testing.T) {
+	for stage, want := range map[string]int{"O2A": 0, "KPT": 1, "FM": 2, "LM": 3, "XX": -1} {
+		if got := zoneHealthStageIndex(stage); got != want {
+			t.Errorf("zoneHealthStageIndex(%q) = %d, want %d", stage, got, want)
+		}
+	}
+	if got := zoneHealthTrendIndex(0); got != zoneHealthMaxBuckets-1 {
+		t.Errorf("trend index for the most recent bucket = %d, want %d", got, zoneHealthMaxBuckets-1)
+	}
+	if got := zoneHealthTrendIndex(zoneHealthMaxBuckets - 1); got != 0 {
+		t.Errorf("trend index for the oldest bucket = %d, want 0", got)
+	}
+	if got := zoneHealthTrendIndex(zoneHealthMaxBuckets + 3); got != -1 {
+		t.Errorf("out-of-window bucket = %d, want -1", got)
+	}
+}
+
+// TestZoneStatusAllowsAllocation pins which zones take a manual allocation without an override:
+// only the two the platform has opened. DRAFT, PAUSED, ARCHIVED and no zone all need the flag.
+func TestZoneStatusAllowsAllocation(t *testing.T) {
+	for status, want := range map[string]bool{
+		"LIVE":        true,
+		"SOFT_LAUNCH": true,
+		"live":        true,
+		"DRAFT":       false,
+		"PAUSED":      false,
+		"ARCHIVED":    false,
+		"":            false,
+	} {
+		if got := zoneStatusAllowsAllocation(status); got != want {
+			t.Errorf("zoneStatusAllowsAllocation(%q) = %v, want %v", status, got, want)
+		}
+	}
+}
+
+// TestNewZoneHealthEmptyShape pins the empty wire shape: a zone with no data answers zero
+// counts, null stage averages (rendered "—"), an 8-slot zeroed trend and empty arrays instead
+// of missing fields, so the inspector never has to defend against undefined.
+func TestNewZoneHealthEmptyShape(t *testing.T) {
+	health := newZoneHealth(AdminZone{ZoneID: "zn-1", ZoneCode: "TCH-Z1", Status: "DRAFT"}, 120)
+	if health.WindowMinutes != 120 || health.CancellationBucket != 15 {
+		t.Errorf("window/bucket = %d/%d, want 120/15", health.WindowMinutes, health.CancellationBucket)
+	}
+	if len(health.CancellationTrend) != zoneHealthMaxBuckets {
+		t.Errorf("trend slots = %d, want %d", len(health.CancellationTrend), zoneHealthMaxBuckets)
+	}
+	for i, n := range health.CancellationTrend {
+		if n != 0 {
+			t.Errorf("trend[%d] = %d, want 0", i, n)
+		}
+	}
+	if !health.KPTApproximate {
+		t.Error("KPT must stay flagged approximate until a packed_at column exists")
+	}
+	raw, err := json.Marshal(health)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, field := range []string{
+		`"o2aMinutes":null`, `"kptMinutes":null`, `"fmMinutes":null`, `"lmMinutes":null`,
+		`"liveOrders":0`, `"unassignedOrders":0`, `"freeRiders":0`, `"busyRiders":0`,
+		`"cancellations":0`, `"codCollectedPaisa":0`, `"riders":[]`, `"history":[]`,
+	} {
+		if !strings.Contains(string(raw), field) {
+			t.Errorf("empty health JSON is missing %s: %s", field, raw)
+		}
+	}
+}
+
+// TestZoneHealthNoRowsAndRealTimestamps drives the health read against Postgres: a brand-new
+// zone answers zero counts and null stage averages, and once a job carries real accepted /
+// arrived / completed stamps the FM and LM averages come back in minutes. The stage samples
+// with no row behind them (O2A, KPT from checkout.orders) stay nil rather than 0.
+func TestZoneHealthNoRowsAndRealTimestamps(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	var district, state string
+	if err := pool.QueryRow(ctx, `
+		select district_code, state_code from admins.district_master order by district_code limit 1`).
+		Scan(&district, &state); err != nil {
+		t.Skipf("no district to attach a test zone to: %v", err)
+	}
+
+	sfx := fmt.Sprintf("%d", time.Now().UnixNano())
+	zoneID := "zn-health-" + sfx
+	riderID := "rider-health-" + sfx
+	orderID := "dlv-health-" + sfx
+	cell := "cell-health-" + sfx
+
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.zones
+		  (zone_code, zone_id, zone_name, district_code, state_code, is_active, status, resolution)
+		values ($1,$2,'Health Test Zone',$3,$4,true,'LIVE',7)`,
+		"Z-"+sfx, zoneID, district, state); err != nil {
+		t.Fatalf("seed zone: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from delivery.delivery_orders where order_id=$1`, orderID)
+		_, _ = pool.Exec(context.Background(), `delete from delivery.delivery_boys where rider_id=$1`, riderID)
+		_, _ = pool.Exec(context.Background(), `delete from delivery.zones where zone_id=$1`, zoneID)
+	})
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution)
+		values ($1,$2,7)`, cell, zoneID); err != nil {
+		t.Fatalf("seed zone cell: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.delivery_boys
+		  (rider_id, user_id, zone_id, phone, full_name, state_code, hub_zone, city, pincode,
+		   vehicle_type, max_capacity, status, is_available, current_load)
+		values ($1,'user-health',$2,'+919800000001','Health Rider',$3,'HUB','Bengaluru','560001',
+		   'TWO_WHEELER',2,$4,true,0)`,
+		riderID, zoneID, state, StatusActive); err != nil {
+		t.Fatalf("seed rider: %v", err)
+	}
+
+	zone := AdminZone{ZoneID: zoneID, ZoneCode: "Z-" + sfx, DistrictCode: district, StateCode: state, Status: "LIVE"}
+	empty, err := repo.ZoneHealth(ctx, zone, zoneHealthWindowMinutes)
+	if err != nil {
+		t.Fatalf("ZoneHealth (no rows): %v", err)
+	}
+	if empty.LiveOrders != 0 || empty.UnassignedOrders != 0 || empty.BusyRiders != 0 || empty.Cancellations != 0 {
+		t.Errorf("empty zone counts = %+v, want all 0", empty)
+	}
+	if empty.O2AMinutes != nil || empty.KPTMinutes != nil || empty.FMMinutes != nil || empty.LMMinutes != nil {
+		t.Errorf("empty zone stage averages = %s/%s/%s/%s, want nil",
+			fmtMinutes(empty.O2AMinutes), fmtMinutes(empty.KPTMinutes),
+			fmtMinutes(empty.FMMinutes), fmtMinutes(empty.LMMinutes))
+	}
+	if empty.FreeRiders != 1 {
+		t.Errorf("free riders = %d, want 1 (the seeded available rider)", empty.FreeRiders)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	acceptedAt := now.Add(-30 * time.Minute)
+	arrivedAt := acceptedAt.Add(1 * time.Minute)     // FM = 1 min
+	pickupDoneAt := acceptedAt.Add(2 * time.Minute)
+	completedAt := pickupDoneAt.Add(3 * time.Minute)  // LM = 3 min
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.delivery_orders
+		  (order_id, customer_order_id, store_id, rider_id, status, route_sequence, zone_id,
+		   payment_mode, collected_mode, collected_amount_paisa, payment_method, payment_required,
+		   payment_received, assigned_at, accepted_at, completed_at)
+		values ($1,$2,'store-health',$3,'ROUTE_COMPLETE'::delivery_order_status,'[]'::jsonb,$4,
+		   'COD_CASH','CASH',5000,'COD',true,true,$5,$6,$7)`,
+		orderID, "co-health-"+sfx, riderID, zoneID, acceptedAt, acceptedAt, completedAt); err != nil {
+		t.Fatalf("seed order: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.delivery_stops
+		  (stop_id, delivery_order_id, sequence, stop_type, status, arrived_at, completed_at)
+		values ($1,$2,1,'PICKUP'::delivery_stop_type,'PICKED_UP'::delivery_stop_status,$3,$4)`,
+		"stop-p-"+sfx, orderID, arrivedAt, pickupDoneAt); err != nil {
+		t.Fatalf("seed pickup stop: %v", err)
+	}
+
+	filled, err := repo.ZoneHealth(ctx, zone, zoneHealthWindowMinutes)
+	if err != nil {
+		t.Fatalf("ZoneHealth (with timestamps): %v", err)
+	}
+	// The job is ROUTE_COMPLETE, so it is closed: the live count stays 0 while the stage
+	// averages read the timestamps that just landed.
+	if filled.LiveOrders != 0 {
+		t.Errorf("live orders = %d, want 0 for a closed job", filled.LiveOrders)
+	}
+	if filled.FMMinutes == nil || *filled.FMMinutes != 1 {
+		t.Errorf("fmMinutes = %v, want 1", filled.FMMinutes)
+	}
+	if filled.LMMinutes == nil || *filled.LMMinutes != 3 {
+		t.Errorf("lmMinutes = %v, want 3", filled.LMMinutes)
+	}
+	if filled.O2AMinutes != nil || filled.KPTMinutes != nil {
+		t.Errorf("o2a/kpt = %s/%s, want nil (no checkout.orders row in this zone)",
+			fmtMinutes(filled.O2AMinutes), fmtMinutes(filled.KPTMinutes))
+	}
+	if filled.CODCollectedPaisa != 5000 {
+		t.Errorf("codCollectedPaisa = %d, want 5000", filled.CODCollectedPaisa)
+	}
+	if len(filled.CODByRider) != 1 || filled.CODByRider[0].RiderID != riderID {
+		t.Errorf("codByRider = %+v, want one row for %s", filled.CODByRider, riderID)
+	}
+	if !filled.CODHandoverPending {
+		t.Error("COD must be flagged handover-pending: no cash-handover ledger exists yet")
+	}
+}
