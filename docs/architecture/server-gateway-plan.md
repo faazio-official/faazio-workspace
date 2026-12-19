@@ -645,23 +645,29 @@ The HTTP route is not used service-to-service — the dual mount is intentional.
   and including the last started stop (`AT_PICKUP`, `PICKED_UP`, `AT_CUSTOMER`) is pinned, and each
   order's pickup must precede its drop. The chosen sequence is written to `delivery_stops.sequence`
   (renumbered globally across the rider's accepted jobs) and each order's `route_sequence` JSON.
-  Every assignment creates a 45 s accept lock and a durable order-ping in the shared notifications
-  outbox (FCM/webhook drained by `internal/notifications`). `GET /delivery/route/{id}` returns the
+  Every assignment creates an accept lock (`DELIVERY_OFFER_TTL_SECONDS`, default 30 s, clamped
+  15–120 s; shared with the reject fallback and admin manual assign) and a durable order-ping in
+  the shared notifications outbox (FCM/webhook drained by `internal/notifications`).
+  `GET /delivery/route/{id}` returns the
   ordered stops plus a Google-encoded `polyline`; the partner app merges `GET /delivery/active` into
   one route ordered by the global sequence.
 - When a seller marks a delivery order `PACKED`, checkout calls the internal
   `contracts.DeliveryDispatcher` (never HTTP) with the stored drop coordinates and the single
   store's pickup. The call is idempotent per customer order and runs in the background, so a slow
   Routes lookup or a rider shortage never blocks the status transition; no eligible rider leaves
-  the order for manual admin assignment.
+  the order for manual admin assignment. A dispatch error logs and raises a durable
+  `STALE_AUTO_DISPATCH` alert (resolved on the next successful dispatch); the expiry worker also
+  re-offers `PACKED` orders older than 60 s that have no live job every 30 s, up to
+  `DELIVERY_MAX_DISPATCH_ATTEMPTS`.
 - `POST /delivery/{id}/reject` appends the declining rider to
   `delivery_orders.excluded_rider_ids`, then re-scores the remaining candidates and re-offers the
   same job (`dispatch_attempts` increments). The chain stops after
   `DELIVERY_MAX_DISPATCH_ATTEMPTS` (default 5) or when no eligible rider remains; a job is never
   re-offered to a rider who already declined it. Re-offers run the same global VRP and
   `ResequenceAssignedRoute` when the next rider already carries stops, so the fallback path cannot
-  append the job out of order. The gateway expiry worker releases an `ASSIGNED` offer whose 45 s
-  window elapsed and runs the same fallback chain, excluding the unresponsive rider.
+  append the job out of order. The gateway expiry worker releases an `ASSIGNED` offer whose
+  `DELIVERY_OFFER_TTL_SECONDS` window elapsed and runs the same fallback chain, excluding the
+  unresponsive rider.
 - Stop transitions are enforced server-side and forward-only: pickup `PENDING → AT_PICKUP →
   PICKED_UP`, drop `PENDING → AT_CUSTOMER → DELIVERED`, with `FAILED` allowed before a terminal
   state. A drop cannot advance until its pickup is `PICKED_UP`; a failed pickup cancels the job and

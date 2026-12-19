@@ -130,6 +130,13 @@ func main() {
 		{"0249 AADHAAR_BACK + PAN_BACK doc types", `select (count(*)=2)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='delivery_doc_type' and e.enumlabel in ('AADHAAR_BACK','PAN_BACK')`, "true"},
 		{"0249 AADHAAR + PAN front slots kept", `select (count(*)=2)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='delivery_doc_type' and e.enumlabel in ('AADHAAR','PAN')`, "true"},
 		{"0249 CHANGES_REQUESTED partner status", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='delivery_partner_status' and e.enumlabel='CHANGES_REQUESTED'`, "true"},
+		// 0255: one live job per (customer order, store) and the STALE_AUTO_DISPATCH alert kind.
+		{"0255 active delivery job unique index", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and indexname='delivery_orders_active_customer_order_idx'`, "true"},
+		{"0255 alert kind STALE_AUTO_DISPATCH", `select (count(*)=1)::text from pg_constraint c join pg_class t on t.oid=c.conrelid join pg_namespace n on n.oid=t.relnamespace where n.nspname='admins' and t.relname='order_alerts' and c.contype='c' and pg_get_constraintdef(c.oid) like '%STALE_AUTO_DISPATCH%'`, "true"},
+		// 0256 + seed-zones: the taluk seed columns exist and a retired placeholder can never leak
+		// back into resolution (it stays inactive with its cells stripped).
+		{"0256 zones placeholder + pincodes columns", `select (count(*)=2)::text from information_schema.columns where table_schema='delivery' and table_name='zones' and column_name in ('is_legacy_placeholder','pincodes')`, "true"},
+		{"0256 legacy placeholders inactive and empty", `select (count(*)=0)::text from delivery.zones where is_legacy_placeholder and (is_active or cardinality(h3_cells) > 0 or exists (select 1 from delivery.zone_h3_cells c where c.zone_id = delivery.zones.zone_id))`, "true"},
 	}
 	for _, p := range probes {
 		var got string

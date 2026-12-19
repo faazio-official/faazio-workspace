@@ -1,0 +1,30 @@
+Taluk (subdistrict) boundaries — Tamil Nadu + Puducherry
+=======================================================
+
+Source
+------
+- Repository: https://github.com/ramSeraph/indian_admin_boundaries
+- Release:    tag `subdistricts`
+- Asset:      LGD_Subdistricts.geojsonl.7z (58 MB; GeoJSONL, 251 MB uncompressed)
+                 https://github.com/ramSeraph/indian_admin_boundaries/releases/download/subdistricts/LGD_Subdistricts.geojsonl.7z
+- Retrieved:  2026-12-19
+- Upstream:   Local Government Directory (LGD) subdistrict boundaries (properties include
+              `stname`, `dtname`, `sdtname`, `state_lgd`, `dist_lgd`, `subdt_lgd`).
+
+Files
+-----
+- tamil_nadu_taluks.geojson   300 features, 38 districts
+- puducherry_taluks.geojson     8 features, 4 districts
+
+Processing
+----------
+- Filtered the LGD GeoJSONL stream to `stname` in {TAMIL NADU, PUDUCHERRY}.
+- Kept `stname`, `dtname`, `sdtname`, `subdt_lgd`, `dist_lgd`, `state_lgd`,
+  `stcode11`, `dtcode11`, `sdtcode11` and the Polygon/MultiPolygon geometry.
+- Rounded coordinates to 5 decimal places (~1 m) to keep the committed files small; used
+  only to compute H3 resolution-8 cells at seed time, never drawn as the exact boundary.
+- No features were dropped: 0 missing or "n.a." subdistrict names.
+
+Licensing
+---------
+Verify the upstream LGD redistribution terms before publishing these files outside this repo.

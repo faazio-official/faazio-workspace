@@ -2508,6 +2508,84 @@ func (r *Repo) DispatchZoneFilter(ctx context.Context, stateCode string) (ZoneDi
 	return f, rows.Err()
 }
 
+// AwaitingDispatchOrder is one (PACKED customer order, vendor store) pair that has no live
+// delivery job yet. It is the retry sweeper's input: the order was already accepted and packed,
+// but auto-dispatch failed or ran before a rider was available.
+type AwaitingDispatchOrder struct {
+	OrderID       string
+	UserID        string
+	StoreID       string
+	StoreName     string
+	StoreAddress  string
+	StateCode     string
+	StoreLat      float64
+	StoreLng      float64
+	DropLat       float64
+	DropLng       float64
+	CustomerName  string
+	CustomerPhone string
+	CustomerAddr  string
+	PaymentMethod string
+	Attempts      int
+}
+
+// AwaitingDispatch lists PACKED, paid, DELIVERY orders older than minAge whose store has no live
+// delivery job. It is scoped per (customer_order_id, store_id) because 0221 splits a multi-seller
+// order into one job per store. Attempts is the highest dispatch_attempts across that store's
+// historical jobs, so an exhausted chain is skipped rather than re-dispatched.
+func (r *Repo) AwaitingDispatch(ctx context.Context, minAge time.Duration, limit int) ([]AwaitingDispatchOrder, error) {
+	if r.pool == nil {
+		return nil, fmt.Errorf("delivery: database not configured")
+	}
+	if minAge <= 0 {
+		minAge = 60 * time.Second
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := r.pool.Query(ctx, `
+		select o.order_id, coalesce(o.user_id,''), st.id, coalesce(st.name,''),
+		       coalesce(st.address,''), coalesce(st.state_code::text,''),
+		       st.latitude, st.longitude, o.delivery_latitude, o.delivery_longitude,
+		       coalesce(a.name,''), coalesce(a.phone,''), coalesce(a.address,''),
+		       lower(coalesce(o.payment_method,'')),
+		       coalesce((select max(d.dispatch_attempts)
+		                   from delivery.delivery_orders d
+		                  where d.customer_order_id = o.order_id and d.store_id = st.id), 0)
+		  from checkout.orders o
+		  join directory.stores st on st.id = any(o.vendor_store_ids)
+		  left join checkout.addresses a on a.address_id = o.address_id
+		 where o.status = 'PACKED'
+		   and (o.fulfillment is null or o.fulfillment = 'DELIVERY')
+		   and o.payment_status = 'PAID'
+		   and coalesce(o.accepted_at, o.status_date, o.placed_at) <= now() - $1::interval
+		   and o.delivery_latitude is not null and o.delivery_longitude is not null
+		   and st.latitude is not null and st.longitude is not null
+		   and not exists (
+		     select 1 from delivery.delivery_orders d
+		      where d.customer_order_id = o.order_id
+		        and d.store_id = st.id
+		        and d.status not in ('REJECTED', 'CANCELLED', 'RTO'))
+		 order by o.placed_at
+		 limit $2`, minAge, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]AwaitingDispatchOrder, 0, limit)
+	for rows.Next() {
+		var o AwaitingDispatchOrder
+		if err := rows.Scan(&o.OrderID, &o.UserID, &o.StoreID, &o.StoreName,
+			&o.StoreAddress, &o.StateCode, &o.StoreLat, &o.StoreLng,
+			&o.DropLat, &o.DropLng, &o.CustomerName, &o.CustomerPhone, &o.CustomerAddr,
+			&o.PaymentMethod, &o.Attempts); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
 // ZoneByCell returns the active delivery zone that owns cell — the exact match
 // GET /delivery/geo/resolve-zone answers with — joined with its district and state names.
 // The lookup is an equality on delivery.zone_h3_cells.h3_cell (the PRIMARY KEY of 0246), so

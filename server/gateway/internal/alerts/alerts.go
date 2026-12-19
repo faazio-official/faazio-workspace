@@ -29,6 +29,10 @@ var (
 	RiderStaleAfter   = 5 * time.Minute
 )
 
+// KindStaleAutoDispatch is the alert checkout raises when auto-dispatch returns an error. It is
+// written directly (not by the time-based scanner) and resolved on the next successful dispatch.
+const KindStaleAutoDispatch = "STALE_AUTO_DISPATCH"
+
 // Alert is one admins.order_alerts row.
 type Alert struct {
 	AlertID         string `json:"alertId"`
@@ -201,6 +205,41 @@ func (r *Repo) Ack(ctx context.Context, alertID, adminID string) (bool, error) {
 	return ct.RowsAffected() > 0, nil
 }
 
+// Upsert writes or refreshes one open alert directly. Unlike the scanner it is called from a
+// request path (checkout auto-dispatch), so the kind is explicit and the caller owns the detail.
+// Idempotent: the unique partial index keeps one open row per (order, kind).
+func (r *Repo) Upsert(ctx context.Context, customerOrderID, kind, district, detail string) error {
+	if err := r.Ready(); err != nil {
+		return err
+	}
+	_, err := r.pool.Exec(ctx, `
+		insert into admins.order_alerts (alert_id, customer_order_id, kind, district, detail)
+		values (gen_random_uuid()::text, $1, $2, $3, $4)
+		on conflict (customer_order_id, kind) where resolved_at is null
+		do update set last_seen = now(), district = excluded.district, detail = excluded.detail`,
+		customerOrderID, kind, district, detail)
+	if err != nil {
+		return fmt.Errorf("alerts: upsert %s: %w", kind, err)
+	}
+	return nil
+}
+
+// Resolve closes every open alert of one kind for an order. Idempotent; a missing row is a no-op.
+func (r *Repo) Resolve(ctx context.Context, customerOrderID, kind string) error {
+	if err := r.Ready(); err != nil {
+		return err
+	}
+	_, err := r.pool.Exec(ctx, `
+		update admins.order_alerts
+		   set resolved_at = now()
+		 where customer_order_id = $1 and kind = $2 and resolved_at is null`,
+		customerOrderID, kind)
+	if err != nil {
+		return fmt.Errorf("alerts: resolve %s: %w", kind, err)
+	}
+	return nil
+}
+
 // AlertTitle is the human label for one alert kind.
 func AlertTitle(kind string) string {
 	switch kind {
@@ -212,6 +251,8 @@ func AlertTitle(kind string) string {
 		return "Rider waiting too long at store"
 	case "RIDER_UNREACHABLE":
 		return "Assigned rider went offline"
+	case KindStaleAutoDispatch:
+		return "Auto-dispatch failed for a packed order"
 	}
 	return "Order needs attention"
 }

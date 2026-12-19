@@ -28,6 +28,16 @@ type BlobDeleter interface {
 	DeleteObject(ctx context.Context, key string) error
 }
 
+// alertKindStaleAutoDispatch is the admins.order_alerts kind written when auto-dispatch errors.
+const alertKindStaleAutoDispatch = "STALE_AUTO_DISPATCH"
+
+// AutoDispatchAlertWriter records/resolves the STALE_AUTO_DISPATCH alert when background
+// auto-dispatch fails or recovers. Implemented by alerts.Repo; nil disables alerting.
+type AutoDispatchAlertWriter interface {
+	Upsert(ctx context.Context, customerOrderID, kind, district, detail string) error
+	Resolve(ctx context.Context, customerOrderID, kind string) error
+}
+
 // Handler serves orders + account endpoints.
 type Handler struct {
 	repo     *Repo
@@ -55,6 +65,14 @@ type Handler struct {
 	// sellerPurge completes a queued seller deletion the moment its last live order reaches a
 	// terminal state. nil leaves completion to the background drainer.
 	sellerPurge contracts.SellerDeletionDrainer
+	// dispatchAlerts raises/resolves STALE_AUTO_DISPATCH when background auto-dispatch fails.
+	dispatchAlerts AutoDispatchAlertWriter
+}
+
+// WithDispatchAlerts wires the durable STALE_AUTO_DISPATCH alert writer. nil disables it.
+func (h *Handler) WithDispatchAlerts(w AutoDispatchAlertWriter) *Handler {
+	h.dispatchAlerts = w
+	return h
 }
 
 // NewHandler builds the checkout handler. notifier/coupons/stores/delivery/signer may be nil
@@ -1777,7 +1795,7 @@ func (h *Handler) autoDispatch(ctx context.Context, orderID string) {
 				strings.TrimSpace(store.StateCode) == "" {
 				continue
 			}
-			_, _ = h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
+			assigned, dispatchErr := h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
 				CustomerOrderID: dc.OrderID,
 				CustomerUserID:  dc.UserID,
 				StoreID:         store.ID,
@@ -1793,6 +1811,28 @@ func (h *Handler) autoDispatch(ctx context.Context, orderID string) {
 				DropLongitude:   *dc.Longitude,
 				RequireOTP:      requireOTP,
 			})
+			if dispatchErr != nil {
+				slog.Error("checkout: auto-dispatch failed",
+					"customer_order_id", dc.OrderID, "store_id", storeID, "err", dispatchErr)
+				if h.dispatchAlerts != nil {
+					if err := h.dispatchAlerts.Upsert(ctx, dc.OrderID, alertKindStaleAutoDispatch, "",
+						"auto-dispatch failed for store "+storeID+": "+dispatchErr.Error()); err != nil {
+						slog.Warn("checkout: auto-dispatch alert upsert failed",
+							"customer_order_id", dc.OrderID, "err", err)
+					}
+				}
+				continue
+			}
+			if !assigned {
+				slog.Debug("checkout: auto-dispatch found no eligible rider",
+					"customer_order_id", dc.OrderID, "store_id", storeID)
+			}
+			if h.dispatchAlerts != nil {
+				if err := h.dispatchAlerts.Resolve(ctx, dc.OrderID, alertKindStaleAutoDispatch); err != nil {
+					slog.Warn("checkout: auto-dispatch alert resolve failed",
+						"customer_order_id", dc.OrderID, "err", err)
+				}
+			}
 		}
 	}()
 }

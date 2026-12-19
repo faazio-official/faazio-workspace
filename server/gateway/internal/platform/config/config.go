@@ -42,6 +42,9 @@ type Config struct {
 	GoogleRoutesAPIKey string
 	// DeliveryMaxDispatchAttempts caps the reject→reassign fallback chain (initial offer + retries).
 	DeliveryMaxDispatchAttempts int
+	// DeliveryOfferTTLSeconds is the rider offer accept window. It drives every offer written by
+	// dispatch, the reject→reassign fallback and an admin manual assign. Bounded 15–120 s.
+	DeliveryOfferTTLSeconds int
 	// DeliveryGeofenceMaxMeters is how close the rider's live heartbeat must be to a stop before a
 	// pickup arrival or drop completion is accepted (DELIVERY_GEOFENCE_MAX_METERS, default 250 m).
 	// It is applied only when both the rider heartbeat and the stop coordinates exist. Set 0 (or a
@@ -147,6 +150,7 @@ func Load() Config {
 		FirebaseProjectID:           env("FIREBASE_PROJECT_ID", ""),
 		GoogleRoutesAPIKey:          env("GOOGLE_ROUTES_API_KEY", ""),
 		DeliveryMaxDispatchAttempts: envInt("DELIVERY_MAX_DISPATCH_ATTEMPTS", 5),
+		DeliveryOfferTTLSeconds:     envClampedInt("DELIVERY_OFFER_TTL_SECONDS", 30, 15, 120),
 		DeliveryGeofenceMaxMeters:   envOptionalInt("DELIVERY_GEOFENCE_MAX_METERS", 250),
 		ZomatoWeatherUnionBaseURL:   env("ZOMATO_WEATHER_UNION_BASE_URL", ""),
 		ZomatoWeatherUnionKey:       env("ZOMATO_WEATHER_UNION_KEY", ""),
@@ -251,6 +255,27 @@ func envOptionalInt(key string, fallback int) int {
 	n, err := strconv.Atoi(strings.TrimSpace(v))
 	if err != nil {
 		return fallback
+	}
+	return n
+}
+
+// envClampedInt reads an integer and clamps it into [lo, hi]. A missing/unparseable value uses
+// the fallback, which must itself be inside the range. Used by the delivery offer window so a
+// misconfigured TTL can never make an offer expire instantly or hang for hours.
+func envClampedInt(key string, fallback, lo, hi int) int {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return fallback
+	}
+	if n < lo {
+		return lo
+	}
+	if n > hi {
+		return hi
 	}
 	return n
 }

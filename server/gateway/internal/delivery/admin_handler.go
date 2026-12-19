@@ -287,7 +287,7 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	var expires *time.Time
 	if !req.Immediate {
-		exp := time.Now().Add(45 * time.Second)
+		exp := time.Now().Add(h.offerWindow())
 		expires = &exp
 	}
 	mode := payoutModeOrDefault(req.PayoutMode)
