@@ -1,41 +1,22 @@
-// Command seed-zones tiles a real sub-district (taluk) boundary GeoJSON into H3
-// resolution-8 delivery zones for the pilot states (Tamil Nadu + Puducherry by default) and
-// retires the district placeholder zones migration 0245 seeded.
+// Command seed-zones tiles the staged Tamil Nadu + Puducherry taluk GeoJSONs into real
+// delivery.zones at H3 resolution 8 (one zone per taluk), and retires the 0245 district-code
+// placeholder zones that the 0245 seed created (zone_code = district_code, 19 res-7 cells).
 //
-// Why this runs before the P1 dispatch work: 0245 seeded ONE zone per district
-// (zone_code = district_code) holding that district's 19 resolution-7 hexes, so a district is
-// a single ~1,500 km² box. P1's k-ring spillover, zone_id stamping and manual surge are all
-// keyed on the zone, so they need town-sized zones first.
+// Dry run is the default and writes nothing:
 //
-// The taluk boundary GeoJSON is one-time seed material, kept outside git (gitignored
-// server/gateway/.seed/). GADM 4.1 level 3 is the reference shape — NAME_1 is the state,
-// NAME_2 the district and NAME_3 the sub-district — and the DataMeet key spellings are
-// accepted too:
+//	go run ./cmd/seed-zones -env .env
+//	go run ./cmd/seed-zones -env .env -apply
 //
-//	curl -L -o server/gateway/.seed/taluks.geojson \
-//	  https://raw.githubusercontent.com/Code-geass21/india-state-taluk-geojson_data/main/gadm41_IND_3.json
-//	cd server/gateway
-//	go run ./cmd/seed-zones -file .seed/taluks.geojson --dry-run   # inspect: nothing written
-//	go run ./cmd/seed-zones -file .seed/taluks.geojson --apply     # write the taluk zones
-//
-// What the run does, one transaction per district:
-//   - every taluk becomes its own zone at H3 resolution 8 (≈0.74 km² cells), named after the
-//     taluk and coded zn_<district>_<taluk-slug>. It is inserted PAUSED / is_active = false,
-//     so nothing resolves to it until an operator flips it LIVE in the Zones console.
-//   - its cells are written to delivery.zone_h3_cells with ON CONFLICT (h3_cell) DO NOTHING —
-//     a cell another zone already owns is never stolen. The owned set is mirrored into
-//     delivery.zones.h3_cells with its centroid/area, plus a baseline history row.
-//   - the district placeholder (zone_code = district_code, resolution 7) is ARCHIVED and its
-//     res-7 cells released once the district has a taluk zone, and the riders stamped on it
-//     are unstamped (delivery_boys.zone_id = null) so P1's zone stamping re-stamps them from
-//     a real zone. Orders and booked shifts keep the zone they were dispatched under.
-//
-// The placeholder is archived, never deleted: its row, history and audit trail stay
-// readable. A re-run is idempotent — an existing taluk zone that already owns cells keeps
-// its cells, its status and its boundary version.
+// The staged GeoJSONs live in scripts/geo-seed/raw/ (real LGD 2023 subdistrict polygons, see
+// scripts/geo-seed/raw/SOURCE.txt). Every new zone is inserted PAUSED / is_active = false so
+// nothing resolves riders until an operator flips it LIVE in the Zones console. A legacy
+// placeholder referenced by live work (rider, order, booking, checkout order cell, neighboring
+// zone) is kept with is_legacy_placeholder = true, is_active = false and its cells stripped so
+// operations can triage it; an unreferenced placeholder is deleted.
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,6 +27,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"text/tabwriter"
 	"time"
 	"unicode"
 
@@ -54,9 +36,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ZoneResolution is the H3 resolution a seeded taluk zone uses: ≈0.74 km² cells, the
-// resolution a town-sized zone needs (0246 allows only 7 or 8).
-const ZoneResolution = 8
+const seedResolution = 8
 
 type featureCollection struct {
 	Type     string       `json:"type"`
@@ -78,224 +58,348 @@ type districtRow struct {
 	Name      string
 	StateCode string
 	StateName string
+	Active    bool
 }
 
-// talukPlan is one sub-district ready to seed: its parent district, the zone code/id it
-// gets and the H3 cells its polygon covers.
-type talukPlan struct {
-	District districtRow
-	Name     string
-	ZoneCode string
+type zonePlan struct {
 	ZoneID   string
+	ZoneCode string
+	ZoneName string
+	District districtRow
 	Cells    []string
 }
 
-// seedResult counts what one district's transaction did, so the run prints a truthful total.
-type seedResult struct {
-	seeded          int
-	skipped         int
-	cells           int
-	conflicts       int
-	placeholder     string
-	placeholderCell int
-	ridersUnstamped int
+type districtStat struct {
+	District districtRow
+	Zones    int
+	Cells    int
+}
+
+type buildResult struct {
+	Plans          []zonePlan
+	Errors         []string
+	Stats          map[string]*districtStat
+	TotalCells     int
+	OverlapCells   int
+	OverlapSamples []string
+}
+
+type placeholderRow struct {
+	ZoneID       string
+	ZoneCode     string
+	ZoneName     string
+	DistrictCode string
+	Cells        int
+}
+
+type refCounts struct {
+	BoysZone       int
+	BoysHub        int
+	OrdersZone     int
+	Bookings       int
+	CheckoutOrders int
+	NeighborZones  int
+}
+
+func (r refCounts) total() int {
+	return r.BoysZone + r.BoysHub + r.OrdersZone + r.Bookings + r.CheckoutOrders + r.NeighborZones
+}
+
+func (r *refCounts) add(o refCounts) {
+	r.BoysZone += o.BoysZone
+	r.BoysHub += o.BoysHub
+	r.OrdersZone += o.OrdersZone
+	r.Bookings += o.Bookings
+	r.CheckoutOrders += o.CheckoutOrders
+	r.NeighborZones += o.NeighborZones
+}
+
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// districtAliases maps the folded LGD district spelling to the folded admins.district_master
+// spelling. Every alias is a real rename between the two vocabularies, never fuzzy matching.
+var districtAliases = map[string]string{
+	"kanniyakumari": "kanyakumari",
+	"thenilgiris":   "nilgiris",
+	"thiruvallur":   "tiruvallur",
+	"thiruvarur":    "tiruvarur",
+	"tuticorin":     "thoothukudi",
+	"pondicherry":   "puducherry",
+}
+
+// districtSlugs are the immutable 3-letter district segments used in zone_code
+// (e.g. TN-TRY-LALGUDI for Lalgudi in Tiruchirappalli). Keyed by folded district name.
+var districtSlugs = map[string]string{
+	"ariyalur":        "ARL",
+	"chengalpattu":    "CGL",
+	"chennai":         "CHN",
+	"coimbatore":      "CBE",
+	"cuddalore":       "CDL",
+	"dharmapuri":      "DHP",
+	"dindigul":        "DGL",
+	"erode":           "ERD",
+	"kallakurichi":    "KKL",
+	"kanchipuram":     "KPM",
+	"kanyakumari":     "KKM",
+	"karur":           "KRR",
+	"krishnagiri":     "KGI",
+	"madurai":         "MDU",
+	"mayiladuthurai":  "MYD",
+	"nagapattinam":    "NGP",
+	"namakkal":        "NMK",
+	"nilgiris":        "NLG",
+	"perambalur":      "PRB",
+	"pudukkottai":     "PDK",
+	"ramanathapuram":  "RMD",
+	"ranipet":         "RNP",
+	"salem":           "SLM",
+	"sivaganga":       "SVG",
+	"tenkasi":         "TNK",
+	"thanjavur":       "TNJ",
+	"theni":           "THN",
+	"thoothukudi":     "TUT",
+	"tiruchirappalli": "TRY",
+	"tirunelveli":     "TVL",
+	"tirupathur":      "TPT",
+	"tiruppur":        "TPR",
+	"tiruvallur":      "TLA",
+	"tiruvannamalai":  "TVM",
+	"tiruvarur":       "TVR",
+	"vellore":         "VLR",
+	"villupuram":      "VPM",
+	"virudhunagar":    "VNR",
+	"karaikal":        "KRK",
+	"mahe":            "MAH",
+	"puducherry":      "PDY",
+	"yanam":           "YNM",
+}
+
+var foldMap = map[rune]rune{
+	'á': 'a', 'à': 'a', 'â': 'a', 'ä': 'a', 'ã': 'a', 'å': 'a',
+	'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+	'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
+	'ó': 'o', 'ò': 'o', 'ô': 'o', 'ö': 'o', 'õ': 'o',
+	'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
+	'ñ': 'n', 'ç': 'c', 'ý': 'y', 'ÿ': 'y',
 }
 
 func main() {
-	file := flag.String("file", "", "sub-district (taluk) boundary GeoJSON — a GADM 4.1 level 3 file or a DataMeet-style taluk file")
-	states := flag.String("states", "TN,PY", "comma-separated 2-letter state codes to seed")
-	resolution := flag.Int("resolution", ZoneResolution, "H3 resolution for the new zones (7 or 8)")
-	apply := flag.Bool("apply", false, "write the zones; without it the run is a dry run")
-	dryRun := flag.Bool("dry-run", false, "print the plan and write nothing (the default when -apply is absent)")
-	retire := flag.Bool("retire-placeholders", true, "with -apply: archive the legacy district placeholder of every district seeded with taluk zones")
+	dir := flag.String("dir", "", "directory of taluk GeoJSON files (default: scripts/geo-seed/raw)")
+	apply := flag.Bool("apply", false, "write the zones and retire legacy placeholders (default is dry-run)")
+	envPath := flag.String("env", ".env", "path to the .env file holding DATABASE_URL when unset")
 	flag.Parse()
 
-	if strings.TrimSpace(*file) == "" {
-		fmt.Fprintln(os.Stderr, "seed-zones: -file is required (the taluk boundary GeoJSON)")
-		os.Exit(2)
-	}
-	if *resolution != 7 && *resolution != 8 {
-		fmt.Fprintln(os.Stderr, "seed-zones: -resolution must be 7 or 8")
-		os.Exit(2)
-	}
-	if *apply && *dryRun {
-		fmt.Fprintln(os.Stderr, "seed-zones: choose either --dry-run or --apply, not both")
-		os.Exit(2)
-	}
-	stateCodes := parseStates(*states)
-	if len(stateCodes) == 0 {
-		fmt.Fprintln(os.Stderr, "seed-zones: -states must list at least one 2-letter state code (e.g. TN,PY)")
-		os.Exit(2)
-	}
-	write := *apply
-
-	raw, err := os.ReadFile(*file)
+	resolvedDir, err := resolveDir(*dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "seed-zones: read:", err)
-		os.Exit(1)
-	}
-	var fc featureCollection
-	if err := json.Unmarshal(raw, &fc); err != nil {
-		fmt.Fprintln(os.Stderr, "seed-zones: parse:", err)
-		os.Exit(1)
-	}
-	if len(fc.Features) == 0 {
-		fmt.Fprintln(os.Stderr, "seed-zones: no features in", *file)
-		os.Exit(1)
+		fatalf("seed-zones: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	features, err := loadFeatures(resolvedDir)
+	if err != nil {
+		fatalf("seed-zones: %v", err)
+	}
+	if len(features) == 0 {
+		fatalf("seed-zones: no features in %s", resolvedDir)
+	}
+
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		if *envPath == "" {
+			fatalf("seed-zones: DATABASE_URL unset and no -env supplied")
+		}
+		v, err := readEnvValue(*envPath, "DATABASE_URL")
+		if err != nil {
+			fatalf("seed-zones: %v", err)
+		}
+		dbURL = v
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "seed-zones: connect:", err)
-		os.Exit(1)
+		fatalf("seed-zones: connect: %v", err)
 	}
 	defer pool.Close()
 
 	districts, err := loadDistricts(ctx, pool)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "seed-zones: districts:", err)
-		os.Exit(1)
+		fatalf("seed-zones: districts: %v", err)
 	}
-	inScope := 0
+	if err := validateDistrictSlugs(districts); err != nil {
+		fatalf("seed-zones: %v", err)
+	}
+
+	active := 0
 	for _, d := range districts {
-		if stateMatches(stateCodes, d.StateCode, d.StateName) {
-			inScope++
+		if d.Active {
+			active++
 		}
 	}
-	fmt.Printf("loaded %d active districts, %d in %s\n", len(districts), inScope, strings.Join(stateCodes, ","))
-	fmt.Printf("parsed %d features from %s\n", len(fc.Features), filepath.Base(*file))
+	fmt.Printf("loaded %d districts (%d active, %d inactive) and %d taluk features from %s\n",
+		len(districts), active, len(districts)-active, len(features), resolvedDir)
 
-	plans, unmatched, skipped, ignored := planTaluks(fc, districts, stateCodes, *resolution)
+	result := buildPlans(features, districts)
+	printDistrictTable(districts, result)
 
-	byDistrict := map[string][]talukPlan{}
-	codes := []string{}
-	totalCells := 0
-	for _, plan := range plans {
-		if _, seen := byDistrict[plan.District.Code]; !seen {
-			codes = append(codes, plan.District.Code)
+	fmt.Printf("\n== errors (%d)\n", len(result.Errors))
+	for _, e := range result.Errors {
+		fmt.Println("  -", e)
+	}
+	if len(result.Errors) == 0 {
+		fmt.Println("  (none)")
+	}
+
+	fmt.Println("\n== polygon overlaps")
+	fmt.Printf("intra-seed shared cells: %d\n", result.OverlapCells)
+	for _, s := range result.OverlapSamples {
+		fmt.Println("  -", s)
+	}
+	dbCollisions, dbSamples, dbCells, err := existingCellCollisions(ctx, pool, result.Plans)
+	if err != nil {
+		fatalf("seed-zones: existing cells: %v", err)
+	}
+	fmt.Printf("new cells already owned by a DB zone: %d (existing zone_h3_cells total: %d)\n",
+		dbCollisions, dbCells)
+	for _, s := range dbSamples {
+		fmt.Println("  -", s)
+	}
+
+	placeholders, err := loadPlaceholders(ctx, pool)
+	if err != nil {
+		fatalf("seed-zones: placeholders: %v", err)
+	}
+	fmt.Printf("\n== legacy placeholders (zone_code = district_code)\n")
+	fmt.Printf("found %d placeholder(s), %d cell(s)\n", len(placeholders), placeholderCellCount(placeholders))
+	var totals refCounts
+	deletable, retained := 0, 0
+	for _, ph := range placeholders {
+		refs, err := placeholderRefs(ctx, pool, ph)
+		if err != nil {
+			fatalf("seed-zones: placeholder refs %s: %v", ph.ZoneCode, err)
 		}
-		byDistrict[plan.District.Code] = append(byDistrict[plan.District.Code], plan)
-		totalCells += len(plan.Cells)
-	}
-	sort.Strings(codes)
-
-	fmt.Printf("\nplanned %d taluk zones across %d districts, %d cells at res %d\n",
-		len(plans), len(codes), totalCells, *resolution)
-	if len(codes) > 0 {
-		fmt.Printf("%-8s %-28s %s\n", "district", "zone code", "cells")
-		for _, code := range codes {
-			for _, plan := range byDistrict[code] {
-				line := fmt.Sprintf("%-8s %-28s %d", plan.District.Code, plan.ZoneCode, len(plan.Cells))
-				if !write {
-					conflicts, err := ownedElsewhere(ctx, pool, plan.Cells)
-					if err != nil {
-						fmt.Fprintln(os.Stderr, "seed-zones: cell ownership:", err)
-						os.Exit(1)
-					}
-					if conflicts > 0 {
-						line += fmt.Sprintf("  (%d cells already owned by another zone)", conflicts)
-					}
-				}
-				fmt.Println(line)
-			}
+		totals.add(refs)
+		if refs.total() == 0 {
+			deletable++
+			continue
 		}
+		retained++
+		fmt.Printf("  refs %-8s cells=%d boys.zone=%d boys.hub=%d orders=%d bookings=%d checkout=%d neighbors=%d\n",
+			ph.ZoneCode, ph.Cells, refs.BoysZone, refs.BoysHub, refs.OrdersZone,
+			refs.Bookings, refs.CheckoutOrders, refs.NeighborZones)
 	}
+	fmt.Printf("reference counts: boys.zone_id=%d boys.hub_zone=%d orders.zone_id=%d bookings.zone_id=%d checkout.orders.delivery_zone_id=%d neighbor_zone_ids=%d\n",
+		totals.BoysZone, totals.BoysHub, totals.OrdersZone, totals.Bookings, totals.CheckoutOrders, totals.NeighborZones)
+	fmt.Printf("plan: %d deletable (zero refs), %d retained + cells stripped\n", deletable, retained)
 
-	if len(unmatched) > 0 {
-		sort.Strings(unmatched)
-		fmt.Printf("\nunmatched taluk features (%d) — their district is not in admins.district_master:\n", len(unmatched))
-		for _, name := range unmatched {
-			fmt.Println("  -", name)
-		}
-	}
-	if len(skipped) > 0 {
-		sort.Strings(skipped)
-		fmt.Printf("\nskipped features (%d):\n", len(skipped))
-		for _, name := range skipped {
-			fmt.Println("  -", name)
-		}
-	}
-	if ignored > 0 {
-		fmt.Printf("\nignored %d features outside %s\n", ignored, strings.Join(stateCodes, ","))
-	}
-
-	if !write {
-		fmt.Println("\ndry run — nothing was written. Re-run with --apply to seed.")
-		if !*retire {
-			fmt.Println("placeholder retirement is disabled by -retire-placeholders=false")
+	if !*apply {
+		fmt.Println("\ndry run — nothing was written")
+		if len(result.Errors) > 0 {
+			os.Exit(1)
 		}
 		return
 	}
-	if len(codes) == 0 {
-		fmt.Println("\nnothing to write: no taluk matched a district")
-		os.Exit(1)
+
+	if len(result.Errors) > 0 {
+		fatalf("seed-zones: refusing to apply while %d feature error(s) exist", len(result.Errors))
+	}
+	if err := verifyApplySchema(ctx, pool); err != nil {
+		fatalf("seed-zones: %v", err)
 	}
 
-	total := seedResult{}
-	for _, code := range codes {
-		res, err := seedDistrict(ctx, pool, code, byDistrict[code], *resolution, *retire, filepath.Base(*file))
+	createdZones, skippedZones, createdCells := 0, 0, 0
+	for _, p := range result.Plans {
+		created, skipped, err := seedZone(ctx, pool, p)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "seed-zones:", code, err)
-			os.Exit(1)
+			fatalf("seed-zones: %s: %v", p.ZoneCode, err)
 		}
-		total.seeded += res.seeded
-		total.skipped += res.skipped
-		total.cells += res.cells
-		total.conflicts += res.conflicts
-		total.placeholderCell += res.placeholderCell
-		total.ridersUnstamped += res.ridersUnstamped
-		fmt.Printf("seeded %-8s %d zones (%d cells, %d skipped, %d cell conflicts)",
-			code, res.seeded, res.cells, res.skipped, res.conflicts)
-		if res.placeholder != "" {
-			fmt.Printf(" — archived placeholder %s (%d cells released, %d riders unstamped)",
-				res.placeholder, res.placeholderCell, res.ridersUnstamped)
+		if skipped {
+			skippedZones++
+			continue
 		}
-		fmt.Println()
+		createdZones++
+		createdCells += created
 	}
-	fmt.Printf("\nseeded %d zones, %d cells, %d skipped (already had cells), %d cell conflicts, %d placeholder cells released, %d riders unstamped\n",
-		total.seeded, total.cells, total.skipped, total.conflicts, total.placeholderCell, total.ridersUnstamped)
-	fmt.Println("all new zones are PAUSED — flip one LIVE (or SOFT_LAUNCH) in the Zones console before dispatch resolves to it")
+	fmt.Printf("\nseeded %d zone(s), %d cell(s); skipped %d zone(s) that already own cells\n",
+		createdZones, createdCells, skippedZones)
+
+	deleted, stripped := 0, 0
+	for _, ph := range placeholders {
+		action, err := retirePlaceholder(ctx, pool, ph)
+		if err != nil {
+			fatalf("seed-zones: retire %s: %v", ph.ZoneCode, err)
+		}
+		switch action {
+		case "deleted":
+			deleted++
+		case "retained":
+			stripped++
+		}
+	}
+	fmt.Printf("retired placeholders: %d deleted (zero refs), %d retained with cells stripped\n", deleted, stripped)
 }
 
-// parseStates splits the -states list into upper-case 2-letter codes, dropping empties.
-func parseStates(csv string) []string {
-	out := []string{}
-	for _, part := range strings.Split(csv, ",") {
-		if code := strings.ToUpper(strings.TrimSpace(part)); code != "" {
-			out = append(out, code)
+func resolveDir(flagVal string) (string, error) {
+	if flagVal != "" {
+		return flagVal, nil
+	}
+	for _, candidate := range []string{"scripts/geo-seed/raw", "../../scripts/geo-seed/raw"} {
+		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
+			return candidate, nil
 		}
 	}
-	return out
+	return "", errors.New("scripts/geo-seed/raw not found; pass -dir")
 }
 
-// stateMatches reports whether a district's state is one of the seeded states: by 2-letter
-// code, or by normalized name (GADM spells it "TamilNadu", the master "Tamil Nadu").
-func stateMatches(states []string, code, name string) bool {
-	for _, state := range states {
-		if strings.EqualFold(code, state) || normalize(name) == normalize(state) {
-			return true
+func loadFeatures(dir string) ([]geoFeature, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".geojson") {
+			files = append(files, filepath.Join(dir, e.Name()))
 		}
 	}
-	return false
+	sort.Strings(files)
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no .geojson files in %s", dir)
+	}
+	var out []geoFeature
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", file, err)
+		}
+		var fc featureCollection
+		if err := json.Unmarshal(raw, &fc); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", file, err)
+		}
+		out = append(out, fc.Features...)
+	}
+	return out, nil
 }
 
 func loadDistricts(ctx context.Context, pool *pgxpool.Pool) ([]districtRow, error) {
 	rows, err := pool.Query(ctx, `
-		select dm.district_code, dm.district_name, dm.state_code::text, coalesce(s.name, '')
+		select dm.district_code, dm.district_name, dm.state_code::text,
+		       coalesce(s.name, ''), dm.is_active
 		  from admins.district_master dm
 		  left join admins.states s on s.state_code = dm.state_code
-		 where dm.is_active and dm.deleted_at is null
-		 order by dm.district_code`)
+		 where dm.deleted_at is null
+		   and dm.state_code in ('TN', 'PY')
+		 order by dm.state_code, dm.district_name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make([]districtRow, 0)
+	var out []districtRow
 	for rows.Next() {
 		var d districtRow
-		if err := rows.Scan(&d.Code, &d.Name, &d.StateCode, &d.StateName); err != nil {
+		if err := rows.Scan(&d.Code, &d.Name, &d.StateCode, &d.StateName, &d.Active); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -303,249 +407,438 @@ func loadDistricts(ctx context.Context, pool *pgxpool.Pool) ([]districtRow, erro
 	return out, rows.Err()
 }
 
-// scopeStates collects the state codes and normalized names to seed: the -states entries
-// plus every state of a district in admins.district_master whose code is listed. GADM names
-// a state without a code ("TamilNadu") where the master writes "Tamil Nadu", so a feature is
-// matched on the normalized name the master gives, never on a guessed abbreviation.
-func scopeStates(states []string, districts []districtRow) (codes, names map[string]bool) {
-	codes = map[string]bool{}
-	names = map[string]bool{}
-	for _, state := range states {
-		codes[strings.ToUpper(strings.TrimSpace(state))] = true
-		names[normalize(state)] = true
-	}
+func validateDistrictSlugs(districts []districtRow) error {
+	seen := map[string]string{}
 	for _, d := range districts {
-		if stateMatches(states, d.StateCode, d.StateName) {
-			codes[strings.ToUpper(d.StateCode)] = true
-			if n := normalize(d.StateName); n != "" {
-				names[n] = true
-			}
+		slug := districtSlug(d.Name)
+		if slug == "" {
+			return fmt.Errorf("district %s has no slug", d.Code)
 		}
+		if prev, ok := seen[slug]; ok {
+			return fmt.Errorf("district slug %s collides: %s and %s", slug, prev, d.Code)
+		}
+		seen[slug] = d.Code
 	}
-	return codes, names
+	return nil
 }
 
-// featureInScope reports whether a boundary feature belongs to a seeded state, by its state
-// code when it has one and otherwise by its normalized state name.
-func featureInScope(codes, names map[string]bool, stateCode, stateName string) bool {
-	if stateCode != "" && codes[strings.ToUpper(strings.TrimSpace(stateCode))] {
-		return true
+func districtSlug(districtName string) string {
+	key := foldString(districtName)
+	if slug, ok := districtSlugs[key]; ok {
+		return slug
 	}
-	return names[normalize(stateName)]
+	if len(key) < 3 {
+		return strings.ToUpper(key)
+	}
+	return strings.ToUpper(key[:3])
 }
 
-// planTaluks turns the GeoJSON features into taluk plans. It is pure (no database) so the
-// matching, naming and tiling are unit-testable. A feature in another state is counted as
-// ignored; a feature in scope whose district does not match is reported as unmatched, and a
-// taluk without a usable name or polygon is reported as skipped. It returns the number of
-// out-of-state features ignored.
-func planTaluks(fc featureCollection, districts []districtRow, states []string, resolution int) (
-	plans []talukPlan, unmatched, skipped []string, ignored int) {
-	scopeCodes, scopeNames := scopeStates(states, districts)
-	for _, feature := range fc.Features {
+func buildPlans(features []geoFeature, districts []districtRow) buildResult {
+	res := buildResult{Stats: map[string]*districtStat{}}
+	for _, d := range districts {
+		res.Stats[d.Code] = &districtStat{District: d}
+	}
+	seenCodes := map[string]string{}
+	owners := map[string]string{}
+	overlapSeen := map[string]bool{}
+
+	for _, feature := range features {
 		props := lowerKeys(feature.Properties)
-		stateName := firstString(props, "name_1", "st_nm", "state_name", "statename", "state", "st_name")
-		stateCode := firstString(props, "st_code", "state_code", "statecode")
-		districtName := firstString(props, "name_2", "district", "district_name", "districtname", "dtname", "district_nam")
-		districtCode := firstString(props, "district_c", "district_code", "districtcode", "dtcode", "dt_code")
-		talukName := firstString(props, "name_3", "taluk", "taluk_name", "subdistrict", "sub_district", "subdistrict_name", "tehsil", "name")
-		if !featureInScope(scopeCodes, scopeNames, stateCode, stateName) {
-			ignored++
+		stateName := firstString(props, "stname", "state", "st_name", "state_name")
+		districtName := firstString(props, "dtname", "district", "district_name", "districtname")
+		talukName := firstString(props, "sdtname", "subdistrict", "sub_district", "taluk", "taluk_name")
+		if talukName == "" {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s / %s: missing taluk name", stateName, districtName))
 			continue
 		}
-		row, ok := matchDistrict(districts, districtName, stateName, stateCode, districtCode, states)
+		if len([]rune(talukName)) > 80 {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s / %s: taluk name longer than 80 chars", stateName, talukName))
+			continue
+		}
+		district, ok := matchDistrict(districts, stateName, districtName)
 		if !ok {
-			unmatched = append(unmatched, fmt.Sprintf("%s / %s / %s", displayName(stateName, "?"),
-				displayName(districtName, districtCode), displayName(talukName, "?")))
-			continue
-		}
-		if isUnnamedTaluk(talukName) {
-			skipped = append(skipped, fmt.Sprintf("%s / %s: unnamed sub-district %q", row.Name, row.Code, talukName))
+			res.Errors = append(res.Errors, fmt.Sprintf("unmatched district %q / %q (taluk %q)", stateName, districtName, talukName))
 			continue
 		}
 		polygons, err := polygonsOf(feature.Geometry)
 		if err != nil || len(polygons) == 0 {
-			skipped = append(skipped, fmt.Sprintf("%s / %s: unreadable geometry: %v", row.Name, talukName, err))
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: unreadable geometry: %v", talukName, err))
 			continue
 		}
-		cells := cellsForPolygons(polygons, resolution)
+		cells := cellsForPolygons(polygons, seedResolution)
 		if len(cells) == 0 {
-			skipped = append(skipped, fmt.Sprintf("%s / %s: polygon produced no H3 cells", row.Name, talukName))
+			res.Errors = append(res.Errors, fmt.Sprintf("%s / %s: polygon produced no H3 cells", district.Name, talukName))
 			continue
 		}
-		code := zoneCodeFor(row.Code, talukName)
-		plans = append(plans, talukPlan{
-			District: row, Name: talukName, ZoneCode: code, ZoneID: code, Cells: cells,
-		})
-	}
-	assignZoneCodes(plans)
-	sort.SliceStable(plans, func(i, j int) bool {
-		if plans[i].District.Code != plans[j].District.Code {
-			return plans[i].District.Code < plans[j].District.Code
+		talukSlug := slugify(talukName)
+		if talukSlug == "" {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s / %s: empty taluk slug", district.Name, talukName))
+			continue
 		}
-		return plans[i].Name < plans[j].Name
+		zoneCode := district.StateCode + "-" + districtSlug(district.Name) + "-" + talukSlug
+		if prev, dup := seenCodes[zoneCode]; dup {
+			res.Errors = append(res.Errors, fmt.Sprintf("duplicate zone_code %s (%q and %q)", zoneCode, prev, talukName))
+			continue
+		}
+		seenCodes[zoneCode] = talukName
+
+		plan := zonePlan{
+			ZoneID:   "zn_" + strings.ToLower(strings.ReplaceAll(zoneCode, "-", "_")),
+			ZoneCode: zoneCode,
+			ZoneName: talukName,
+			District: district,
+			Cells:    cells,
+		}
+		res.Plans = append(res.Plans, plan)
+		stat := res.Stats[district.Code]
+		stat.Zones++
+		stat.Cells += len(cells)
+		res.TotalCells += len(cells)
+
+		for _, cell := range cells {
+			prev, owned := owners[cell]
+			if owned && prev != zoneCode {
+				if !overlapSeen[cell] {
+					overlapSeen[cell] = true
+					res.OverlapCells++
+					if len(res.OverlapSamples) < 10 {
+						res.OverlapSamples = append(res.OverlapSamples,
+							fmt.Sprintf("%s shared by %s and %s", cell, prev, zoneCode))
+					}
+				}
+				continue
+			}
+			if !owned {
+				owners[cell] = zoneCode
+			}
+		}
+	}
+	sort.Slice(res.Plans, func(i, j int) bool { return res.Plans[i].ZoneCode < res.Plans[j].ZoneCode })
+	return res
+}
+
+func printDistrictTable(districts []districtRow, result buildResult) {
+	sorted := append([]districtRow(nil), districts...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].StateCode != sorted[j].StateCode {
+			return sorted[i].StateCode < sorted[j].StateCode
+		}
+		return sorted[i].Name < sorted[j].Name
 	})
-	return plans, unmatched, skipped, ignored
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "STATE\tCODE\tDISTRICT\tACTIVE\tZONES\tCELLS")
+	totalZones := 0
+	for _, d := range sorted {
+		stat := result.Stats[d.Code]
+		active := "yes"
+		if !d.Active {
+			active = "no"
+		}
+		zones, cells := 0, 0
+		if stat != nil {
+			zones, cells = stat.Zones, stat.Cells
+		}
+		totalZones += zones
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\n", d.StateCode, d.Code, d.Name, active, zones, cells)
+	}
+	fmt.Fprintf(w, "TOTAL\t\t%d districts\t\t%d\t%d\n", len(sorted), totalZones, result.TotalCells)
+	_ = w.Flush()
 }
 
-// assignZoneCodes makes duplicate slugs deterministic: two taluks of one district that slug
-// to the same code are suffixed _2, _3 … in name (then first-cell) order, so a re-run picks
-// the same code for the same taluk instead of depending on the GeoJSON feature order. A
-// suffix that a real taluk name already uses is skipped, so no two plans share a code.
-func assignZoneCodes(plans []talukPlan) {
-	order := make([]int, len(plans))
-	for i := range order {
-		order[i] = i
+func existingCellCollisions(ctx context.Context, pool *pgxpool.Pool, plans []zonePlan) (int, []string, int, error) {
+	var all []string
+	for _, p := range plans {
+		all = append(all, p.Cells...)
 	}
-	sort.SliceStable(order, func(a, b int) bool {
-		pa, pb := plans[order[a]], plans[order[b]]
-		if pa.ZoneCode != pb.ZoneCode {
-			return pa.ZoneCode < pb.ZoneCode
+	var total int
+	if err := pool.QueryRow(ctx, `select count(*) from delivery.zone_h3_cells`).Scan(&total); err != nil {
+		return 0, nil, 0, err
+	}
+	collided := 0
+	var samples []string
+	const batchSize = 5000
+	for i := 0; i < len(all); i += batchSize {
+		end := i + batchSize
+		if end > len(all) {
+			end = len(all)
 		}
-		if pa.Name != pb.Name {
-			return pa.Name < pb.Name
+		rows, err := pool.Query(ctx, `
+			select h3_cell, zone_id
+			  from delivery.zone_h3_cells
+			 where h3_cell = any($1::text[])`, all[i:end])
+		if err != nil {
+			return 0, nil, 0, err
 		}
-		return firstCell(pa.Cells) < firstCell(pb.Cells)
-	})
-	taken := make(map[string]bool, len(plans))
-	for _, idx := range order {
-		code := plans[idx].ZoneCode
-		if !taken[code] {
-			taken[code] = true
+		for rows.Next() {
+			var cell, zoneID string
+			if err := rows.Scan(&cell, &zoneID); err != nil {
+				rows.Close()
+				return 0, nil, 0, err
+			}
+			collided++
+			if len(samples) < 10 {
+				samples = append(samples, fmt.Sprintf("%s already owned by %s", cell, zoneID))
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, nil, 0, err
+		}
+		rows.Close()
+	}
+	return collided, samples, total, nil
+}
+
+func loadPlaceholders(ctx context.Context, pool *pgxpool.Pool) ([]placeholderRow, error) {
+	rows, err := pool.Query(ctx, `
+		select z.zone_id, z.zone_code, z.zone_name, z.district_code,
+		       (select count(*) from delivery.zone_h3_cells c where c.zone_id = z.zone_id)
+		  from delivery.zones z
+		 where z.zone_code = z.district_code
+		 order by z.zone_code`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []placeholderRow
+	for rows.Next() {
+		var ph placeholderRow
+		if err := rows.Scan(&ph.ZoneID, &ph.ZoneCode, &ph.ZoneName, &ph.DistrictCode, &ph.Cells); err != nil {
+			return nil, err
+		}
+		out = append(out, ph)
+	}
+	return out, rows.Err()
+}
+
+func placeholderCellCount(placeholders []placeholderRow) int {
+	n := 0
+	for _, ph := range placeholders {
+		n += ph.Cells
+	}
+	return n
+}
+
+func placeholderRefs(ctx context.Context, q querier, ph placeholderRow) (refCounts, error) {
+	var r refCounts
+	err := q.QueryRow(ctx, `
+		select
+		  (select count(*) from delivery.delivery_boys where zone_id = $1),
+		  (select count(*) from delivery.delivery_boys where hub_zone = $2),
+		  (select count(*) from delivery.delivery_orders where zone_id = $1),
+		  (select count(*) from delivery.rider_slot_bookings where zone_id = $1),
+		  (select count(*) from checkout.orders
+		    where delivery_zone_id in (select h3_cell from delivery.zone_h3_cells where zone_id = $1)),
+		  (select count(*) from delivery.zones
+		    where zone_id <> $1 and $1 = any(neighbor_zone_ids))`,
+		ph.ZoneID, ph.ZoneCode).
+		Scan(&r.BoysZone, &r.BoysHub, &r.OrdersZone, &r.Bookings, &r.CheckoutOrders, &r.NeighborZones)
+	return r, err
+}
+
+func verifyApplySchema(ctx context.Context, pool *pgxpool.Pool) error {
+	var n int
+	if err := pool.QueryRow(ctx, `
+		select count(*) from information_schema.columns
+		 where table_schema = 'delivery' and table_name = 'zones'
+		   and column_name in ('is_legacy_placeholder', 'pincodes')`).Scan(&n); err != nil {
+		return err
+	}
+	if n != 2 {
+		return errors.New("delivery.zones is missing is_legacy_placeholder/pincodes; apply 0256_zone_taluk_columns.sql first")
+	}
+	return nil
+}
+
+func seedZone(ctx context.Context, pool *pgxpool.Pool, p zonePlan) (created int, skipped bool, err error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var zoneID, status string
+	var ownedCount int
+	err = tx.QueryRow(ctx, `
+		select z.zone_id, z.status,
+		       (select count(*) from delivery.zone_h3_cells c where c.zone_id = z.zone_id)
+		  from delivery.zones z
+		 where z.zone_code = $1`, p.ZoneCode).Scan(&zoneID, &status, &ownedCount)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		zoneID = p.ZoneID
+		if _, err := tx.Exec(ctx, `
+			insert into delivery.zones
+			  (zone_id, zone_code, zone_name, district_code, state_code, h3_cells, is_active,
+			   status, resolution, boundary_version)
+			values ($1, $2, $3, $4, $5, '{}'::text[], false, 'PAUSED', $6, 1)`,
+			zoneID, p.ZoneCode, p.ZoneName, p.District.Code, p.District.StateCode, seedResolution); err != nil {
+			return 0, false, err
+		}
+	case err != nil:
+		return 0, false, err
+	case ownedCount > 0:
+		return 0, true, nil
+	default:
+		if status != "LIVE" && status != "SOFT_LAUNCH" {
+			if _, err := tx.Exec(ctx, `
+				update delivery.zones
+				   set status = 'PAUSED', is_active = false, resolution = $2, updated_at = now()
+				 where zone_id = $1`, zoneID, seedResolution); err != nil {
+				return 0, false, err
+			}
+		}
+	}
+
+	tag, err := tx.Exec(ctx, `
+		insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution, assigned_by)
+		select cell, $2, $3, 'seed_zones'
+		  from unnest($1::text[]) as cell
+		on conflict (h3_cell) do nothing`, p.Cells, zoneID, seedResolution)
+	if err != nil {
+		return 0, false, err
+	}
+	created = int(tag.RowsAffected())
+
+	var owned []string
+	if err := tx.QueryRow(ctx, `
+		select coalesce(array_agg(h3_cell order by h3_cell), '{}'::text[])
+		  from delivery.zone_h3_cells
+		 where zone_id = $1`, zoneID).Scan(&owned); err != nil {
+		return 0, false, err
+	}
+	lat, lng, area := centroidArea(owned, seedResolution)
+	if _, err := tx.Exec(ctx, `
+		update delivery.zones
+		   set h3_cells = $2, resolution = $3, updated_at = now(),
+		       centroid_lat = coalesce($4, centroid_lat),
+		       centroid_lng = coalesce($5, centroid_lng),
+		       area_sq_km = coalesce($6, area_sq_km)
+		 where zone_id = $1`, zoneID, owned, seedResolution, lat, lng, area); err != nil {
+		return 0, false, err
+	}
+
+	var version int
+	if err := tx.QueryRow(ctx, `select boundary_version from delivery.zones where zone_id = $1`, zoneID).
+		Scan(&version); err != nil {
+		return 0, false, err
+	}
+	if _, err := tx.Exec(ctx, `
+		insert into delivery.zone_boundary_history
+		  (history_id, zone_id, boundary_version, h3_cells, changed_by, reason)
+		values ($1, $2, $3, $4, 'seed_zones', 'Taluk polygon tiling (H3 res 8)')
+		on conflict (zone_id, boundary_version) do nothing`,
+		fmt.Sprintf("zbh_%s_%d", zoneID, version), zoneID, version, owned); err != nil {
+		return 0, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, err
+	}
+	return created, false, nil
+}
+
+func retirePlaceholder(ctx context.Context, pool *pgxpool.Pool, ph placeholderRow) (string, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	refs, err := placeholderRefs(ctx, tx, ph)
+	if err != nil {
+		return "", err
+	}
+	action := "deleted"
+	if refs.total() == 0 {
+		if _, err := tx.Exec(ctx, `delete from delivery.zones where zone_id = $1`, ph.ZoneID); err != nil {
+			return "", err
+		}
+	} else {
+		action = "retained"
+		if _, err := tx.Exec(ctx, `
+			update delivery.zones
+			   set is_legacy_placeholder = true, is_active = false, status = 'PAUSED',
+			       h3_cells = '{}'::text[], updated_at = now()
+			 where zone_id = $1`, ph.ZoneID); err != nil {
+			return "", err
+		}
+		if _, err := tx.Exec(ctx, `delete from delivery.zone_h3_cells where zone_id = $1`, ph.ZoneID); err != nil {
+			return "", err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return action, nil
+}
+
+// --- shared GeoJSON + H3 helpers (mirrors cmd/seed-india-h3-zones) ---
+
+func matchDistrict(districts []districtRow, stateName, districtName string) (districtRow, bool) {
+	key := foldString(districtName)
+	if alias, ok := districtAliases[key]; ok {
+		key = alias
+	}
+	stateCode := stateCodeFor(stateName)
+	var only districtRow
+	matches := 0
+	for _, d := range districts {
+		if foldString(d.Name) != key {
 			continue
 		}
-		for n := 2; ; n++ {
-			candidate := fmt.Sprintf("%s_%d", code, n)
-			if !taken[candidate] {
-				code = candidate
-				break
-			}
-		}
-		taken[code] = true
-		plans[idx].ZoneCode = code
-		plans[idx].ZoneID = code
-	}
-}
-
-func firstCell(cells []string) string {
-	if len(cells) == 0 {
-		return ""
-	}
-	return cells[0]
-}
-
-// zoneCodeFor builds the stable code/id for a taluk zone: zn_<district>_<taluk-slug>. The
-// console addresses a zone by either id or code (zones_admin.go AdminZoneByID), so both
-// carry the same readable value.
-func zoneCodeFor(districtCode, talukName string) string {
-	district := slug(districtCode)
-	if district == "" {
-		district = "district"
-	}
-	taluk := slug(talukName)
-	if taluk == "" {
-		taluk = "taluk"
-	}
-	return "zn_" + district + "_" + taluk
-}
-
-// slug lowercases a name into a code-safe identifier: letters and digits kept, every run of
-// other characters becomes one underscore, no leading or trailing underscore.
-func slug(s string) string {
-	var b strings.Builder
-	lastSep := true
-	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
-			lastSep = false
+		if stateCode != "" && d.StateCode != stateCode {
 			continue
 		}
-		if !lastSep {
-			b.WriteRune('_')
-			lastSep = true
-		}
+		only = d
+		matches++
 	}
-	return strings.Trim(b.String(), "_")
-}
-
-// isUnnamedTaluk reports a placeholder sub-district name: GADM writes "n.a.(2304)" where it
-// has no name for a polygon, and DataMeet leaves it empty or "NA". A real name that merely
-// starts with "na" (Nagapattinam, Namakkal, Nagercoil) is not a placeholder.
-func isUnnamedTaluk(name string) bool {
-	n := normalize(name)
-	if n == "" || n == "na" {
-		return true
-	}
-	if !strings.HasPrefix(n, "na") {
-		return false
-	}
-	return allDigits(n[2:])
-}
-
-func allDigits(s string) bool {
-	for _, r := range s {
-		if !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return len(s) > 0
-}
-
-// matchDistrict resolves one feature to admins.district_master: the normalized
-// (state, district) name first, then the district name when it is unique in that state, then
-// the district code. No fuzzy matching — an unmatched feature is reported for a manual map.
-func matchDistrict(districts []districtRow, districtName, stateName, stateCode, districtCode string, states []string) (districtRow, bool) {
-	nName := normalize(districtName)
-	nState := normalize(stateName)
-	nCode := normalize(districtCode)
-	stateOK := func(d districtRow) bool {
-		if !stateMatches(states, d.StateCode, d.StateName) {
-			return false
-		}
-		if stateCode != "" && !strings.EqualFold(d.StateCode, stateCode) {
-			return false
-		}
-		if stateCode == "" && nState != "" && normalize(d.StateName) != nState {
-			return false
-		}
-		return true
-	}
-	if nName != "" {
-		for _, d := range districts {
-			if normalize(d.Name) == nName && stateOK(d) {
-				return d, true
-			}
-		}
-		// No state-name match (the open data spells the state differently): accept the
-		// district name only when it is unique across the seeded states.
-		var only districtRow
-		matches := 0
-		for _, d := range districts {
-			if normalize(d.Name) == nName && stateMatches(states, d.StateCode, d.StateName) {
-				only = d
-				matches++
-			}
-		}
-		if matches == 1 {
-			return only, true
-		}
-	}
-	if nCode != "" {
-		for _, d := range districts {
-			if normalize(d.Code) == nCode && stateMatches(states, d.StateCode, d.StateName) {
-				return d, true
-			}
-		}
+	if matches == 1 {
+		return only, true
 	}
 	return districtRow{}, false
 }
 
-func normalize(s string) string {
+func stateCodeFor(stateName string) string {
+	switch foldString(stateName) {
+	case "tamilnadu":
+		return "TN"
+	case "puducherry", "pondicherry":
+		return "PY"
+	}
+	return ""
+}
+
+func foldString(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if repl, ok := foldMap[r]; ok {
+			b.WriteRune(repl)
+			continue
+		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(r)
 		}
+	}
+	return b.String()
+}
+
+func slugify(s string) string {
+	var b strings.Builder
+	needDash := false
+	for _, raw := range s {
+		r := unicode.ToLower(raw)
+		if repl, ok := foldMap[r]; ok {
+			r = repl
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if needDash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			needDash = false
+			b.WriteRune(unicode.ToUpper(r))
+			continue
+		}
+		needDash = true
 	}
 	return b.String()
 }
@@ -569,15 +862,6 @@ func firstString(props map[string]any, keys ...string) string {
 	return ""
 }
 
-func displayName(value, fallback string) string {
-	if value != "" {
-		return value
-	}
-	return fallback
-}
-
-// polygonsOf returns a GeoJSON Polygon or MultiPolygon as [polygon][loop][latitude, longitude]
-// (GeoJSON stores [longitude, latitude]; the H3 polyfill takes [latitude, longitude]).
 func polygonsOf(geom geojsonGeom) ([][][][2]float64, error) {
 	switch geom.Type {
 	case "Polygon":
@@ -613,8 +897,6 @@ func convertPolygon(rings [][][2]float64) [][][2]float64 {
 	return out
 }
 
-// cellsForPolygons polyfills every polygon (outer ring minus its holes) and unions the
-// cells, so a taluk split by an enclave still gets one deduplicated cell set.
 func cellsForPolygons(polygons [][][][2]float64, resolution int) []string {
 	seen := map[string]bool{}
 	for _, polygon := range polygons {
@@ -633,162 +915,6 @@ func cellsForPolygons(polygons [][][][2]float64, resolution int) []string {
 	return out
 }
 
-// ownedElsewhere counts how many of a taluk's cells another zone already owns, so the dry
-// run shows an overlapping boundary before anything is written (the write itself never
-// steals a cell — ON CONFLICT DO NOTHING).
-func ownedElsewhere(ctx context.Context, pool *pgxpool.Pool, cells []string) (int, error) {
-	if len(cells) == 0 {
-		return 0, nil
-	}
-	var n int
-	err := pool.QueryRow(ctx, `
-		select count(*) from delivery.zone_h3_cells
-		 where h3_cell = any($1::text[])`, cells).Scan(&n)
-	return n, err
-}
-
-// seedDistrict writes one district's taluk zones in a single transaction, then retires the
-// district placeholder. Each step is idempotent: an existing zone keeps its cells, status
-// and boundary version, and a cell another zone owns is left with its owner.
-func seedDistrict(ctx context.Context, pool *pgxpool.Pool, districtCode string, plans []talukPlan,
-	resolution int, retire bool, source string) (seedResult, error) {
-	var res seedResult
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return res, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	for _, plan := range plans {
-		zoneID := plan.ZoneID
-		var existingID string
-		var owned int
-		err := tx.QueryRow(ctx, `
-			select z.zone_id,
-			       (select count(*) from delivery.zone_h3_cells c where c.zone_id = z.zone_id)
-			  from delivery.zones z
-			 where z.zone_code = $1`, plan.ZoneCode).Scan(&existingID, &owned)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			if _, err := tx.Exec(ctx, `
-				insert into delivery.zones
-				  (zone_id, zone_code, zone_name, district_code, state_code, h3_cells, is_active,
-				   status, resolution, boundary_version)
-				values ($1, $2, $3, $4, $5, '{}'::text[], false, 'PAUSED', $6, 1)`,
-				zoneID, plan.ZoneCode, truncateName(plan.Name), plan.District.Code,
-				plan.District.StateCode, resolution); err != nil {
-				return res, fmt.Errorf("insert zone %s: %w", plan.ZoneCode, err)
-			}
-		case err != nil:
-			return res, fmt.Errorf("look up zone %s: %w", plan.ZoneCode, err)
-		default:
-			zoneID = existingID
-			if owned > 0 {
-				// The zone already owns cells: an operator may have edited it, so its
-				// boundary, status and version are left exactly as they are.
-				res.skipped++
-				continue
-			}
-		}
-
-		tag, err := tx.Exec(ctx, `
-			insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution, assigned_by)
-			select cell, $2, $3, 'seed_zones'
-			  from unnest($1::text[]) as cell
-			on conflict (h3_cell) do nothing`, plan.Cells, zoneID, resolution)
-		if err != nil {
-			return res, fmt.Errorf("insert cells for %s: %w", plan.ZoneCode, err)
-		}
-		inserted := int(tag.RowsAffected())
-		res.cells += inserted
-		res.conflicts += len(plan.Cells) - inserted
-
-		var cells []string
-		if err := tx.QueryRow(ctx, `
-			select coalesce(array_agg(h3_cell order by h3_cell), '{}'::text[])
-			  from delivery.zone_h3_cells
-			 where zone_id = $1`, zoneID).Scan(&cells); err != nil {
-			return res, fmt.Errorf("read owned cells for %s: %w", plan.ZoneCode, err)
-		}
-		lat, lng, area := centroidArea(cells, resolution)
-		if _, err := tx.Exec(ctx, `
-			update delivery.zones
-			   set h3_cells = $2, updated_at = now(),
-			       centroid_lat = coalesce($3, centroid_lat),
-			       centroid_lng = coalesce($4, centroid_lng),
-			       area_sq_km = coalesce($5, area_sq_km)
-			 where zone_id = $1`, zoneID, cells, lat, lng, area); err != nil {
-			return res, fmt.Errorf("update zone %s: %w", plan.ZoneCode, err)
-		}
-		if _, err := tx.Exec(ctx, `
-			insert into delivery.zone_boundary_history
-			  (history_id, zone_id, boundary_version, h3_cells, changed_by, reason)
-			values ($1, $2, 1, $3, 'seed_zones', $4)
-			on conflict (zone_id, boundary_version) do nothing`,
-			"zbh_"+zoneID+"_1", zoneID, cells, "Seeded from "+source+" sub-district boundary"); err != nil {
-			return res, fmt.Errorf("history for %s: %w", plan.ZoneCode, err)
-		}
-		res.seeded++
-	}
-
-	if retire && res.seeded+res.skipped > 0 {
-		placeholderID, found, err := findPlaceholder(ctx, tx, districtCode)
-		if err != nil {
-			return res, err
-		}
-		if found {
-			tag, err := tx.Exec(ctx, `delete from delivery.zone_h3_cells where zone_id = $1`, placeholderID)
-			if err != nil {
-				return res, err
-			}
-			res.placeholderCell = int(tag.RowsAffected())
-			if _, err := tx.Exec(ctx, `
-				update delivery.zones
-				   set status = 'ARCHIVED', is_active = false, h3_cells = '{}'::text[], updated_at = now()
-				 where zone_id = $1`, placeholderID); err != nil {
-				return res, err
-			}
-			// Riders are re-stamped from a real zone by the zone stamping step; a stamp on
-			// the archived box would otherwise read as an ARCHIVED zone forever.
-			tag, err = tx.Exec(ctx, `
-				update delivery.delivery_boys
-				   set zone_id = null, zone_boundary_version = null
-				 where zone_id = $1`, placeholderID)
-			if err != nil {
-				return res, err
-			}
-			res.ridersUnstamped = int(tag.RowsAffected())
-			res.placeholder = placeholderID
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return res, err
-	}
-	return res, nil
-}
-
-// findPlaceholder returns the district's 0245 placeholder zone: one zone per district whose
-// zone code is the district code, at the old resolution 7. Nothing is returned once it is
-// archived, so a re-run never re-retires it.
-func findPlaceholder(ctx context.Context, tx pgx.Tx, districtCode string) (string, bool, error) {
-	var zoneID string
-	err := tx.QueryRow(ctx, `
-		select zone_id from delivery.zones
-		 where district_code = $1 and zone_code = $1 and resolution = 7
-		   and status <> 'ARCHIVED'
-		 order by created_at asc
-		 limit 1`, districtCode).Scan(&zoneID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return zoneID, true, nil
-}
-
-// centroidArea averages the owned cell centres and estimates the zone area from the cell
-// count, matching the console's own H3 centroid/area math (zones_admin.go zoneCentroidArea).
 func centroidArea(cells []string, resolution int) (lat, lng, area *float64) {
 	var sumLat, sumLng float64
 	count := 0
@@ -817,11 +943,43 @@ func centroidArea(cells []string, resolution int) (lat, lng, area *float64) {
 	return lat, lng, area
 }
 
-// truncateName keeps a zone name inside the 80-character check on delivery.zones.zone_name.
-func truncateName(name string) string {
-	runes := []rune(strings.TrimSpace(name))
-	if len(runes) > 80 {
-		runes = runes[:80]
+func readEnvValue(path, key string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
 	}
-	return string(runes)
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) != key {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 {
+			if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
+				v = v[1 : len(v)-1]
+			}
+		}
+		if v == "" {
+			return "", fmt.Errorf("%s is empty in %s", key, path)
+		}
+		return v, nil
+	}
+	if err := sc.Err(); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("%s not found in %s", key, path)
+}
+
+func fatalf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
 }

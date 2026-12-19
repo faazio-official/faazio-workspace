@@ -214,11 +214,11 @@ func (r *Repo) ZoneHealth(ctx context.Context, zone AdminZone, windowMinutes int
 		return ZoneHealth{}, err
 	}
 	out.LiveOrders = counts.LiveOrders
-	perHour, err := r.zoneOrdersPerHour(ctx, zone.ZoneID)
+	ordersPerHour, err := r.zoneOrdersPerHour(ctx, zone.ZoneID)
 	if err != nil {
 		return ZoneHealth{}, err
 	}
-	out.OrdersPerHour = perHour
+	out.OrdersPerHour = ordersPerHour
 	out.UnassignedOrders = counts.UnassignedOrders
 	out.FreeRiders = counts.FreeRiders
 	out.BusyRiders = counts.BusyRiders
@@ -266,9 +266,6 @@ func (r *Repo) ZoneHealth(ctx context.Context, zone AdminZone, windowMinutes int
 // over the last hour, cancelled ones excluded, so orders/hr reflects live demand instead of the
 // jobs still open right now. It uses the same zone scope (zoneOrdersCTE) as the health read,
 // so a zone's rate and its stage averages always describe the same set of orders.
-//
-// The read error is returned rather than swallowed: a discarded QueryRow error rendered a
-// database outage as 0 orders/hr, indistinguishable from a quiet zone (the audit's §6 #2).
 func (r *Repo) zoneOrdersPerHour(ctx context.Context, zoneID string) (int, error) {
 	if r.pool == nil || zoneID == "" {
 		return 0, nil
@@ -278,7 +275,7 @@ func (r *Repo) zoneOrdersPerHour(ctx context.Context, zoneID string) (int, error
 	if err := r.pool.QueryRow(ctx, zoneOrdersCTE+`
 		select count(*) from zone_orders
 		 where placed_at >= $2::timestamptz and status <> 'Cancelled'`, zoneID, since).Scan(&n); err != nil {
-		return 0, fmt.Errorf("delivery: zone orders per hour %s: %w", zoneID, err)
+		return 0, err
 	}
 	return n, nil
 }

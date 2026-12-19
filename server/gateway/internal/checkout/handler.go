@@ -28,6 +28,16 @@ type BlobDeleter interface {
 	DeleteObject(ctx context.Context, key string) error
 }
 
+// alertKindStaleAutoDispatch is the admins.order_alerts kind written when auto-dispatch errors.
+const alertKindStaleAutoDispatch = "STALE_AUTO_DISPATCH"
+
+// AutoDispatchAlertWriter records/resolves the STALE_AUTO_DISPATCH alert when background
+// auto-dispatch fails or recovers. Implemented by alerts.Repo; nil disables alerting.
+type AutoDispatchAlertWriter interface {
+	Upsert(ctx context.Context, customerOrderID, kind, district, detail string) error
+	Resolve(ctx context.Context, customerOrderID, kind string) error
+}
+
 // Handler serves orders + account endpoints.
 type Handler struct {
 	repo     *Repo
@@ -55,6 +65,14 @@ type Handler struct {
 	// sellerPurge completes a queued seller deletion the moment its last live order reaches a
 	// terminal state. nil leaves completion to the background drainer.
 	sellerPurge contracts.SellerDeletionDrainer
+	// dispatchAlerts raises/resolves STALE_AUTO_DISPATCH when background auto-dispatch fails.
+	dispatchAlerts AutoDispatchAlertWriter
+}
+
+// WithDispatchAlerts wires the durable STALE_AUTO_DISPATCH alert writer. nil disables it.
+func (h *Handler) WithDispatchAlerts(w AutoDispatchAlertWriter) *Handler {
+	h.dispatchAlerts = w
+	return h
 }
 
 // NewHandler builds the checkout handler. notifier/coupons/stores/delivery/signer may be nil
@@ -1815,9 +1833,61 @@ func (h *Handler) dispatchPackedOrder(ctx context.Context, orderID string) error
 			dispatchErr = h.autoDispatchFailed(ctx, orderID, err)
 			continue
 		}
-		if !ok || store.Latitude == nil || store.Longitude == nil ||
-			strings.TrimSpace(store.StateCode) == "" {
-			continue
+		// Handover OTP is mandatory for the cash/UPI rails (COD includes pay-by-QR at the door;
+		// UPI is the in-app rail). The delivery context generates and delivers it to the customer.
+		method, _, _ := h.repo.OrderPaymentMethodByID(ctx, dc.OrderID)
+		requireOTP := strings.EqualFold(method, "COD") || strings.EqualFold(method, "UPI")
+		// Multi-seller split (0221): one customer order with N vendor stores yields N independent
+		// rider pickup jobs. Each store's split job is dispatched and tracked on its own, so a
+		// 5-item order across 3 sellers creates 3 pickups — never just the first store.
+		for _, storeID := range dc.StoreIDs {
+			storeID = strings.TrimSpace(storeID)
+			if storeID == "" {
+				continue
+			}
+			store, ok, err := h.stores.ByID(ctx, storeID)
+			if err != nil || !ok || store.Latitude == nil || store.Longitude == nil ||
+				strings.TrimSpace(store.StateCode) == "" {
+				continue
+			}
+			assigned, dispatchErr := h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
+				CustomerOrderID: dc.OrderID,
+				CustomerUserID:  dc.UserID,
+				StoreID:         store.ID,
+				StoreName:       store.Name,
+				StoreAddress:    store.Address,
+				StoreLatitude:   *store.Latitude,
+				StoreLongitude:  *store.Longitude,
+				StateCode:       store.StateCode,
+				CustomerName:    dc.CustomerName,
+				CustomerPhone:   dc.CustomerPhone,
+				CustomerAddress: dc.CustomerAddr,
+				DropLatitude:    *dc.Latitude,
+				DropLongitude:   *dc.Longitude,
+				RequireOTP:      requireOTP,
+			})
+			if dispatchErr != nil {
+				slog.Error("checkout: auto-dispatch failed",
+					"customer_order_id", dc.OrderID, "store_id", storeID, "err", dispatchErr)
+				if h.dispatchAlerts != nil {
+					if err := h.dispatchAlerts.Upsert(ctx, dc.OrderID, alertKindStaleAutoDispatch, "",
+						"auto-dispatch failed for store "+storeID+": "+dispatchErr.Error()); err != nil {
+						slog.Warn("checkout: auto-dispatch alert upsert failed",
+							"customer_order_id", dc.OrderID, "err", err)
+					}
+				}
+				continue
+			}
+			if !assigned {
+				slog.Debug("checkout: auto-dispatch found no eligible rider",
+					"customer_order_id", dc.OrderID, "store_id", storeID)
+			}
+			if h.dispatchAlerts != nil {
+				if err := h.dispatchAlerts.Resolve(ctx, dc.OrderID, alertKindStaleAutoDispatch); err != nil {
+					slog.Warn("checkout: auto-dispatch alert resolve failed",
+						"customer_order_id", dc.OrderID, "err", err)
+				}
+			}
 		}
 		got, err := h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
 			CustomerOrderID: dc.OrderID,

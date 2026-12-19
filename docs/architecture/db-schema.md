@@ -4392,6 +4392,32 @@ vector basemap from `NEXT_PUBLIC_INDIA_PMTILES_URL` (Cloudflare R2 `.pmtiles`, M
 back to the built-in grid when unset; `NEXT_PUBLIC_INDIA_BOUNDARY_GEOJSON_URL` optionally overlays
 the official India boundary. No Google Maps or Google Geocoding calls are made.
 
+## Delivery dispatch hardening + taluk zones (`0255_delivery_dispatch_hardening.sql`, `0256_zone_taluk_columns.sql`)
+
+**Authority:** `server/supabase/migrations/0255_delivery_dispatch_hardening.sql`,
+`server/supabase/migrations/0256_zone_taluk_columns.sql`,
+`server/gateway/internal/delivery/handler.go`,
+`server/gateway/internal/checkout/handler.go`,
+`server/gateway/cmd/seed-zones/main.go`.
+
+- `0255` creates `delivery_orders_active_customer_order_idx` — a unique partial index on
+  `delivery.delivery_orders (customer_order_id, store_id)` `where status not in ('REJECTED',
+  'CANCELLED', 'RTO')` — so a multi-seller customer order has at most one live job per store.
+  It also rebuilds `admins.order_alerts_kind_check` to add `STALE_AUTO_DISPATCH`, the alert
+  checkout raises when background auto-dispatch errors and resolves on the next successful
+  dispatch.
+- `0256` adds two `delivery.zones` columns: `is_legacy_placeholder boolean not null default false`
+  (true for a 0245 district-code placeholder kept only because live work still references it;
+  it stays `PAUSED`, `is_active = false`, with no H3 cells) and `pincodes text[] not null default
+  '{}'` (operator pincode tags, display/ops only — `delivery.zone_h3_cells` remains the boundary).
+- `cmd/seed-zones` is the one-time/idempotent taluk seeder (dry-run by default, `-apply` writes).
+  It tiles the staged LGD 2023 taluk polygons under `scripts/geo-seed/raw/` at **H3 resolution 8**
+  into one `PAUSED` zone per taluk with `zone_code = {STATE}-{DISTRICT_SLUG}-{TALUK_SLUG}`
+  (e.g. `TN-TRY-LALGUDI`), writing `delivery.zone_h3_cells` and `zones.h3_cells` with the same
+  centroid/area mirror as `cmd/seed-india-h3-zones`. It retires the 38 `zone_code = district_code`
+  placeholders: unreferenced rows are deleted; referenced rows are marked `is_legacy_placeholder`
+  and stripped of cells. Run `0256` before `-apply`; `cmd/dbcheck` asserts both columns and the
+  placeholder invariant.
 
 ## Analytics revenue indexes (`0253_analytics_revenue_indexes.sql`)
 

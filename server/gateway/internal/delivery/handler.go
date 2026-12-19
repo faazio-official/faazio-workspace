@@ -32,6 +32,9 @@ type Handler struct {
 	matrix              RoadMatrix
 	orders              contracts.OrderOwnership
 	maxDispatchAttempts int
+	// offerTTL is the rider offer accept window (DELIVERY_OFFER_TTL_SECONDS). Every offer written
+	// by dispatch, the reject→reassign fallback and an admin manual assign uses it.
+	offerTTL time.Duration
 	// calls holds the server-side telephony config (0104). Zero value disables calling (503).
 	calls CallConfig
 	// nudger wakes the push worker so a ring is delivered immediately, not on the next 30s tick.
@@ -100,9 +103,37 @@ func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, notifie
 	return &Handler{
 		repo: repo, cache: c, audit: audit, notifier: notifier, matrix: matrix, orders: orders,
 		maxDispatchAttempts: maxDispatchAttempts,
+		offerTTL:            DefaultOfferTTL,
 		geofenceMaxMeters:   DefaultGeofenceMaxMeters,
 		offerTTL:            DefaultOfferTTL,
 	}
+}
+
+// DefaultOfferTTL is the rider offer accept window when no configuration is supplied.
+const DefaultOfferTTL = 30 * time.Second
+
+// WithOfferTTL sets the rider offer accept window, clamped to 15–120 s. A zero/negative value
+// keeps the default, so a missing config never makes an offer expire instantly.
+func (h *Handler) WithOfferTTL(ttl time.Duration) *Handler {
+	if ttl <= 0 {
+		ttl = DefaultOfferTTL
+	}
+	if ttl < 15*time.Second {
+		ttl = 15 * time.Second
+	}
+	if ttl > 120*time.Second {
+		ttl = 120 * time.Second
+	}
+	h.offerTTL = ttl
+	return h
+}
+
+// offerWindow is the accept window stamped on a new or re-offered job.
+func (h *Handler) offerWindow() time.Duration {
+	if h.offerTTL <= 0 {
+		return DefaultOfferTTL
+	}
+	return h.offerTTL
 }
 
 // Register mounts the delivery routes.
@@ -2025,39 +2056,51 @@ const (
 	deliveryCallActiveTTL = 2 * time.Hour
 )
 
-// The packed-order retry sweeper (0255). A PACKED order whose pack-time dispatch failed — no
-// rider free, a Routes outage or a database error — used to wait for a human until the
-// 5-minute STALE_NO_RIDER bell. Every 30 s the sweeper re-runs checkout's own dispatch for the
-// oldest such orders, bounded per tick so one slow tick never starves the offer expiry sweep.
-const (
-	packedRetryAfter = 60 * time.Second
-	packedRetryBatch = 25
-	packedRetryEvery = 30 * time.Second
-)
-
-// RetryAwaitingDispatch re-runs checkout's order-ready dispatch for PACKED orders that have
-// waited past packedRetryAfter with a store split that still has no live delivery job and is
-// under the dispatch-attempt cap (DELIVERY_MAX_DISPATCH_ATTEMPTS). It returns how many orders
-// were retried; a per-order failure is logged with the order id and never swallowed, so a Routes
-// outage or a database error is a warning line instead of silence.
+// RetryAwaitingDispatch re-offers PACKED orders that have no live delivery job. It is the durable
+// recovery path for a background auto-dispatch that failed (checkout raises STALE_AUTO_DISPATCH)
+// or ran before any rider was online. Orders whose store already exhausted the dispatch-attempt
+// cap are skipped; a successful dispatch simply creates the job and lets the normal offer flow run.
 func (h *Handler) RetryAwaitingDispatch(ctx context.Context) (int, error) {
-	if h.readyRetry == nil {
+	if h.repo == nil || h.matrix == nil {
 		return 0, nil
 	}
-	ids, err := h.repo.PackedOrdersAwaitingDispatch(ctx, packedRetryAfter, h.maxDispatchAttempts, packedRetryBatch)
+	orders, err := h.repo.AwaitingDispatch(ctx, 60*time.Second, 50)
 	if err != nil {
 		return 0, err
 	}
 	retried := 0
-	for _, id := range ids {
+	for _, o := range orders {
 		if err := ctx.Err(); err != nil {
 			return retried, err
 		}
-		if err := h.readyRetry.RetryOrderDispatch(ctx, id); err != nil {
-			slog.Warn("delivery: packed order dispatch retry failed", "customer_order_id", id, "err", err)
+		if o.Attempts >= h.maxDispatchAttempts {
 			continue
 		}
-		retried++
+		storeLat, storeLng := o.StoreLat, o.StoreLng
+		dropLat, dropLng := o.DropLat, o.DropLng
+		_, _, assigned, err := h.dispatch(ctx, dispatchRequest{
+			CustomerOrderID: o.OrderID,
+			CustomerUserID:  o.UserID,
+			StoreID:         o.StoreID,
+			StoreLabel:      o.StoreName,
+			StoreAddress:    o.StoreAddress,
+			StoreLatitude:   &storeLat,
+			StoreLongitude:  &storeLng,
+			CustomerName:    o.CustomerName,
+			CustomerPhone:   o.CustomerPhone,
+			CustomerAddress: o.CustomerAddr,
+			DropLatitude:    &dropLat,
+			DropLongitude:   &dropLng,
+			RequireOTP:      strings.EqualFold(o.PaymentMethod, "COD") || strings.EqualFold(o.PaymentMethod, "UPI"),
+		}, o.StateCode)
+		if err != nil {
+			slog.Warn("delivery: retry awaiting dispatch failed",
+				"customerOrderId", o.OrderID, "storeId", o.StoreID, "err", err)
+			continue
+		}
+		if assigned {
+			retried++
+		}
 	}
 	return retried, nil
 }
@@ -2066,9 +2109,9 @@ func (h *Handler) RetryAwaitingDispatch(ctx context.Context) (int, error) {
 // database is configured.
 func (h *Handler) RunExpiry(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
+	retryTicker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
-	retry := time.NewTicker(packedRetryEvery)
-	defer retry.Stop()
+	defer retryTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -2094,6 +2137,13 @@ func (h *Handler) RunExpiry(ctx context.Context) {
 				slog.Warn("delivery: call expiry sweep failed", "err", err)
 			} else if calls > 0 {
 				slog.Info("delivery: stale calls closed", "count", calls)
+			}
+		case <-retryTicker.C:
+			retried, err := h.RetryAwaitingDispatch(ctx)
+			if err != nil {
+				slog.Warn("delivery: awaiting-dispatch retry failed", "err", err)
+			} else if retried > 0 {
+				slog.Info("delivery: awaiting orders re-dispatched", "count", retried)
 			}
 		}
 	}

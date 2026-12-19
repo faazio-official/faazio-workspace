@@ -567,3 +567,11 @@ Owned by `internal/delivery` (same context row above; no new package):
 ## Delivery lunch break + override penalty (`0242`)
 
 Owned by `internal/delivery` (same context row): `delivery.rider_penalties` (one row per pay penalty; `ApplyBlackmark` inserts a 10000-paisa `OPEN` row for `OVERRIDE_ABUSE` using `payout_settings.override_penalty_paisa`) and `payout_settings.lunch_break_hour` (default 13 IST; `validateSlotSelection` rejects it and `SlotAvailability` omits it).
+
+## Delivery dispatch hardening + taluk zone seed (`0255`, `0256`)
+
+Owned by `internal/delivery` + `internal/checkout` + `internal/alerts` (same context rows; no new package):
+
+- `0255` adds the one-live-job-per-`(customer_order_id, store_id)` partial unique index and the `STALE_AUTO_DISPATCH` alert kind. `Handler.RetryAwaitingDispatch` (called by `RunExpiry` every 30 s) re-offers `PACKED` orders with no live job; checkout upserts the alert on a dispatch error and resolves it on success.
+- `0256` adds `delivery.zones.is_legacy_placeholder` and `pincodes`. `cmd/seed-zones` tiles `scripts/geo-seed/raw/*.geojson` (LGD 2023 taluk polygons) at H3 resolution 8 into one `PAUSED` taluk zone per feature and retires the 38 district-code placeholders (delete when unreferenced, else mark + strip cells).
+- No extraction trigger yet — the seeder is a one-shot/ops command inside the delivery context; move it with `internal/delivery` if the context is extracted.

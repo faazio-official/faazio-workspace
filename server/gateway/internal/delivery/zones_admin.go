@@ -944,11 +944,11 @@ func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int,
 		// The map's free riders, orders/hr and online riders come from the same counters the
 		// inspector reads, so a zone's hover tooltip and the Summary panel never disagree.
 		z.FreeRiders = r.zoneFreeRiders(ctx, z.ZoneID)
-		perHour, err := r.zoneOrdersPerHour(ctx, z.ZoneID)
+		ordersPerHour, err := r.zoneOrdersPerHour(ctx, z.ZoneID)
 		if err != nil {
 			return nil, err
 		}
-		z.OrdersPerHour = perHour
+		z.OrdersPerHour = ordersPerHour
 		z.RidersOnline = r.zoneOnlineRiders(ctx, z.ZoneID)
 		out = append(out, z)
 	}
@@ -1001,11 +1001,11 @@ func (r *Repo) AdminZoneByID(ctx context.Context, zoneID string) (AdminZone, err
 	applyZoneGeometry(&z)
 	z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID)
 	z.FreeRiders = r.zoneFreeRiders(ctx, z.ZoneID)
-	perHour, err := r.zoneOrdersPerHour(ctx, z.ZoneID)
+	ordersPerHour, err := r.zoneOrdersPerHour(ctx, z.ZoneID)
 	if err != nil {
 		return AdminZone{}, err
 	}
-	z.OrdersPerHour = perHour
+	z.OrdersPerHour = ordersPerHour
 	z.RidersOnline = r.zoneOnlineRiders(ctx, z.ZoneID)
 	return z, nil
 }

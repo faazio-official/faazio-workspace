@@ -169,6 +169,7 @@ func NewRouter(d Deps) http.Handler {
 	deliveryMatrix := delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache)
 	deliveryHandler := delivery.NewHandler(deliveryRepo, d.Cache, adminsRepo, notificationsRepo, deliveryMatrix, checkoutRepo,
 		d.Config.DeliveryMaxDispatchAttempts).
+		WithOfferTTL(time.Duration(d.Config.DeliveryOfferTTLSeconds) * time.Second).
 		WithGeofenceMaxMeters(float64(d.Config.DeliveryGeofenceMaxMeters)).
 		WithCalling(delivery.CallConfig{
 			VirtualNumber:        d.Config.DeliveryCallVirtualNumber,
@@ -290,15 +291,7 @@ func NewRouter(d Deps) http.Handler {
 	checkoutHandler := checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).
 		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithDeliveryCanceller(deliveryHandler).
-		WithSellerDeletionDrainer(sellersRepo)
-	checkoutHandler.Register(r)
-	// Packed-order retry (0255): the delivery sweeper re-runs checkout's own order-ready
-	// dispatch for PACKED orders that still have no rider, so a failed dispatch heals itself
-	// instead of waiting for the 5-minute STALE_NO_RIDER bell. Wired before the worker starts.
-	deliveryHandler.WithAutoDispatchRetrier(checkoutHandler)
-	if d.WorkersCtx != nil && d.Pool != nil {
-		go deliveryHandler.RunExpiry(d.WorkersCtx)
-	}
+		WithSellerDeletionDrainer(sellersRepo).WithDispatchAlerts(alertsRepo).Register(r)
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
 	// SDUI control plane (0148): versioned, district-targeted screen layouts + R2 upload signing.
