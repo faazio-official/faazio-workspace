@@ -2030,21 +2030,18 @@ func (h *Handler) RetryAwaitingDispatch(ctx context.Context) (int, error) {
 	if h.repo == nil || h.readyRetry == nil {
 		return 0, nil
 	}
-	orders, err := h.repo.AwaitingDispatch(ctx, 60*time.Second, 50)
+	ids, err := h.repo.PackedOrdersAwaitingDispatch(ctx, 60*time.Second, h.maxDispatchAttempts, 50)
 	if err != nil {
 		return 0, err
 	}
 	retried := 0
-	for _, o := range orders {
+	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return retried, err
 		}
-		if o.Attempts >= h.maxDispatchAttempts {
-			continue
-		}
-		if err := h.readyRetry.RetryOrderDispatch(ctx, o.OrderID); err != nil {
+		if err := h.readyRetry.RetryOrderDispatch(ctx, id); err != nil {
 			slog.Warn("delivery: awaiting-dispatch retry failed",
-				"customerOrderId", o.OrderID, "storeId", o.StoreID, "err", err)
+				"customerOrderId", id, "err", err)
 			continue
 		}
 		retried++
