@@ -119,11 +119,11 @@ func TestCreateOrderConcurrentSameSplitCreatesOneJob(t *testing.T) {
 				t.Errorf("ErrAlreadyDispatched must wrap ErrConflict so the admin path answers 409: %v", err)
 			}
 		default:
-			t.Fatalf("CreateOrder returned an unmapped error: %v", err)
+			t.Fatalf("fatal error dispatching the split twice: %v", err)
 		}
 	}
 	if created != 1 || duplicates != 1 {
-		t.Fatalf("created=%d duplicates=%d, want exactly 1 live job and 1 idempotent loser", created, duplicates)
+		t.Fatalf("fatal error: created=%d duplicates=%d, want exactly 1 live job and 1 idempotent loser", created, duplicates)
 	}
 
 	var jobs int
@@ -133,7 +133,7 @@ func TestCreateOrderConcurrentSameSplitCreatesOneJob(t *testing.T) {
 		t.Fatalf("fatal error counting the race jobs: %v", err)
 	}
 	if jobs != 1 {
-		t.Fatalf("delivery_orders rows = %d, want 1 (no duplicate job for the same split)", jobs)
+		t.Fatalf("fatal error: delivery_orders rows = %d, want 1 (no duplicate job for the same split)", jobs)
 	}
 }
 
