@@ -1163,7 +1163,7 @@ export default function ZonesPage() {
                 </TabsList>
 
                 <TabsContent value="summary" className="mt-3 space-y-3">
-                  {/* Four real counters from GET /admin/zones/{zoneId}/health: a zone with no
+                  {/* Five real counters from GET /admin/zones/{zoneId}/health: a zone with no
                       data answers 0, never a placeholder. */}
                   <KpiStrip
                     items={[
