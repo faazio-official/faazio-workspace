@@ -169,12 +169,12 @@ jobs:
       - name: Install (landing page)
         run: bun install --frozen-lockfile
         working-directory: client/web/landingpage
-      # The landing-page spec runs unconditionally; the gateway-backed envelope probe runs only
-      # against a STAGING gateway named by the repository variable `E2E_GATEWAY_URL` (unique
-      # per-run emails, so the rows it creates are synthetic). It must never default to
-      # https://api.faazio.com: an automated run that POSTs to production creates real seller
-      # applications (docs/qa/DEFECT_REGISTER.md DEF-003). When the variable is unset the probe
-      # reports itself as a skip in the log, never as a pass.
+      # The landing-page spec runs unconditionally. The gateway-backed envelope probe runs against
+      # the throwaway stack `scripts/verify-e2e.sh` starts from docker-compose.test.yml (pgvector
+      # Postgres with the migrations + seed, Valkey, Mongo, the real gateway image on
+      # 127.0.0.1:8080) — never production (DEF-003). When the repository variable
+      # `E2E_GATEWAY_URL` names a STAGING gateway it is used instead of the local stack, and the
+      # probe reports itself as a skip only when neither is available.
       - name: E2E gate (make verify-e2e)
         run: make verify-e2e
         env:

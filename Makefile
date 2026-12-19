@@ -141,8 +141,10 @@ verify-web:
 verify-mobile:
 	cd $(MOBILE) && npm run ts:check && npm run check:boundaries
 
-# E2E (Playwright, e2e/): the landing-page seller application always runs; the gateway-backed
-# envelope probe runs when E2E_GATEWAY_URL is set and skips loudly otherwise (never a pass).
+# E2E (Playwright, e2e/): the landing-page seller application always runs. The gateway-backed
+# envelope probe runs against E2E_GATEWAY_URL when set, else against the throwaway stack
+# docker-compose.test.yml starts on 127.0.0.1:8080 (migrations + seed, Valkey, Mongo, the gateway
+# image); it skips loudly only when neither exists — never a pass, never production.
 verify-e2e:
 	./scripts/verify-e2e.sh
 

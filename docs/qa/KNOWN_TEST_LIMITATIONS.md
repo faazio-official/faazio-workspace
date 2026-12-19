@@ -8,7 +8,7 @@ What the automation in this tree cannot or does not do today. Each line names wh
 | No customer or seller Maestro flows | These surfaces have no automated journey at all | Writing flows + `testID`s on the screens |
 | No iOS verification in CI beyond `ios-release.yml` | An Android run never proves iOS | macOS runner + simulator, or a device run |
 | No cross-application simulation | A workflow split across apps is never asserted end to end | A Go integration test registering both routers |
-| Gateway E2E probe could hit production | Real seller applications created by CI | Set `vars.E2E_GATEWAY_URL` to staging; DEF-003 |
+| Gateway E2E probe needs a gateway | It runs on the throwaway compose stack `scripts/verify-e2e.sh` starts; without docker and without `vars.E2E_GATEWAY_URL` it skips loudly | docker on the runner (present); optionally `vars.E2E_GATEWAY_URL` pointed at staging; DEF-003 |
 | No runtime assertion of `autoDispatch` | Background goroutine failure leaves an order stuck with no signal | Deterministic dispatch seam or an outbox assertion |
 | No concurrency test for stock or payments | Overselling and duplicate rows can ship unnoticed | `-race` concurrency tests; DEF-002/DEF-006 |
 | No Razorpay signature/replay contract test | Webhook verification is unproven | Razorpay test-mode key as a repository secret |

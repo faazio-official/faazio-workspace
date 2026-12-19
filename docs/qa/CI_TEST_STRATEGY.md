@@ -11,8 +11,12 @@ targets, as `verify.yml` already documents.
 of these in another workflow.
 
 Change made this session: the e2e job no longer defaults `E2E_GATEWAY_URL` to
-`https://api.faazio.com`. It reads `vars.E2E_GATEWAY_URL`, which must name a staging gateway
-(DEF-003). When it is unset, the gateway-backed spec reports itself as a skip.
+`https://api.faazio.com` (DEF-003), and the gateway-backed probe no longer skips on every run:
+`scripts/verify-e2e.sh` starts the throwaway stack in `docker-compose.test.yml` (pgvector
+Postgres running every migration then the seed, Valkey, Mongo and the real gateway image on
+127.0.0.1:8080), seeds one unclaimed DRAFT shop-photo asset per run and runs the probe against
+it. `vars.E2E_GATEWAY_URL` still overrides the stack with a staging gateway; only when neither
+exists does the probe report itself as a skip.
 
 ## Level 2 — nightly (`.github/workflows/qa.yml`, new)
 

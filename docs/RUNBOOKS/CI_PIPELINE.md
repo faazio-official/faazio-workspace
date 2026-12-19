@@ -30,8 +30,10 @@ The GitHub Actions workflows that build, verify and release — plus one Codemag
   `cmd/dbcheck` + seed against throwaway Postgres/Valkey, web `npx tsc --noEmit` + `next build`,
   mobile `npm run ts:check` + `check:boundaries`, and Playwright E2E (`make verify-e2e`: the
   landing-page seller application spec always runs; the gateway-backed duplicate-envelope probe
-  posts to the public sellers endpoint with a per-run unique email and asserts the 201/409 contract;
-  `E2E_GATEWAY_URL` is absent → the probe skips loudly and is reported as a skip, never a pass).
+  posts to the public sellers endpoint with a per-run unique email and asserts the 201/409 contract
+  against the throwaway docker compose stack, or against a staging gateway when
+  `vars.E2E_GATEWAY_URL` is set; it skips loudly only when neither exists — never a pass, never
+  production).
   Runs on **every branch push**, every pull request
   and on manual dispatch, so a shell-less agent (no terminal) pushes a `feat/*` or `fix/*` branch and
   reads the run instead of running it — see root `AGENTS.md` → "Shell-Less / Mobile Agent Protocol".

@@ -122,8 +122,10 @@ Vercel rate-limited. This is the first green run of the checkout suite.
 
 ### Next action (exact)
 
-1. Set the repository variable `E2E_GATEWAY_URL` to the staging gateway (Settings → Secrets and
-   variables → Actions → Variables). Without it the gateway-backed envelope probe reports a skip.
+1. The gateway-backed envelope probe no longer skips: `scripts/verify-e2e.sh` starts the throwaway
+   `docker-compose.test.yml` stack (migrations + seed + gateway on 127.0.0.1:8080) when
+   `E2E_GATEWAY_URL` is unset. Setting the repository variable `E2E_GATEWAY_URL` to a staging
+   gateway stays optional (Settings → Secrets and variables → Actions → Variables).
 2. Before the 0252 migration reaches a real database, run its duplicate query:
    `select order_id, method, count(*) from checkout.payments where status='PAID' group by order_id,
    method having count(*) > 1;` — a row means the index was skipped.

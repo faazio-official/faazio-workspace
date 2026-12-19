@@ -45,11 +45,15 @@ A `testenv.Pool(t)` test skips loudly when `TEST_DATABASE_URL` is unset — a sk
 
 ```bash
 cd e2e && npm install && npx playwright install chromium
-# landing-page spec only (no gateway):
+# landing-page spec + the gateway envelope probe on the throwaway docker compose stack:
 make verify-e2e
-# gateway-backed spec against a STAGING gateway (never production):
+# override the stack with a STAGING gateway (never production):
 E2E_GATEWAY_URL=https://<staging-gateway> make verify-e2e
 ```
+
+Without `E2E_GATEWAY_URL` and without docker the envelope probe skips loudly (a skip is never a
+pass). The probe needs a real shop photo: the script seeds one unclaimed DRAFT `media.assets` row
+per run and passes it as `E2E_SHOP_PHOTO_ID`.
 
 ## Rules for test data
 

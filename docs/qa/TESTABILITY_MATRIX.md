@@ -10,7 +10,7 @@ Which seam each kind of behaviour can be tested at, and what blocks it today.
 | Races and duplicate rows | Go integration + `-race` | `make test-backend-race` (added this session) | Same DB/Valkey services as `verify.yml` |
 | Landing page routes and forms | Vitest (jsdom) | `client/web/landingpage/src/test/*`, `vitest.config.ts` | none |
 | Landing page in a real browser | Playwright | `e2e/tests/sell-with-us-form.spec.ts` (webServer starts the landing dev server) | Bun install |
-| Seller application envelope against a real gateway | Playwright `request` | `e2e/tests/seller-application-envelope.spec.ts` | Needs `E2E_GATEWAY_URL` pointed at **staging**, not production (DEF-003) |
+| Seller application envelope against a real gateway | Playwright `request` | `e2e/tests/seller-application-envelope.spec.ts` (the throwaway stack in `docker-compose.test.yml`, started by `scripts/verify-e2e.sh`) | docker (present in CI); `vars.E2E_GATEWAY_URL` may name **staging** instead (DEF-003) |
 | Portal pages | Vitest + `next build` | `client/web/platform` (`npm test`), build in `verify.yml` | Build needs `NEXT_PUBLIC_GATEWAY_URL` |
 | Mobile stores, components, libs | Jest | `client/mobile` `npm test` (34 test files listed) | none |
 | Mobile UI flows (customer, seller) | Maestro | None exist; only `.maestro/rider/` flows exist | No emulator in CI, no workflow calls Maestro (DEF-007) |
