@@ -41,6 +41,9 @@ const HEX_HOVER = "#64748b";
 export const PAINT_MIN_ZOOM = 10;
 /** Individual H3 hexagons are drawn once the map shows zone polygons (z9+). */
 export const HEX_MIN_ZOOM = 9;
+/** Zoom bands for the progressive labels: State below, District between, Zone above. */
+const STATE_LABEL_MAX_ZOOM = 6.3;
+const DISTRICT_LABEL_MAX_ZOOM = 9.3;
 
 /** Basemap chooser: the navy vector style, a light street variant, or Esri satellite tiles. */
 export type BasemapMode = "dark" | "street" | "satellite";
@@ -67,12 +70,12 @@ const BASEMAP_PALETTE: Record<
     place: PLACE_DOT,
   },
   street: {
-    bg: "#e2e8f0",
-    land: "#f1f5f9",
+    bg: "#f1f5f9",
+    land: "#f8fafc",
     water: "#bae6fd",
-    road: "#ffffff",
-    boundary: "#94a3b8",
-    place: "#475569",
+    road: "#cbd5e1",
+    boundary: "#64748b",
+    place: "#334155",
   },
 };
 
@@ -100,6 +103,44 @@ export function zoneColor(zoneId: string, zoneCode = ""): string {
     hash = (hash * 31 + seed.charCodeAt(index)) % 100_000;
   }
   return ZONE_PALETTE[Math.abs(hash) % ZONE_PALETTE.length]!;
+}
+
+/** Centroid of a closed [lat, lng] ring; falls back to its vertex average when degenerate. */
+function ringCentroid(ring: [number, number][]): [number, number] | null {
+  if (ring.length === 0) return null;
+  let cross = 0;
+  let cx = 0;
+  let cy = 0;
+  let sumLat = 0;
+  let sumLng = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const [lat1, lng1] = ring[j]!;
+    const [lat2, lng2] = ring[i]!;
+    sumLat += lat2;
+    sumLng += lng2;
+    const f = lng1 * lat2 - lng2 * lat1;
+    cross += f;
+    cx += (lng1 + lng2) * f;
+    cy += (lat1 + lat2) * f;
+  }
+  if (Math.abs(cross) < 1e-12) {
+    return [sumLat / ring.length, sumLng / ring.length];
+  }
+  return [cy / (3 * cross), cx / (3 * cross)];
+}
+
+/**
+ * Where a zone's label sits: its stored centroid, or the centroid of its largest polygon's
+ * outer ring when the row carries no centroid. A zone with neither gets no label.
+ */
+function zoneLabelPoint(zone: AdminZone): [number, number] | null {
+  const lat = zone.centroidLat;
+  const lng = zone.centroidLng;
+  if (typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng)) {
+    return [lat, lng];
+  }
+  const outer = zone.multiPolygon?.[0]?.[0] ?? zone.polygon;
+  return outer ? ringCentroid(outer) : null;
 }
 
 /** Status colour per lifecycle state: the legend and the Status overlay both read this table. */
@@ -316,12 +357,12 @@ interface HoverInfo {
 }
 
 /**
- * One state / district name label: an HTML marker anchored on the group's centroid. No glyph
- * PBFs are served by the basemap, so a MapLibre symbol layer could not render text; DOM markers
- * avoid the glyph dependency and keep pointer-events off so clicks reach the zones beneath.
+ * One state / district / zone name label: an HTML marker anchored on the group's centroid. No
+ * glyph PBFs are served by the basemap, so a MapLibre symbol layer could not render text; DOM
+ * markers avoid the glyph dependency and keep pointer-events off so clicks reach the zones beneath.
  */
 interface MapLabel {
-  kind: "state" | "district";
+  kind: "state" | "district" | "zone";
   el: HTMLDivElement;
   marker: Marker;
 }
@@ -700,17 +741,26 @@ export function ZoneBaseMap({
         };
         applyPaintRef.current = applyZonePaint;
 
-        // State labels read at country overview (z ≤ 9), district labels once the map is
-        // close enough to read districts (z ≥ 6). Both step aside while painting hexes.
+        // Progressive labels: State names at the country overview (z < 6.3), District names once
+        // the map is close enough to read districts (6.3 ≤ z < 9.3), and Zone names on the H3
+        // partitions (z ≥ 9.3). Each band hides the one below/above, and every label steps aside
+        // while painting hexes.
         const syncLabels = () => {
           const current = mapRef.current;
           if (cancelled || !current) return;
           const z = current.getZoom();
           const dark = basemapRef.current !== "street";
-          const showState = z <= 9;
-          const showDistrict = z >= 6 && !paintModeRef.current;
+          const painting = paintModeRef.current;
+          const showState = !painting && z < STATE_LABEL_MAX_ZOOM;
+          const showDistrict = !painting && z >= STATE_LABEL_MAX_ZOOM && z < DISTRICT_LABEL_MAX_ZOOM;
+          const showZone = !painting && z >= DISTRICT_LABEL_MAX_ZOOM;
           for (const label of labelsRef.current) {
-            const show = label.kind === "state" ? showState : showDistrict;
+            const show =
+              label.kind === "state"
+                ? showState
+                : label.kind === "district"
+                  ? showDistrict
+                  : showZone;
             label.el.style.display = show ? "block" : "none";
             label.el.style.color = dark ? "#e2e8f0" : "#0f172a";
             label.el.style.textShadow = dark
@@ -1155,6 +1205,7 @@ export function ZoneBaseMap({
     type Group = { text: string; lat: number; lng: number; count: number };
     const states = new Map<string, Group>();
     const districts = new Map<string, Group>();
+    const zoneLabels = new Map<string, Group>();
     const add = (groups: Map<string, Group>, key: string, text: string, lat: number, lng: number) => {
       if (!key || !text) return;
       const current = groups.get(key);
@@ -1167,10 +1218,9 @@ export function ZoneBaseMap({
       }
     };
     for (const zone of zones) {
-      const lat = zone.centroidLat;
-      const lng = zone.centroidLng;
-      if (typeof lat !== "number" || typeof lng !== "number") continue;
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const point = zoneLabelPoint(zone);
+      if (!point) continue;
+      const [lat, lng] = point;
       add(states, zone.stateCode || zone.stateName, zone.stateName || zone.stateCode, lat, lng);
       add(
         districts,
@@ -1179,25 +1229,30 @@ export function ZoneBaseMap({
         lat,
         lng,
       );
+      add(zoneLabels, zone.zoneId, zone.zoneName || zone.zoneCode, lat, lng);
     }
 
-    const makeLabel = (kind: "state" | "district", text: string): HTMLDivElement => {
+    const makeLabel = (kind: "state" | "district" | "zone", text: string): HTMLDivElement => {
       const el = document.createElement("div");
       el.textContent = text;
       el.style.pointerEvents = "none";
       el.style.userSelect = "none";
       el.style.whiteSpace = "nowrap";
       el.style.fontFamily = "inherit";
-      el.style.zIndex = kind === "state" ? "1" : "2";
+      el.style.zIndex = kind === "state" ? "1" : kind === "district" ? "2" : "3";
       if (kind === "state") {
         el.style.fontSize = "11px";
         el.style.fontWeight = "700";
         el.style.letterSpacing = "0.14em";
         el.style.textTransform = "uppercase";
-      } else {
+      } else if (kind === "district") {
         el.style.fontSize = "10px";
         el.style.fontWeight = "600";
         el.style.letterSpacing = "0.02em";
+      } else {
+        el.style.fontSize = "10px";
+        el.style.fontWeight = "600";
+        el.style.letterSpacing = "0.01em";
       }
       return el;
     };
@@ -1205,6 +1260,7 @@ export function ZoneBaseMap({
     for (const [groups, kind] of [
       [states, "state"],
       [districts, "district"],
+      [zoneLabels, "zone"],
     ] as const) {
       for (const group of groups.values()) {
         const el = makeLabel(kind, group.text);
