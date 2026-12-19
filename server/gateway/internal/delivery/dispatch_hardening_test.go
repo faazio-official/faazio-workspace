@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -89,7 +90,9 @@ func TestCreateOrderConcurrentSameSplitCreatesOneJob(t *testing.T) {
 	})
 
 	// Two dispatches for the same split, each with its own job id (the real race: both pass
-	// HasCustomerOrder before either insert lands).
+	// HasCustomerOrder before either insert lands). The dispatch path always marshals a route
+	// sequence before CreateOrder and the column is NOT NULL, so the fixture carries the empty
+	// one — a nil route would fail the insert before the unique index is ever checked.
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for i := 0; i < 2; i++ {
@@ -98,7 +101,7 @@ func TestCreateOrderConcurrentSameSplitCreatesOneJob(t *testing.T) {
 			<-start
 			_, err := repo.CreateOrder(ctx, Order{
 				OrderID: orderID, CustomerOrderID: customerOrderID, StoreID: storeID,
-				RiderID: riderID, Status: OrderAssigned,
+				RiderID: riderID, Status: OrderAssigned, RouteSequence: json.RawMessage(`[]`),
 			}, nil, "", nil, nil, false)
 			results <- err
 		}()
