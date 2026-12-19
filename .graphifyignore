@@ -28,3 +28,6 @@ server/gateway/rider-qa
 *.aab
 *.xlsx
 *.pdf
+
+# Pre-built graph output (committed by .github/workflows/graphify.yml) — never re-ingest it.
+graphify-out/

@@ -42,6 +42,8 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 | [architecture/caching-cloudflare-valkey.md](./architecture/caching-cloudflare-valkey.md) | Deep dive: Cloudflare edge + Aiven Valkey cache layer | Engineers / infra |
 | [user-interaction-workflow/README.md](./user-interaction-workflow/README.md) | **Flow authority**: end-to-end user interactions per app (trigger → steps → state → API → DB → success/error/empty) | Everyone |
 | [user-interaction-workflow/KNOWN_GAPS.md](./user-interaction-workflow/KNOWN_GAPS.md) | Living audit of partial/incomplete flows and no-mocks violations | Engineers / reviewers |
+| [engineering/QA_DISCOVERY.md](./engineering/QA_DISCOVERY.md) | Forensic audit of the working tree (modules, workflows, database, API, testing, defects) | Engineers / product |
+| [engineering/THREE_LAYER_FOUNDATION_PLAN.md](./engineering/THREE_LAYER_FOUNDATION_PLAN.md) | Three-layer engineering foundation: Batch 0 preparation report and Batch 1–4 implementation plan (docs, Graphify, verification) | Engineers / agents |
 | [RUNBOOKS/RELEASE.md](./RUNBOOKS/RELEASE.md) | Build, sign, and ship Android + iOS | Release / DevOps |
 | [RUNBOOKS/CI_PIPELINE.md](./RUNBOOKS/CI_PIPELINE.md) | GitHub Actions build + release flow (Android/server, gh CLI, secrets) plus the Codemagic iOS pipeline | Release / DevOps |
 | [RUNBOOKS/IOS_RELEASE_WITHOUT_MACOS.md](./RUNBOOKS/IOS_RELEASE_WITHOUT_MACOS.md) | iOS releases from Linux — Codemagic builds/signs/uploads, submit to App Store review from the browser, no macOS needed | Release / DevOps |

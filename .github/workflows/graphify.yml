@@ -1,0 +1,56 @@
+name: Graphify
+
+# Pre-builds the Graphify knowledge graph (AST-only, no LLM or API key) and its community wiki
+# on every push to main, then commits graphify-out/ back to main so every AI agent — including
+# shell-less phone/chat agents that cannot run the graphify CLI — can navigate the codebase by
+# reading graphify-out/GRAPH_REPORT.md and graphify-out/wiki/index.md.
+# The graphify-out/** path filter plus `[skip ci]` in the commit message keep the graph commit
+# from triggering another run (no infinite loop).
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "graphify-out/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Never cancel a run mid-build: a half-written graph would be committed by the next run.
+concurrency:
+  group: graphify-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  graphify:
+    name: graphify (extract + cluster + wiki, commit graphify-out/)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install graphify
+        run: pip install graphifyy
+      # AST-only extraction: deterministic, no LLM/API key required. Scan scope is the committed
+      # .graphifyignore (archives, binaries, docs and the read-only reference apps stay out).
+      - name: Extract (AST-only)
+        run: graphify extract . --code-only
+      - name: Cluster communities
+        run: graphify cluster-only .
+      - name: Build Markdown wiki
+        run: graphify . --wiki
+      - name: Commit and push graphify-out/ to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add graphify-out
+          if git diff --cached --quiet; then
+            echo "graphify-out/ unchanged — nothing to commit"
+            exit 0
+          fi
+          git commit -m "chore(graphify): pre-build knowledge graph and wiki [skip ci]"
+          git push origin HEAD:main

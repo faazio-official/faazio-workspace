@@ -6,6 +6,105 @@ Build **lightweight, fast, secure**. Every change must justify its size:
 - **Fast** — efficient rendering, lazy/native where sensible, minimal re-renders.
 - **Secure** — never log or commit secrets/PII; tokens via `react-native-keychain`; prescriptions & payments never in plain logs.
 
+## Mandatory Engineering Change Protocol
+
+Every new feature, user flow, business action, API modification, database change, permission change or
+UI behaviour modification MUST follow this protocol.
+
+### Phase 1: Investigation (No Coding)
+
+1. Read relevant project documentation.
+2. Explore the existing implementation.
+3. Query the Graphify knowledge graph.
+4. Identify affected frontend components, backend services, APIs, database tables, relationships and
+   authorization policies.
+5. Identify existing user journeys that depend on the affected functionality.
+6. Identify potential breaking changes and backward compatibility concerns.
+
+### Phase 2: Change Planning (No Coding)
+
+Produce an implementation specification containing:
+
+- Requirement and expected behaviour.
+- Existing functionality affected.
+- Proposed frontend modifications.
+- Proposed backend modifications.
+- Database schema and migration requirements.
+- Authentication and authorization requirements.
+- API contract changes.
+- Error and edge-case handling.
+- Regression test requirements.
+- Documentation updates.
+- Deployment and rollback considerations.
+
+Do not implement until the user approves the plan.
+
+### Phase 3: Controlled Implementation
+
+After approval:
+
+1. Implement only the approved scope.
+2. Preserve existing business logic unless explicitly authorized to change it.
+3. Use version-controlled database migrations.
+4. Maintain backward compatibility where necessary.
+5. Never bypass or weaken security policies to resolve errors.
+6. Avoid unrelated refactoring.
+
+### Phase 4: Validation
+
+Before considering implementation complete:
+
+1. Run relevant unit tests.
+2. Run integration and API tests.
+3. Verify role-based permissions at frontend, backend and database levels.
+4. Run affected end-to-end user journeys.
+5. Validate database migrations.
+6. Check existing functionality for regressions.
+7. Report all failed, skipped and successful tests honestly.
+
+### Phase 5: Knowledge Synchronization
+
+Update all affected:
+
+- User flow documentation.
+- System flow documentation.
+- Database documentation.
+- API contracts.
+- Role and permission documentation.
+- Architecture Decision Records.
+- Regression tests.
+- Graphify knowledge graph.
+
+Never claim documentation or graph synchronization succeeded unless it was actually completed.
+
+### Phase 6: Release Readiness
+
+Do not declare a change production-ready if:
+
+- Critical tests fail.
+- Authorization is unverified.
+- Database migrations are unsafe.
+- Required documentation is outdated.
+- A known critical regression remains unresolved.
+
+Provide a final change report documenting what changed, what was tested, what remains unverified and
+any deployment risks.
+
+## Knowledge graph first (mandatory for every AI agent)
+Before any raw directory scan, grep, or full-file search in this repository:
+1. **Read `graphify-out/GRAPH_REPORT.md` and `graphify-out/wiki/index.md` first.** The graph is
+   pre-built and committed to `main` by `.github/workflows/graphify.yml`, so it is present in a
+   fresh clone with no shell and no setup.
+2. **Traverse the relevant community Markdown files under `graphify-out/wiki/`** to trace
+   dependencies, architecture, and key functions before opening any source file — index.md links
+   every community article.
+3. **Open source files only afterwards**, for the specific `file:line` the report or wiki points at.
+- **No shell access:** agents without a terminal (FreeMilk on iPhone/iPad, any phone/chat agent)
+  cannot run the `graphify` CLI — never skip the graph because `graphify` is not installed. Rely
+  strictly on reading the pre-built files in `graphify-out/` (`GRAPH_REPORT.md`, `wiki/index.md`
+  and its community articles).
+- Never read `graphify-out/graph.json` directly (too large): read the Markdown report and wiki.
+
 ## CI and file boundaries
 - The gate is `.github/workflows/verify.yml` + the root `Makefile`. **Never create, modify or delete
   anything under `.github/workflows/`** — and never add an ad-hoc CI script (a `.sh`, a `ci-*.mjs`, a
@@ -100,6 +199,7 @@ docs/
 ├── FAAZIO_USER_FLOW_GUIDE.md       # client-facing visual map: customer-app + partner-portal flows, buttons & Mermaid diagrams (must stay in sync with code)
 ├── BRAND_COLOR_MIGRATION.md        # historical royal-purple → brand-blue accent change log + revert (not the colour definition)
 ├── architecture/                   # deep-dives (mvp-backend, monolith-breakdown, mobile-app, web-portal, data-layer-sdui, server-gateway-plan, db-schema, caching-cloudflare-valkey, sdui-product-rail-zero-items, ads-system-audit, pipeline-forensic-inspection, delivery-forensics, delivery-face-gate-forensics, revenue-forensics)
+├── engineering/                    # QA discovery audit + three-layer engineering foundation plan (THREE_LAYER_FOUNDATION_PLAN.md)
 ├── user-interaction-workflow/      # authoritative end-to-end flows per app (customer, seller, delivery, shared) + KNOWN_GAPS.md
 └── RUNBOOKS/                       # operational guides (RELEASE, CI_PIPELINE, IOS_RELEASE_WITHOUT_MACOS, DATA_FIXTURES, DATABASE_MIGRATIONS, FIREBASE_AUTH, PORTAL_AUTH, CODE_GRAPH, TROUBLESHOOTING)
 ```
@@ -432,7 +532,7 @@ ship it as output, and never let it substitute for the docs listed in "Update do
 
 ## graphify
 
-This project has a local knowledge graph at `graphify-out/` (gitignored) with god nodes, community structure, and cross-file relationships. Build/refresh it from the repo root with `graphify extract . --code-only` (full, ~20s) or `graphify update .` (incremental, AST-only, no LLM/API cost). The install is `pipx install "graphifyy[mcp,sql]"` (command: `graphify`); `scripts/graphify-refresh.sh` wraps the rebuild. Scan scope is controlled by the committed `.graphifyignore`.
+This project's knowledge graph lives at `graphify-out/`, **pre-built and committed to `main` by `.github/workflows/graphify.yml`** (god nodes, community structure, cross-file relationships, `GRAPH_REPORT.md` and the Markdown wiki under `graphify-out/wiki/`). With a shell, build/refresh it from the repo root with `graphify extract . --code-only` (full, ~20s) or `graphify update .` (incremental, AST-only, no LLM/API cost). The install is `pipx install "graphifyy[mcp,sql]"` (command: `graphify`). Scan scope is controlled by the committed `.graphifyignore`.
 
 When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
 
@@ -442,7 +542,7 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
-- `graphify-out/` is gitignored and local-only: rebuild it, do not commit `graph.json`, `GRAPH_REPORT.md`, `graph.html`, or the cache. Dirty graph files are expected and are never a reason to skip the graph.
+- `graphify-out/` is committed (built by `.github/workflows/graphify.yml` on every push to `main`): shell-less agents read `GRAPH_REPORT.md`, `wiki/index.md` and its community articles instead of running the CLI; a shell agent rebuilds locally and can commit the refreshed output. Never hand-edit `graphify-out/` files — let the workflow or the CLI regenerate them.
 
 ### Context discipline (do not explode the context window)
 1. **Never read `graphify-out/graph.json` directly** and never paste `GRAPH_REPORT.md` into the main prompt. Query scoped subgraphs instead.
