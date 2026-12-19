@@ -2599,6 +2599,10 @@ type AwaitingDispatchOrder struct {
 // delivery job. It is scoped per (customer_order_id, store_id) because 0221 splits a multi-seller
 // order into one job per store. Attempts is the highest dispatch_attempts across that store's
 // historical jobs, so an exhausted chain is skipped rather than re-dispatched.
+//
+// PaymentMethod reads checkout.orders.payment_mode (0221: UPI / COD_CASH / COD_UPI — checkout
+// orders carry no payment_method column) and normalises it to the checkout method vocabulary
+// (UPI / COD) the retry handler's handover-OTP check compares against.
 func (r *Repo) AwaitingDispatch(ctx context.Context, minAge time.Duration, limit int) ([]AwaitingDispatchOrder, error) {
 	if r.pool == nil {
 		return nil, fmt.Errorf("delivery: database not configured")
@@ -2614,7 +2618,7 @@ func (r *Repo) AwaitingDispatch(ctx context.Context, minAge time.Duration, limit
 		       coalesce(st.address,''), coalesce(st.state_code::text,''),
 		       st.latitude, st.longitude, o.delivery_latitude, o.delivery_longitude,
 		       coalesce(a.name,''), coalesce(a.phone,''), coalesce(a.address,''),
-		       lower(coalesce(o.payment_method,'')),
+		       case when o.payment_mode like 'COD%' then 'COD' else upper(o.payment_mode) end,
 		       coalesce((select max(d.dispatch_attempts)
 		                   from delivery.delivery_orders d
 		                  where d.customer_order_id = o.order_id and d.store_id = st.id), 0)

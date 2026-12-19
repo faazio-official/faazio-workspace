@@ -838,12 +838,14 @@ const zoneColumns = `z.zone_id, z.zone_code, z.zone_name, z.district_code, dm.di
 	coalesce(z.centroid_lng, dm.longitude) as centroid_lng,
 	z.area_sq_km, z.created_at, z.updated_at`
 
-func scanAdminZone(row pgx.Row) (AdminZone, error) {
-	var z AdminZone
+// scanAdminZoneFields scans the zoneColumns projection (plus any trailing extra columns the
+// caller selected) into z and formats the timestamps and optional pricing JSON. The detail read
+// and the batched list read share it so both select exactly the same zone shape.
+func scanAdminZoneFields(z *AdminZone, scan func(...any) error, extra ...any) error {
 	var surgeAt *time.Time
 	var pricing []byte
 	var createdAt, updatedAt time.Time
-	err := row.Scan(
+	dest := []any{
 		&z.ZoneID, &z.ZoneCode, &z.ZoneName, &z.DistrictCode, &z.DistrictName,
 		&z.StateCode, &z.StateName, &z.Status, &z.Resolution, &z.BoundaryVersion,
 		&z.IsActive, &z.VerticalFoodLive, &z.VerticalMartLive, &z.VerticalPharmaLive,
@@ -851,9 +853,10 @@ func scanAdminZone(row pgx.Row) (AdminZone, error) {
 		&pricing, &z.ManualSurgeAmountPaisa, &surgeAt, &z.SpilloverEnabled, &z.SpilloverWaitSeconds,
 		&z.NeighborZoneIDs, &z.SoftLaunchPhones, &z.CentroidLat, &z.CentroidLng,
 		&z.AreaSqKm, &createdAt, &updatedAt,
-	)
-	if err != nil {
-		return AdminZone{}, err
+	}
+	dest = append(dest, extra...)
+	if err := scan(dest...); err != nil {
+		return err
 	}
 	if len(pricing) > 0 {
 		z.PricingOverride = json.RawMessage(pricing)
@@ -867,7 +870,26 @@ func scanAdminZone(row pgx.Row) (AdminZone, error) {
 	if !updatedAt.IsZero() {
 		z.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	}
+	return nil
+}
+
+func scanAdminZone(row pgx.Row) (AdminZone, error) {
+	var z AdminZone
+	if err := scanAdminZoneFields(&z, row.Scan); err != nil {
+		return AdminZone{}, err
+	}
 	return z, nil
+}
+
+// scanAdminZoneList scans one list row: the zoneColumns shape plus the zone's cell count from
+// delivery.zone_h3_cells and its legacy h3_cells array cardinality (the pre-0246 fallback).
+func scanAdminZoneList(row pgx.Row) (AdminZone, int, int, error) {
+	var z AdminZone
+	var cellCount, legacyCount int
+	if err := scanAdminZoneFields(&z, row.Scan, &cellCount, &legacyCount); err != nil {
+		return AdminZone{}, 0, 0, err
+	}
+	return z, cellCount, legacyCount, nil
 }
 
 func (r *Repo) loadZoneCells(ctx context.Context, zoneID string, fallback []string) []string {
@@ -895,14 +917,21 @@ func (r *Repo) loadZoneCells(ctx context.Context, zoneID string, fallback []stri
 
 // AdminZones lists the zones in scope. bbox, when non-nil ([minLng, minLat, maxLng, maxLat]),
 // keeps only the zones whose real H3 geometry overlaps the operator's viewport, so panning a
-// large console stays fast. The zone geometry is computed once per zone and reused for both
-// the filter and the response.
+// large console stays fast.
+//
+// The list runs a fixed number of set-based queries instead of one round trip per zone (the
+// 1,540 sequential queries the old loop paid across 308 zones): the zones + cell counts in one
+// query, the three counter sets grouped by zone_id, and — only when the response needs
+// geometry (a bbox filter or zoom >= 9) — the zones' H3 cells in one grouped query. The
+// default z7 district aggregate never reads the 169,944 zone_h3_cells rows.
 func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int, bbox []float64) ([]AdminZone, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
 	rows, err := r.pool.Query(ctx, `
-		select `+zoneColumns+`
+		select `+zoneColumns+`,
+		       (select count(*) from delivery.zone_h3_cells c where c.zone_id = z.zone_id),
+		       coalesce(cardinality(z.h3_cells), 0)
 		  from delivery.zones z
 		  join admins.district_master dm on dm.district_code = z.district_code
 		  left join admins.states s on s.state_code = z.state_code
@@ -914,45 +943,231 @@ func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int,
 		return nil, err
 	}
 	defer rows.Close()
-	out := make([]AdminZone, 0)
+	zones := make([]AdminZone, 0)
 	for rows.Next() {
-		z, err := scanAdminZone(rows)
+		z, cellCount, legacyCount, err := scanAdminZoneList(rows)
 		if err != nil {
 			return nil, err
 		}
-		z.H3Cells = r.loadZoneCells(ctx, z.ZoneID, nil)
-		if len(z.H3Cells) == 0 {
-			z.H3Cells = r.legacyZoneArray(ctx, z.ZoneID)
+		if cellCount == 0 && legacyCount > 0 {
+			slog.Warn("delivery: zone has legacy h3_cells but no delivery.zone_h3_cells rows",
+				"zoneId", z.ZoneID, "legacyCells", legacyCount)
 		}
-		mp := geo.ZoneBoundaryMultiPolygon(z.H3Cells)
-		if len(bbox) == 4 && !zoneIntersectsBBox(&z, mp, bbox) {
-			continue
+		if cellCount == 0 {
+			cellCount = legacyCount
 		}
-		z.H3CellCount = len(z.H3Cells)
+		z.H3CellCount = cellCount
+		zones = append(zones, z)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(zones) == 0 {
+		return zones, nil
+	}
+
+	zoneIDs := make([]string, 0, len(zones))
+	for i := range zones {
+		zoneIDs = append(zoneIDs, zones[i].ZoneID)
+	}
+	liveOrders, err := r.zoneListLiveOrders(ctx, zoneIDs)
+	if err != nil {
+		return nil, err
+	}
+	freeRiders, ridersOnline, err := r.zoneListRiderCounts(ctx, zoneIDs)
+	if err != nil {
+		return nil, err
+	}
+	ordersPerHour, err := r.zoneListOrdersPerHour(ctx, zoneIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	needGeometry := len(bbox) == 4 || zoom >= 9
+	var cellsByZone map[string][]string
+	if needGeometry {
+		cellsByZone, err = r.zoneCellsByZone(ctx, zoneIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	out := make([]AdminZone, 0, len(zones))
+	for _, z := range zones {
+		z.LiveOrders = liveOrders[z.ZoneID]
+		z.FreeRiders = freeRiders[z.ZoneID]
+		z.RidersOnline = ridersOnline[z.ZoneID]
+		z.OrdersPerHour = ordersPerHour[z.ZoneID]
+		if needGeometry {
+			cells := cellsByZone[z.ZoneID]
+			// The full multipolygon is computed once per zone and reused for both the
+			// bbox filter and the response.
+			mp := geo.ZoneBoundaryMultiPolygon(cells)
+			if len(bbox) == 4 && !zoneIntersectsBBox(&z, mp, bbox) {
+				continue
+			}
+			if zoom >= 9 && len(mp) > 0 {
+				z.MultiPolygon = mp
+				if len(mp[0]) > 0 {
+					z.Polygon = mp[0][0]
+				}
+			}
+			if zoom >= 9 {
+				z.H3Cells = cells
+			}
+		}
 		if zoom <= 8 {
 			z.H3Cells = nil
 		}
-		if zoom >= 9 && len(mp) > 0 {
-			z.MultiPolygon = mp
-			if len(mp[0]) > 0 {
-				z.Polygon = mp[0][0]
-			}
-		}
-		if z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID); z.LiveOrders < 0 {
-			z.LiveOrders = 0
-		}
-		// The map's free riders, orders/hr and online riders come from the same counters the
-		// inspector reads, so a zone's hover tooltip and the Summary panel never disagree.
-		z.FreeRiders = r.zoneFreeRiders(ctx, z.ZoneID)
-		ordersPerHour, err := r.zoneOrdersPerHour(ctx, z.ZoneID)
-		if err != nil {
-			return nil, err
-		}
-		z.OrdersPerHour = ordersPerHour
-		z.RidersOnline = r.zoneOnlineRiders(ctx, z.ZoneID)
 		out = append(out, z)
 	}
+	return out, nil
+}
+
+// zoneListLiveOrders returns each listed zone's live delivery job count in one grouped query
+// over delivery.delivery_orders (indexed by zone_id), replacing the per-zone round trip.
+func (r *Repo) zoneListLiveOrders(ctx context.Context, zoneIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(zoneIDs))
+	rows, err := r.pool.Query(ctx, `
+		select d.zone_id, count(*)
+		  from delivery.delivery_orders d
+		 where d.zone_id = any($1)
+		   and `+openJobFilter+`
+		 group by d.zone_id`, zoneIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var zoneID string
+		var n int
+		if err := rows.Scan(&zoneID, &n); err != nil {
+			return nil, err
+		}
+		out[zoneID] = n
+	}
 	return out, rows.Err()
+}
+
+// zoneListRiderCounts returns each listed zone's free and ACTIVE rider counts in one grouped
+// query over delivery.delivery_boys (indexed by zone_id), replacing two per-zone round trips.
+func (r *Repo) zoneListRiderCounts(ctx context.Context, zoneIDs []string) (free, online map[string]int, err error) {
+	free = make(map[string]int, len(zoneIDs))
+	online = make(map[string]int, len(zoneIDs))
+	rows, err := r.pool.Query(ctx, `
+		select b.zone_id,
+		       count(*) filter (where b.is_available and b.current_load = 0),
+		       count(*)
+		  from delivery.delivery_boys b
+		 where b.zone_id = any($1) and b.status = 'ACTIVE'
+		 group by b.zone_id`, zoneIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var zoneID string
+		var freeCount, onlineCount int
+		if err := rows.Scan(&zoneID, &freeCount, &onlineCount); err != nil {
+			return nil, nil, err
+		}
+		free[zoneID] = freeCount
+		online[zoneID] = onlineCount
+	}
+	return free, online, rows.Err()
+}
+
+// zoneListOrdersPerHour returns each listed zone's rolling 60-minute order rate in one
+// set-based query. The zone scope matches zoneOrdersCTE: an order whose priced H3 cell belongs
+// to the zone (delivery.zone_h3_cells, primary key h3_cell) or whose delivery job is stamped
+// with the zone, deduplicated per zone by the union. Cancelled orders are excluded and only
+// orders placed inside the window are scanned (checkout.orders placed_at index).
+func (r *Repo) zoneListOrdersPerHour(ctx context.Context, zoneIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(zoneIDs))
+	since := time.Now().UTC().Add(-time.Duration(zoneOrdersPerHourWindowMinutes) * time.Minute)
+	rows, err := r.pool.Query(ctx, `
+		with recent_orders as (
+		  select co.order_id, co.delivery_zone_id
+		    from checkout.orders co
+		   where co.placed_at >= $2::timestamptz
+		     and co.status::text <> 'Cancelled'
+		),
+		zone_orders as (
+		  select c.zone_id, r.order_id
+		    from recent_orders r
+		    join delivery.zone_h3_cells c on c.h3_cell = r.delivery_zone_id
+		   where c.zone_id = any($1)
+		  union
+		  select d.zone_id, r.order_id
+		    from recent_orders r
+		    join delivery.delivery_orders d on d.customer_order_id = r.order_id
+		   where d.zone_id = any($1)
+		)
+		select zone_id, count(*) from zone_orders group by zone_id`, zoneIDs, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var zoneID string
+		var n int
+		if err := rows.Scan(&zoneID, &n); err != nil {
+			return nil, err
+		}
+		out[zoneID] = n
+	}
+	return out, rows.Err()
+}
+
+// zoneCellsByZone loads the H3 cells of every listed zone in one grouped query. Only called
+// when the list needs geometry (a bbox filter or zoom >= 9). A zone with no cell rows falls
+// back to the pre-0246 h3_cells array, fetched for those zones only — never the whole array
+// for every zone.
+func (r *Repo) zoneCellsByZone(ctx context.Context, zoneIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(zoneIDs))
+	rows, err := r.pool.Query(ctx, `
+		select zone_id, array_agg(h3_cell order by h3_cell)
+		  from delivery.zone_h3_cells
+		 where zone_id = any($1)
+		 group by zone_id`, zoneIDs)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var zoneID string
+		var cells []string
+		if err := rows.Scan(&zoneID, &cells); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out[zoneID] = cells
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	legacy, err := r.pool.Query(ctx, `
+		select z.zone_id, z.h3_cells
+		  from delivery.zones z
+		 where z.zone_id = any($1)
+		   and coalesce(cardinality(z.h3_cells), 0) > 0
+		   and not exists (
+		     select 1 from delivery.zone_h3_cells c where c.zone_id = z.zone_id)`, zoneIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer legacy.Close()
+	for legacy.Next() {
+		var zoneID string
+		var cells []string
+		if err := legacy.Scan(&zoneID, &cells); err != nil {
+			return nil, err
+		}
+		out[zoneID] = cells
+	}
+	return out, legacy.Err()
 }
 
 func (r *Repo) loadZoneArray(ctx context.Context, zoneID string) []string {

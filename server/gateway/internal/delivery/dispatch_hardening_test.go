@@ -16,16 +16,32 @@ import (
 // delivery.delivery_orders) and the packed-order retry sweeper. Both drive the real repo
 // against Postgres (testenv.Pool skips cleanly when no DB is configured).
 
+// packedRetryAfter is the same 60 s grace the running sweeper uses in
+// Handler.RetryAwaitingDispatch: an order packed inside that window is not a candidate yet.
+const packedRetryAfter = 60 * time.Second
+
 // seedHardeningOrder inserts a PACKED checkout order for one store split. statusDate is when
-// it was packed, paymentStatus is the 0077 payment gate, and fulfillment is the enum value.
-func seedHardeningOrder(t *testing.T, pool *pgxpool.Pool, orderID, storeID string, statusDate time.Time, paymentStatus, fulfillment string) {
+// it was packed, paymentStatus is the 0077 payment gate, paymentMode is the 0221 payment mode
+// column (UPI / COD_CASH / COD_UPI) and fulfillment is the enum value.
+func seedHardeningOrder(t *testing.T, pool *pgxpool.Pool, orderID, storeID string, statusDate time.Time, paymentStatus, paymentMode, fulfillment string) {
 	t.Helper()
+	if _, err := pool.Exec(context.Background(), `
+		insert into directory.stores (id, app, name, state_code, latitude, longitude, address)
+		values ($1,'MART','Sweep Store','KA',12.9716,77.5946,'1 Counter St')
+		on conflict (id) do nothing`, storeID); err != nil {
+		t.Fatalf("fatal error seeding the retry-sweeper store %s: %v", storeID, err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from directory.stores where id=$1`, storeID)
+	})
 	if _, err := pool.Exec(context.Background(), `
 		insert into checkout.orders
 		  (order_id, order_number, user_id, placed_at, status, total_paisa, status_date,
-		   vendor_store_ids, payment_status, fulfillment)
-		values ($1,$2,'user-1',$3,'PACKED',1000,$3,array[$4],$5,$6::fulfillment_mode)`,
-		orderID, "#"+orderID, statusDate, storeID, paymentStatus, fulfillment); err != nil {
+		   vendor_store_ids, payment_status, payment_mode, fulfillment,
+		   delivery_latitude, delivery_longitude)
+		values ($1,$2,'user-1',$3,'PACKED',1000,$3,array[$4],$5,$6,$7::fulfillment_mode,
+		        12.9720,77.5950)`,
+		orderID, "#"+orderID, statusDate, storeID, paymentStatus, paymentMode, fulfillment); err != nil {
 		t.Fatalf("fatal error seeding the retry-sweeper checkout order %s: %v", orderID, err)
 	}
 	t.Cleanup(func() {
@@ -178,11 +194,11 @@ func TestRetryAwaitingDispatchSelectsOnlyEligiblePackedOrders(t *testing.T) {
 	unpaid := "co-sweep-unpaid-" + sfx    // PACKED, old, PENDING_PAYMENT → skipped
 	justPacked := "co-sweep-fresh-" + sfx // PACKED 10 s ago → skipped
 
-	seedHardeningOrder(t, pool, waiting, storeID, old, "PAID", "DELIVERY")
-	seedHardeningOrder(t, pool, hasJob, storeID, old, "PAID", "DELIVERY")
-	seedHardeningOrder(t, pool, atCap, storeID, old, "PAID", "DELIVERY")
-	seedHardeningOrder(t, pool, unpaid, storeID, old, "PENDING_PAYMENT", "DELIVERY")
-	seedHardeningOrder(t, pool, justPacked, storeID, time.Now().UTC().Add(-10*time.Second), "PAID", "DELIVERY")
+	seedHardeningOrder(t, pool, waiting, storeID, old, "PAID", "COD_CASH", "DELIVERY")
+	seedHardeningOrder(t, pool, hasJob, storeID, old, "PAID", "UPI", "DELIVERY")
+	seedHardeningOrder(t, pool, atCap, storeID, old, "PAID", "UPI", "DELIVERY")
+	seedHardeningOrder(t, pool, unpaid, storeID, old, "PENDING_PAYMENT", "UPI", "DELIVERY")
+	seedHardeningOrder(t, pool, justPacked, storeID, time.Now().UTC().Add(-10*time.Second), "PAID", "UPI", "DELIVERY")
 
 	seedHardeningJob(t, pool, riderID, hasJob, storeID, OrderAssigned)
 	for i := 0; i < 5; i++ {
@@ -208,6 +224,25 @@ func TestRetryAwaitingDispatchSelectsOnlyEligiblePackedOrders(t *testing.T) {
 				t.Errorf("order %s must not be retried (%v)", id, ids)
 			}
 		}
+	})
+
+	t.Run("payment mode is read from payment_mode", func(t *testing.T) {
+		// checkout.orders has no payment_method column (0221): the awaiting-dispatch read
+		// must use payment_mode and normalise COD_CASH / COD_UPI to the checkout method.
+		orders, err := repo.AwaitingDispatch(ctx, packedRetryAfter, 200)
+		if err != nil {
+			t.Fatalf("fatal error in the awaiting-dispatch read: %v", err)
+		}
+		for _, o := range orders {
+			if o.OrderID != waiting {
+				continue
+			}
+			if o.PaymentMethod != "COD" {
+				t.Errorf("paymentMethod = %q, want COD for a COD_CASH order", o.PaymentMethod)
+			}
+			return
+		}
+		t.Errorf("waiting order %s missing from AwaitingDispatch", waiting)
 	})
 
 	t.Run("sweeper calls checkout", func(t *testing.T) {
