@@ -269,7 +269,7 @@ func (r *Repo) zoneOrdersPerHour(ctx context.Context, zoneID string) int {
 	var n int
 	_ = r.pool.QueryRow(ctx, zoneOrdersCTE+`
 		select count(*) from zone_orders
-		 where placed_at >= $2::timestamptz and status <> 'CANCELLED'`, zoneID, since).Scan(&n)
+		 where placed_at >= $2::timestamptz and status <> 'Cancelled'`, zoneID, since).Scan(&n)
 	return n
 }
 
@@ -293,7 +293,7 @@ func (r *Repo) zoneHealthCounts(ctx context.Context, zoneID string, since time.T
 		    where b.zone_id = $1 and b.status = 'ACTIVE'
 		      and (not b.is_available or b.current_load > 0)),
 		  (select count(*) from zone_orders o
-		    where o.status = 'CANCELLED' and o.status_date >= $2::timestamptz)`,
+		    where o.status = 'Cancelled' and o.status_date >= $2::timestamptz)`,
 		zoneID, since).
 		Scan(&c.LiveOrders, &c.UnassignedOrders, &c.FreeRiders, &c.BusyRiders, &c.Cancellations)
 	return c, err
@@ -358,7 +358,7 @@ func (r *Repo) zoneCancellationTrend(ctx context.Context, zoneID string, since t
 		select (floor(extract(epoch from ($2::timestamptz - o.status_date)) / 900))::int as bucket_ago,
 		       count(*)
 		  from zone_orders o
-		 where o.status = 'CANCELLED' and o.status_date >= $2::timestamptz
+		 where o.status = 'Cancelled' and o.status_date >= $2::timestamptz
 		 group by 1`, zoneID, since)
 	if err != nil {
 		return nil, err

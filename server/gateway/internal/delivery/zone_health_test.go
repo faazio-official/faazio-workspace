@@ -325,11 +325,18 @@ func TestZoneOrdersPerHourAndOnlineRiders(t *testing.T) {
 	now := time.Now().UTC()
 	seedOrder := func(orderID string, placedAt time.Time, status string) {
 		t.Helper()
+		// Only a cancelled order carries a status_date (the transition that stamps the
+		// cancellation window); an open order leaves it null.
+		var statusDate any
+		if status == "Cancelled" {
+			statusDate = placedAt
+		}
 		if _, err := pool.Exec(ctx, `
 			insert into checkout.orders
-			  (order_id, order_number, user_id, placed_at, status, total_paisa, delivery_zone_id)
-			values ($1,$2,'user-1',$3,$4::order_status,1000,$5)`,
-			orderID, "#"+orderID, placedAt, status, cell); err != nil {
+			  (order_id, order_number, user_id, placed_at, status, total_paisa, delivery_zone_id,
+			   status_date)
+			values ($1,$2,'user-1',$3,$4::order_status,1000,$5,$6)`,
+			orderID, "#"+orderID, placedAt, status, cell, statusDate); err != nil {
 			t.Fatalf("fatal error seeding the orders/hr checkout order: %v", err)
 		}
 	}
@@ -346,6 +353,11 @@ func TestZoneOrdersPerHourAndOnlineRiders(t *testing.T) {
 		}
 		if health.OrdersPerHour != 1 {
 			t.Errorf("ordersPerHour = %d, want 1 (only the recent non-cancelled order)", health.OrdersPerHour)
+		}
+		// checkout.orders.order_status stores the label 'Cancelled' (mixed case), so this pins
+		// the health read's cancellation count and trend to the real enum label.
+		if health.Cancellations != 1 {
+			t.Errorf("cancellations = %d, want 1 (the seeded Cancelled order)", health.Cancellations)
 		}
 	})
 
