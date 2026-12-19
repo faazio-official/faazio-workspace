@@ -66,6 +66,15 @@ deploy is needed and Cloudflare never builds. Runtime secrets (`SMTP_*`, `OTP_EM
 variables and the Cloudflare credentials are GitHub repository variables/secrets. Full setup and
 rollback: `docs/RUNBOOKS/RELEASE.md` → "Web (Partner Portal) — Cloudflare Workers".
 
+`vercel.json` here sets `git.deploymentEnabled: false`: a legacy Vercel project
+(`faazio-platform`, still linked to this repo) was deploying this path on every push and its
+deployments are blocked on the Hobby plan ("the Deployment was blocked because the commit author
+does not have contributing access to the project on Vercel"), leaving a red check per commit.
+With Git deploys disabled the Workers release above is the only target. Delete the Vercel project
+in the dashboard to drop the check entirely; to bring a Vercel preview back, remove the setting
+and make sure the commit author is the project owner (Hobby allows one deployer on a private
+repo) or set that email on the Vercel account.
+
 ## Development
 
 Copy `.env.example` → `.env.local` and set `NEXT_PUBLIC_GATEWAY_URL` (e.g.
