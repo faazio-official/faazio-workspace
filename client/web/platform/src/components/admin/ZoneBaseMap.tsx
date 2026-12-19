@@ -15,133 +15,71 @@ import type {
   Map as MaplibreMap,
   MapLayerMouseEvent,
   MapMouseEvent,
-  Marker,
   StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { MAPLIBRE_WORKER_URL } from "@/lib/maplibreWorkerUrl";
 import type { AdminZone, UnservedHotspot } from "@/lib/api/zones";
-
-const MAP_BG = "#080d1a";
-const LAND_FILL = "#111a2e";
-const WATER_FILL = "#0b2239";
-const BOUNDARY_LINE = "#475569";
-const ROAD_LINE = "#1e293b";
-const PLACE_DOT = "#94a3b8";
-const ZONE_DRAFT = "#94a3b8";
-const ZONE_SOFT_LAUNCH = "#f59e0b";
-const ZONE_LIVE = "#34d399";
-const ZONE_PAUSED = "#38bdf8";
-const ZONE_ARCHIVED = "#f87171";
-const SELECTED_LINE = "#22d3ee";
-const HOTSPOT_FILL = "#f59e0b";
-const HEX_DRAFT = "#10b981";
-const HEX_HOVER = "#64748b";
-/** Paint hexes only make sense once a resolution-7 cell is smaller than the viewport. */
-export const PAINT_MIN_ZOOM = 10;
-/** Individual H3 hexagons are drawn once the map shows zone polygons (z9+). */
-export const HEX_MIN_ZOOM = 9;
-/** Zoom bands for the progressive labels: State below, District between, Zone above. */
-const STATE_LABEL_MAX_ZOOM = 6.3;
-const DISTRICT_LABEL_MAX_ZOOM = 9.3;
-
-/** Basemap chooser: the navy vector style, a light street variant, or Esri satellite tiles. */
-export type BasemapMode = "dark" | "street" | "satellite";
-
-/** Esri World Imagery raster tiles (public, no key): the Satellite basemap's tile source. */
-const SATELLITE_TILE_URL =
-  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-
-/**
- * Per-basemap colours for the vector base layers. Dark is the console's original navy; Street
- * is a light palette over the same R2 PMTiles layers; Satellite hides the vector base layers
- * under the Esri raster (the zone overlays stay on top of it).
- */
-const BASEMAP_PALETTE: Record<
-  "dark" | "street",
-  { bg: string; land: string; water: string; road: string; boundary: string; place: string }
-> = {
-  dark: {
-    bg: MAP_BG,
-    land: LAND_FILL,
-    water: WATER_FILL,
-    road: ROAD_LINE,
-    boundary: BOUNDARY_LINE,
-    place: PLACE_DOT,
-  },
-  street: {
-    bg: "#f1f5f9",
-    land: "#f8fafc",
-    water: "#bae6fd",
-    road: "#cbd5e1",
-    boundary: "#64748b",
-    place: "#334155",
-  },
-};
+import { ZoneLeafletFallback } from "./ZoneLeafletFallback";
+import {
+  BASEMAP_PALETTE,
+  BOUNDARY_LINE,
+  EMPTY_FC,
+  HEX_DRAFT,
+  HEX_HOVER,
+  HEX_MIN_ZOOM,
+  HOTSPOT_FILL,
+  LAND_FILL,
+  MAP_BG,
+  PAINT_MIN_ZOOM,
+  PLACE_DOT,
+  ROAD_LINE,
+  SATELLITE_TILE_URL,
+  SELECTED_LINE,
+  WATER_FILL,
+  ZONE_ARCHIVED,
+  ZONE_DRAFT,
+  ZONE_LIVE,
+  ZONE_PAUSED,
+  ZONE_SOFT_LAUNCH,
+  ZONE_PALETTE,
+  cellRing,
+  collectLabelGroups,
+  hexFeature,
+  hotspotFeatureCollection,
+  labelVisible,
+  makeLabelElement,
+  styleLabelElement,
+  toMapRing,
+  zoneColor,
+  zoneFeatureCollection,
+  zoneHexFeatureCollection,
+  type BasemapMode,
+  type H3Module,
+  type HoverInfo,
+  type MapLabel,
+  type ZoneBaseMapProps,
+  type ZoneOverlay,
+} from "./zoneMapShared";
 
 /**
- * One colour per zone, so adjacent zones never share a border colour and every outline reads as
- * its own boundary at a glance. Hashed (never assigned by status) so a zone keeps its colour as
- * it moves between DRAFT / LIVE / PAUSED, and the legend + inspector still carry the status.
+ * WebGL2 pre-flight: the primary MapLibre GL map needs WebGL2, so the zones console checks
+ * before importing it and renders the Leaflet 2D fallback when it is missing. SSR reports
+ * true (there is no canvas on the server) and the client check decides after hydration.
  */
-export const ZONE_PALETTE = [
-  "#10b981",
-  "#f59e0b",
-  "#06b6d4",
-  "#8b5cf6",
-  "#f43f5e",
-  "#84cc16",
-  "#38bdf8",
-  "#fb923c",
-] as const;
-
-/** The deterministic palette colour for one zone, hashed by its id then its code. */
-export function zoneColor(zoneId: string, zoneCode = ""): string {
-  const seed = `${zoneId}|${zoneCode}`;
-  let hash = 0;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash * 31 + seed.charCodeAt(index)) % 100_000;
+function isWebGL2Supported(): boolean {
+  if (typeof document === "undefined") return true;
+  try {
+    const canvas = document.createElement("canvas");
+    return Boolean(canvas.getContext("webgl2"));
+  } catch {
+    return false;
   }
-  return ZONE_PALETTE[Math.abs(hash) % ZONE_PALETTE.length]!;
 }
 
-/** Centroid of a closed [lat, lng] ring; falls back to its vertex average when degenerate. */
-function ringCentroid(ring: [number, number][]): [number, number] | null {
-  if (ring.length === 0) return null;
-  let cross = 0;
-  let cx = 0;
-  let cy = 0;
-  let sumLat = 0;
-  let sumLng = 0;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
-    const [lat1, lng1] = ring[j]!;
-    const [lat2, lng2] = ring[i]!;
-    sumLat += lat2;
-    sumLng += lng2;
-    const f = lng1 * lat2 - lng2 * lat1;
-    cross += f;
-    cx += (lng1 + lng2) * f;
-    cy += (lat1 + lat2) * f;
-  }
-  if (Math.abs(cross) < 1e-12) {
-    return [sumLat / ring.length, sumLng / ring.length];
-  }
-  return [cy / (3 * cross), cx / (3 * cross)];
-}
-
-/**
- * Where a zone's label sits: its stored centroid, or the centroid of its largest polygon's
- * outer ring when the row carries no centroid. A zone with neither gets no label.
- */
-function zoneLabelPoint(zone: AdminZone): [number, number] | null {
-  const lat = zone.centroidLat;
-  const lng = zone.centroidLng;
-  if (typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng)) {
-    return [lat, lng];
-  }
-  const outer = zone.multiPolygon?.[0]?.[0] ?? zone.polygon;
-  return outer ? ringCentroid(outer) : null;
-}
+// Re-exported so every existing import from ZoneBaseMap keeps working after the shared split.
+export { HEX_MIN_ZOOM, PAINT_MIN_ZOOM, ZONE_PALETTE, zoneColor };
+export type { BasemapMode };
 
 /** Status colour per lifecycle state: the legend and the Status overlay both read this table. */
 const STATUS_MATCH: unknown[] = [
@@ -161,11 +99,6 @@ const STATUS_MATCH: unknown[] = [
 const HEX_STATE_MATCH: unknown[] = ["match", ["get", "state"], "draft", HEX_DRAFT, HEX_HOVER];
 
 let protocolRegistered = false;
-
-type ZoneOverlay = "colors" | "status" | "demand" | "cash";
-
-/** Only the hex geometry of h3-js is used here, so a load failure still leaves a readable map. */
-type H3Module = typeof import("h3-js");
 
 /**
  * Zone paint. "colors" is the default: every zone keeps its own deterministic boundary colour
@@ -212,200 +145,6 @@ function zoneLineColor(
     SELECTED_LINE,
     STATUS_MATCH,
   ] as unknown as ExpressionSpecification;
-}
-
-// A stored zone ring is [lat, lng]; MapLibre wants [lng, lat], closed.
-function toMapRing(loop: [number, number][]): [number, number][] {
-  const ring = loop.map(([lat, lng]) => [lng, lat] as [number, number]);
-  if (ring.length > 0) ring.push(ring[0]!);
-  return ring;
-}
-
-/** One H3 cell as a closed MapLibre ring, or [] when h3-js is unavailable or rejects the cell. */
-function cellRing(h3: H3Module | null, cell: string): [number, number][] {
-  if (!h3) return [];
-  try {
-    // cellToBoundary is [lat, lng]; MapLibre wants [lng, lat] in a closed ring.
-    const ring = h3.cellToBoundary(cell).map(([lat, lng]) => [lng, lat] as [number, number]);
-    if (ring.length > 0) ring.push(ring[0]!);
-    return ring;
-  } catch {
-    return [];
-  }
-}
-
-function zoneFeatureCollection(zones: AdminZone[]) {
-  return {
-    type: "FeatureCollection" as const,
-    features: zones.flatMap((z) => {
-      // Prefer the full multipolygon (holes + disjoint islands); fall back to the single outer
-      // ring older payloads carry.
-      const polygons: [number, number][][][] = z.multiPolygon?.length
-        ? z.multiPolygon
-            .map((loops) => loops.map(toMapRing).filter((ring) => ring.length >= 4))
-            .filter((loops) => loops.length > 0)
-        : z.polygon && z.polygon.length >= 3
-          ? [[toMapRing(z.polygon)]]
-          : [];
-      if (polygons.length === 0) return [];
-      const geometry =
-        polygons.length === 1
-          ? { type: "Polygon" as const, coordinates: polygons[0]! }
-          : { type: "MultiPolygon" as const, coordinates: polygons };
-      return [
-        {
-          type: "Feature" as const,
-          properties: {
-            zoneId: z.zoneId,
-            zoneCode: z.zoneCode,
-            zoneName: z.zoneName,
-            districtCode: z.districtCode,
-            districtName: z.districtName,
-            stateCode: z.stateCode,
-            status: z.status,
-            liveOrders: z.liveOrders,
-            freeRiders: z.freeRiders,
-            h3CellCount: z.h3CellCount,
-            // The zone's own boundary colour: hashed once here so every paint expression and the
-            // legend read the same value without recomputing it per frame.
-            zoneColor: zoneColor(z.zoneId, z.zoneCode),
-          },
-          geometry,
-        },
-      ];
-    }),
-  };
-}
-
-/**
- * One feature per H3 cell, per zone, so the map draws the real hexagon partition instead of
- * only the merged outer ring. A zone with no stored cells contributes nothing.
- */
-function zoneHexFeatureCollection(zones: AdminZone[], h3: H3Module | null) {
-  if (!h3) return EMPTY_FC;
-  return {
-    type: "FeatureCollection" as const,
-    features: zones.flatMap((z) => {
-      if (!z.h3Cells || z.h3Cells.length === 0) return [];
-      const color = zoneColor(z.zoneId, z.zoneCode);
-      return z.h3Cells.flatMap((cell) => {
-        const ring = cellRing(h3, cell);
-        if (ring.length < 4) return [];
-        return [
-          {
-            type: "Feature" as const,
-            properties: {
-              zoneId: z.zoneId,
-              zoneCode: z.zoneCode,
-              zoneName: z.zoneName,
-              districtCode: z.districtCode,
-              districtName: z.districtName,
-              stateCode: z.stateCode,
-              status: z.status,
-              liveOrders: z.liveOrders,
-              freeRiders: z.freeRiders,
-              h3CellCount: z.h3CellCount,
-              h3Cell: cell,
-              zoneColor: color,
-            },
-            geometry: { type: "Polygon" as const, coordinates: [ring] },
-          },
-        ];
-      });
-    }),
-  };
-}
-
-function hotspotFeatureCollection(hotspots: UnservedHotspot[]) {
-  return {
-    type: "FeatureCollection" as const,
-    features: hotspots.map((h) => ({
-      type: "Feature" as const,
-      properties: { h3Cell: h.h3Cell, hitCount: h.hitCount },
-      geometry: { type: "Point" as const, coordinates: [h.longitude, h.latitude] },
-    })),
-  };
-}
-
-const EMPTY_FC = { type: "FeatureCollection" as const, features: [] };
-
-// A painted hex: `state` is "draft" (added, emerald outline) or "hover" (neighbour preview,
-// dim grey) — the paint expression colours both from that property.
-function hexFeature(cell: string, ring: [number, number][], state: "draft" | "hover") {
-  if (ring.length < 4) return [];
-  return [
-    {
-      type: "Feature" as const,
-      properties: { h3Cell: cell, state },
-      geometry: { type: "Polygon" as const, coordinates: [ring] },
-    },
-  ];
-}
-
-interface HoverInfo {
-  x: number;
-  y: number;
-  zoneId: string;
-  zoneName: string;
-  zoneCode: string;
-  districtName: string;
-  status: string;
-  h3CellCount: number;
-  freeRiders: number;
-  liveOrders: number;
-  color: string;
-}
-
-/**
- * One state / district / zone name label: an HTML marker anchored on the group's centroid. No
- * glyph PBFs are served by the basemap, so a MapLibre symbol layer could not render text; DOM
- * markers avoid the glyph dependency and keep pointer-events off so clicks reach the zones beneath.
- */
-interface MapLabel {
-  kind: "state" | "district" | "zone";
-  el: HTMLDivElement;
-  marker: Marker;
-}
-
-interface ZoneBaseMapProps {
-  pmtilesUrl: string;
-  boundaryGeojsonUrl?: string;
-  zones: AdminZone[];
-  hotspots: UnservedHotspot[];
-  selectedZoneId: string | null;
-  /**
-   * What the zone paint means: "colors" (default) is the per-zone boundary colour, "status" the
-   * lifecycle state, "demand" the live-order heat. The legend and the inspector always carry the
-   * status, so switching the paint never hides it.
-   */
-  overlay: "colors" | "status" | "demand" | "cash";
-  onSelect: (zoneId: string) => void;
-  /** The live MapLibre zoom level, so the console header describes what is actually drawn. */
-  onZoomChange?: (zoom: number) => void;
-  /**
-   * Draw each zone's individual H3 hexagon partition (default on). Off leaves only the merged
-   * outer zone borders.
-   */
-  hexGrid?: boolean;
-  /**
-   * Paint mode: the draft hex layer is visible and a pointer press (then hold + drag) adds or
-   * removes the H3 cell under the cursor from the draft boundary. The console turns it on for the
-   * Map Area tab at z10+ or when the operator flips the "Paint on map" toggle.
-   */
-  paintMode?: boolean;
-  /** Erase mode: a press removes the hovered cell instead of adding it. */
-  paintErase?: boolean;
-  /** H3 resolution painted (the selected zone's resolution, 7 or 8). */
-  paintResolution?: number;
-  /** The draft H3 cells added so far — emerald outline; the hovered neighbour is grey. */
-  draftCells?: string[];
-  /** One press (or one dragged-over cell): `add` true adds it to the draft, false removes it. */
-  onPaintCell?: (cell: string, add: boolean) => void;
-  /**
-   * Basemap chosen by the console: "dark" (default navy vector), "street" (light vector) or
-   * "satellite" (Esri World Imagery raster). Swapped in place — the map style is never rebuilt.
-   */
-  basemap?: BasemapMode;
 }
 
 export function ZoneBaseMap({
@@ -461,8 +200,14 @@ export function ZoneBaseMap({
   const [message, setMessage] = useState<string>("");
   const [boundaryWarning, setBoundaryWarning] = useState<string | null>(null);
   const [hover, setHover] = useState<HoverInfo | null>(null);
+  // Pre-flight WebGL2 check before importing MapLibre GL. When the browser has no WebGL2 (or
+  // MapLibre throws "WebGL2 is required"), the Leaflet 2D fallback renders instead of the dead
+  // "Base map unavailable" wall.
+  const [webglAvailable] = useState(isWebGL2Supported);
+  const [webglFallback, setWebglFallback] = useState(false);
 
   useEffect(() => {
+    if (!webglAvailable || webglFallback) return;
     let cancelled = false;
     let map: MaplibreMap | null = null;
     let releaseDrag: (() => void) | null = null;
@@ -751,21 +496,10 @@ export function ZoneBaseMap({
           const z = current.getZoom();
           const dark = basemapRef.current !== "street";
           const painting = paintModeRef.current;
-          const showState = !painting && z < STATE_LABEL_MAX_ZOOM;
-          const showDistrict = !painting && z >= STATE_LABEL_MAX_ZOOM && z < DISTRICT_LABEL_MAX_ZOOM;
-          const showZone = !painting && z >= DISTRICT_LABEL_MAX_ZOOM;
           for (const label of labelsRef.current) {
-            const show =
-              label.kind === "state"
-                ? showState
-                : label.kind === "district"
-                  ? showDistrict
-                  : showZone;
+            const show = labelVisible(label.kind, z, painting);
             label.el.style.display = show ? "block" : "none";
-            label.el.style.color = dark ? "#e2e8f0" : "#0f172a";
-            label.el.style.textShadow = dark
-              ? "0 1px 3px rgba(2, 6, 23, 0.95), 0 0 1px rgba(2, 6, 23, 0.95)"
-              : "0 1px 2px rgba(255, 255, 255, 0.95), 0 0 1px rgba(255, 255, 255, 0.95)";
+            styleLabelElement(label.el, dark);
           }
         };
         syncLabelsRef.current = syncLabels;
@@ -1133,6 +867,13 @@ export function ZoneBaseMap({
 
         instance.on("error", (e) => {
           const detail = e.error?.message?.toLowerCase() ?? "";
+          // MapLibre GL refuses to start without WebGL2 — hand the console to the Leaflet 2D
+          // fallback instead of the dead "Base map unavailable" wall.
+          if (/webgl2/.test(detail)) {
+            fatalError = true;
+            if (!cancelled) setWebglFallback(true);
+            return;
+          }
           // A failed satellite raster tile leaves the vector basemap readable; a failed vector
           // sprite/glyph lookup is cosmetic; a failed pmtiles tile or range read is fatal.
           const satelliteTile = /arcgisonline|world_imagery/.test(detail);
@@ -1152,8 +893,15 @@ export function ZoneBaseMap({
         });
       } catch (err) {
         if (cancelled) return;
+        const detail = err instanceof Error ? err.message : "Base map failed to load";
+        if (/webgl2/i.test(detail)) {
+          // MapLibre GL needs WebGL2: let the Leaflet 2D fallback take over seamlessly.
+          setWebglFallback(true);
+          console.warn("Zone base map requires WebGL2 — using the Leaflet 2D fallback:", err);
+          return;
+        }
         setStatus("error");
-        setMessage(err instanceof Error ? err.message : "Base map failed to load");
+        setMessage(detail);
         console.warn("Zone base map unavailable, falling back to grid:", err);
       }
     })();
@@ -1174,7 +922,7 @@ export function ZoneBaseMap({
     };
     // Map instance is created per archive URL; zone data flows through the source effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pmtilesUrl, boundaryGeojsonUrl]);
+  }, [pmtilesUrl, boundaryGeojsonUrl, webglAvailable, webglFallback]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1192,8 +940,8 @@ export function ZoneBaseMap({
     if (source) source.setData(hotspotFeatureCollection(hotspots));
   }, [hotspots, status]);
 
-  // State and district name labels as DOM markers anchored on each group's centroid: no glyph
-  // PBFs are needed, and `pointer-events: none` lets clicks fall through to the zones below.
+  // State, district and zone name labels as DOM markers anchored on each group's centroid: no
+  // glyph PBFs are needed, and `pointer-events: none` lets clicks fall through to the zones.
   useEffect(() => {
     const map = mapRef.current;
     const maplibre = maplibreRef.current;
@@ -1202,68 +950,14 @@ export function ZoneBaseMap({
     for (const label of labelsRef.current) label.marker.remove();
     labelsRef.current = [];
 
-    type Group = { text: string; lat: number; lng: number; count: number };
-    const states = new Map<string, Group>();
-    const districts = new Map<string, Group>();
-    const zoneLabels = new Map<string, Group>();
-    const add = (groups: Map<string, Group>, key: string, text: string, lat: number, lng: number) => {
-      if (!key || !text) return;
-      const current = groups.get(key);
-      if (current) {
-        current.lat += lat;
-        current.lng += lng;
-        current.count += 1;
-      } else {
-        groups.set(key, { text, lat, lng, count: 1 });
-      }
-    };
-    for (const zone of zones) {
-      const point = zoneLabelPoint(zone);
-      if (!point) continue;
-      const [lat, lng] = point;
-      add(states, zone.stateCode || zone.stateName, zone.stateName || zone.stateCode, lat, lng);
-      add(
-        districts,
-        `${zone.stateCode}|${zone.districtCode}`,
-        zone.districtName || zone.districtCode,
-        lat,
-        lng,
-      );
-      add(zoneLabels, zone.zoneId, zone.zoneName || zone.zoneCode, lat, lng);
-    }
-
-    const makeLabel = (kind: "state" | "district" | "zone", text: string): HTMLDivElement => {
-      const el = document.createElement("div");
-      el.textContent = text;
-      el.style.pointerEvents = "none";
-      el.style.userSelect = "none";
-      el.style.whiteSpace = "nowrap";
-      el.style.fontFamily = "inherit";
-      el.style.zIndex = kind === "state" ? "1" : kind === "district" ? "2" : "3";
-      if (kind === "state") {
-        el.style.fontSize = "11px";
-        el.style.fontWeight = "700";
-        el.style.letterSpacing = "0.14em";
-        el.style.textTransform = "uppercase";
-      } else if (kind === "district") {
-        el.style.fontSize = "10px";
-        el.style.fontWeight = "600";
-        el.style.letterSpacing = "0.02em";
-      } else {
-        el.style.fontSize = "10px";
-        el.style.fontWeight = "600";
-        el.style.letterSpacing = "0.01em";
-      }
-      return el;
-    };
-
+    const { states, districts, zoneLabels } = collectLabelGroups(zones);
     for (const [groups, kind] of [
       [states, "state"],
       [districts, "district"],
       [zoneLabels, "zone"],
     ] as const) {
       for (const group of groups.values()) {
-        const el = makeLabel(kind, group.text);
+        const el = makeLabelElement(kind, group.text);
         const marker = new maplibre.Marker({ element: el, anchor: "center" })
           .setLngLat([group.lng / group.count, group.lat / group.count])
           .addTo(map);
@@ -1305,6 +999,30 @@ export function ZoneBaseMap({
     if (status !== "ready") return;
     syncPaintRef.current();
   }, [paintMode, paintErase, draftCells, paintResolution, status]);
+
+  // No WebGL2 (or MapLibre refused to start): render the Leaflet 2D fallback with the exact
+  // same props, so the console stays fully usable instead of the dead "WebGL2 is required" wall.
+  if (webglFallback || !webglAvailable) {
+    return (
+      <ZoneLeafletFallback
+        pmtilesUrl={pmtilesUrl}
+        boundaryGeojsonUrl={boundaryGeojsonUrl}
+        zones={zones}
+        hotspots={hotspots}
+        selectedZoneId={selectedZoneId}
+        overlay={overlay}
+        onSelect={onSelect}
+        {...(onZoomChange ? { onZoomChange } : {})}
+        hexGrid={hexGrid}
+        paintMode={paintMode}
+        paintErase={paintErase}
+        paintResolution={paintResolution}
+        {...(draftCells !== undefined ? { draftCells } : {})}
+        {...(onPaintCell ? { onPaintCell } : {})}
+        basemap={basemap}
+      />
+    );
+  }
 
   return (
     <div className="relative h-[520px] w-full">
