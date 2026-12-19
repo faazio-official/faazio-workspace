@@ -36,8 +36,8 @@ func seedHardeningOrder(t *testing.T, pool *pgxpool.Pool, orderID, storeID strin
 		_, _ = pool.Exec(context.Background(), `delete from sellers.sellers where seller_id=$1`, sellerID)
 	})
 	if _, err := pool.Exec(context.Background(), `
-		insert into directory.stores (id, app, name, seller_id, state_code, latitude, longitude, address)
-		values ($1,'MART','Sweep Store',$2,'KA',12.9716,77.5946,'1 Counter St')
+		insert into directory.stores (id, app, name, seller_id, state_code, approval_status, latitude, longitude, address)
+		values ($1,'MART','Sweep Store',$2,'KA','ACTIVE',12.9716,77.5946,'1 Counter St')
 		on conflict (id) do nothing`, storeID, sellerID); err != nil {
 		t.Fatalf("fatal error seeding the retry-sweeper store %s: %v", storeID, err)
 	}
