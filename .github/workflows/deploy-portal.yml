@@ -51,6 +51,9 @@ jobs:
     steps:
       - name: Scope — did the verified commit touch the portal?
         id: scope
+        # Runs before actions/checkout, so the job's default working-directory
+        # (client/web/platform) does not exist yet; scope reads the repo at the workspace root.
+        working-directory: ${{ github.workspace }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
