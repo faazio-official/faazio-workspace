@@ -640,7 +640,8 @@ Full triage table + commands: `docs/RUNBOOKS/PORTAL_AUTH.md` §0.
 - **`not_configured` (A)** → the deployed build has no valid `NEXT_PUBLIC_GATEWAY_URL`. It is inlined at
   `next build`: set the GitHub Actions repository variable (`vars.NEXT_PUBLIC_GATEWAY_URL`) to the
   bare gateway origin (e.g. `https://api.faazio.com`, with no `/api` or `/v1` path, credentials,
-  query or fragment) and **redeploy** (push to `main` or `gh workflow run deploy-portal.yml`). Locally,
+  query or fragment) and **redeploy** (merge to `main` — `Verify` then deploys the portal — or
+  `gh workflow run deploy-portal.yml`). Locally,
   copy `.env.example` → `.env.local`. `scripts/check-env.mjs` (`predev`/`prebuild`) warns/fails on this.
 - **Product creation returns 404** → open the failed request's response body and `X-Request-Id`. A
   JSON `code: "not_found"` with `store not found or not owned` means the chosen store is offline,

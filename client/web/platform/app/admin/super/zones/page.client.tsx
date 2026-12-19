@@ -28,6 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDateTime, formatINR, formatNumber } from "@/lib/format";
 import { useDistricts } from "@/lib/api/hooks";
+import { listAdminDistricts, toggleDistrict } from "@/lib/api";
 import { districtName } from "@/lib/api/reference";
 import { ApiError } from "@/lib/api/http";
 import {
@@ -80,6 +81,20 @@ const STATUS_TONE: Record<string, string> = {
 
 const ZONE_TYPES = ["ALL", "Food", "Mart", "Pharmacy"] as const;
 type ZoneType = (typeof ZONE_TYPES)[number];
+
+const BASEMAP_KEY = "faazio.zones.basemap";
+
+/** Basemap chosen last time (localStorage), default dark navy vector. */
+function initialBasemap(): BasemapMode {
+  if (typeof window === "undefined") return "dark";
+  try {
+    const saved = window.localStorage.getItem(BASEMAP_KEY);
+    if (saved === "street" || saved === "satellite") return saved;
+  } catch {
+    /* storage unavailable — dark default */
+  }
+  return "dark";
+}
 
 function errorText(err: unknown): string {
   if (err instanceof ApiError) {
@@ -136,8 +151,14 @@ export default function ZonesPage() {
   const [paintErase, setPaintErase] = useState(false);
   const [hexGrid, setHexGrid] = useState(true);
   // Basemap under the zone overlays: default dark navy vector, light street vector, or Esri
-  // satellite raster tiles. Swapped in place on the live map, never a style rebuild.
-  const [basemap, setBasemap] = useState<BasemapMode>("dark");
+  // satellite raster tiles. Swapped in place on the live map, never a style rebuild, and the
+  // operator's last choice is remembered in localStorage.
+  const [basemap, setBasemap] = useState<BasemapMode>(initialBasemap);
+  // Manual geometry tools (New Zone, paint, paste, split, merge) live behind this toggle so the
+  // day-to-day console is just the map + Active / Inactive switches.
+  const [advancedEdit, setAdvancedEdit] = useState(false);
+  // District is_active from GET /admin/districts, so the District header switch knows the state.
+  const [districtActive, setDistrictActive] = useState<Record<string, boolean>>({});
   const [pasteOpen, setPasteOpen] = useState(false);
   const [zoom, setZoom] = useState(10);
   const [draftAreaKm2, setDraftAreaKm2] = useState<number | null>(null);
@@ -162,6 +183,14 @@ export default function ZonesPage() {
     const id = setInterval(() => setNow(Date.now()), 15000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(BASEMAP_KEY, basemap);
+    } catch {
+      /* storage unavailable — the choice just isn't remembered */
+    }
+  }, [basemap]);
 
   const stateCodes = useMemo(
     () => Array.from(new Set(districts.map((d) => d.stateCode))).sort(),
@@ -193,6 +222,12 @@ export default function ZonesPage() {
       setZones(res.zones ?? []);
       const spots = await listUnservedHotspots().catch(() => []);
       setHotspots(spots);
+      // The District header switch reads is_active from GET /admin/districts; a non-superadmin
+      // grant that cannot read it just leaves the switch showing the district as active.
+      const rows = await listAdminDistricts().catch(() => []);
+      setDistrictActive(
+        Object.fromEntries(rows.map((row) => [row.districtCode, row.isActive] as const)),
+      );
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -321,8 +356,8 @@ export default function ZonesPage() {
 
   const liveZoom = Math.round(zoom);
   // Painting is on for the Map Area tab once the map shows resolution-7 hexes (z10+) or the
-  // operator flips the Paint on map toggle.
-  const paintActive = tab === "area" && (paintOn || liveZoom >= 10);
+  // operator flips the Paint on map toggle — and only in the manual Advanced edit mode.
+  const paintActive = tab === "area" && advancedEdit && (paintOn || liveZoom >= 10);
 
   useEffect(() => {
     let cancelled = false;
@@ -386,6 +421,24 @@ export default function ZonesPage() {
       try {
         await action();
         toast.success(ok);
+        await load();
+      } catch (err) {
+        toast.error(errorText(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [load],
+  );
+
+  // Inline Active / Inactive switch on a District header: toggling the district off pauses every
+  // LIVE / SOFT_LAUNCH zone inside it (PATCH /admin/districts/{code}/toggle cascades server-side).
+  const setDistrictActiveState = useCallback(
+    async (code: string, active: boolean) => {
+      setBusy(true);
+      try {
+        await toggleDistrict(code, active);
+        toast.success(active ? `${code} district active` : `${code} district paused`);
         await load();
       } catch (err) {
         toast.error(errorText(err));
@@ -469,7 +522,7 @@ export default function ZonesPage() {
         title="Zones"
         description="District → many Zones. Paint H3 cells, split or merge zones and watch live demand."
         actions={
-          view === "zones" ? (
+          view === "zones" && advancedEdit ? (
             <Button size="sm" onClick={() => setCreateOpen((v) => !v)}>
               <Plus className="mr-1.5 size-3.5" /> New Zone
             </Button>
@@ -551,11 +604,17 @@ export default function ZonesPage() {
           placeholder="District · Zone · Pincode · Area code"
           className="ml-auto h-[36px] w-64"
         />
+        <FilterChip
+          label="Advanced edit"
+          active={advancedEdit}
+          onClick={() => setAdvancedEdit((v) => !v)}
+        />
         <Button
           size="sm"
           variant="outline"
           disabled={busy}
           onClick={() => void autoGenerateAll()}
+          className={advancedEdit ? "" : "hidden"}
         >
           <Layers className="mr-1.5 size-3.5" /> Auto-generate H3 zones
         </Button>
@@ -1194,6 +1253,8 @@ export default function ZonesPage() {
                     (Shift + drag pans). Neighbouring zones stay faintly outlined so borders snap
                     tight. You can also paste cell IDs.
                   </p>
+                  {advancedEdit ? (
+                    <>
                   <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
                     <span className="text-[12px]">Paint on map</span>
                     <Switch
@@ -1358,6 +1419,13 @@ export default function ZonesPage() {
                       Merge into neighbor
                     </Button>
                   </div>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      Turn on Advanced edit to paint, paste, split or merge zone hexes. The
+                      predefined India zones already cover every active district.
+                    </p>
+                  )}
                 </TabsContent>
 
                 <TabsContent value="health" className="mt-3 space-y-3">
@@ -1544,7 +1612,7 @@ export default function ZonesPage() {
                     <span className="num text-[11px] text-muted-foreground">
                       {formatNumber(totalCells)} hexes
                     </span>
-                    {totalCells === 0 ? (
+                    {advancedEdit && totalCells === 0 ? (
                       <Button
                         size="sm"
                         variant="outline"
@@ -1558,19 +1626,31 @@ export default function ZonesPage() {
                         <Layers className="mr-1 size-3" /> Auto-fill hexes
                       </Button>
                     ) : null}
-                    <Button
-                      size="sm"
-                      variant="outline"
+                    <Switch
+                      checked={districtActive[group.districtCode] ?? true}
+                      disabled={busy}
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setNewDistrict(group.districtCode);
-                        setNewCode("");
-                        setCreateOpen(true);
                       }}
-                    >
-                      <Plus className="mr-1 size-3" /> Add Zone
-                    </Button>
+                      onCheckedChange={(v) => void setDistrictActiveState(group.districtCode, v)}
+                      aria-label={`Toggle ${group.districtName} active`}
+                    />
+                    {advancedEdit ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setNewDistrict(group.districtCode);
+                          setNewCode("");
+                          setCreateOpen(true);
+                        }}
+                      >
+                        <Plus className="mr-1 size-3" /> Add Zone
+                      </Button>
+                    ) : null}
                   </summary>
                   <div className="divide-y divide-border border-t border-border">
                     {group.zones.map((zone) => {

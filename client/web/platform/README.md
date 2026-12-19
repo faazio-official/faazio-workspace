@@ -57,14 +57,14 @@ means the refresh cookie is browser-session-only (shared PC).
 ## Deployment
 
 The portal ships to **Cloudflare Workers** (worker `faazio-portal`) through
-`@opennextjs/cloudflare`. GitHub Actions runs the build and deploy on every
-push to `main` that touches `client/web/platform/**`
-(`.github/workflows/deploy-portal.yml`), so no local deploy is needed. Runtime
-secrets (`SMTP_*`, `OTP_EMAIL_SECRET`, `PORTAL_PUBLIC_URL`) live on the Worker
-(`npx wrangler secret put <NAME>`); `NEXT_PUBLIC_*` build variables and the
-Cloudflare credentials are GitHub repository variables/secrets. Full setup and
-rollback: `docs/RUNBOOKS/RELEASE.md` → "Web (Partner Portal) — Cloudflare
-Workers".
+`@opennextjs/cloudflare`. GitHub Actions ships **only the build that passed `Verify` on
+`main`** (`.github/workflows/deploy-portal.yml` is triggered by `Verify` completing on `main` and
+skips unless that commit touched `client/web/platform/**`); it runs the build
+(`npm run build:worker`) and uploads that build output with `npm run deploy:worker`, so no local
+deploy is needed and Cloudflare never builds. Runtime secrets (`SMTP_*`, `OTP_EMAIL_SECRET`,
+`PORTAL_PUBLIC_URL`) live on the Worker (`npx wrangler secret put <NAME>`); `NEXT_PUBLIC_*` build
+variables and the Cloudflare credentials are GitHub repository variables/secrets. Full setup and
+rollback: `docs/RUNBOOKS/RELEASE.md` → "Web (Partner Portal) — Cloudflare Workers".
 
 ## Development
 

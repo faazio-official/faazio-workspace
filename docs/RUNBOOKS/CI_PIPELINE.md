@@ -35,11 +35,16 @@ The GitHub Actions workflows that build, verify and release — plus one Codemag
   Runs on **every branch push**, every pull request
   and on manual dispatch, so a shell-less agent (no terminal) pushes a `feat/*` or `fix/*` branch and
   reads the run instead of running it — see root `AGENTS.md` → "Shell-Less / Mobile Agent Protocol".
-- [`.github/workflows/deploy-portal.yml`](../../.github/workflows/deploy-portal.yml) — builds and
-  deploys the Next.js Partner Portal to Cloudflare Workers (`faazio-portal`) with
-  `@opennextjs/cloudflare` on every push to `main` touching `client/web/platform/**`, plus manual
-  `workflow_dispatch`. Needs `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` secrets and the
-  `NEXT_PUBLIC_*` repository variables listed in `docs/RUNBOOKS/RELEASE.md` → "Portal env vars".
+- [`.github/workflows/deploy-portal.yml`](../../.github/workflows/deploy-portal.yml) — ships the
+  Next.js Partner Portal to Cloudflare Workers (`faazio-portal`). It runs **after `Verify` completes
+  on `main`** (`workflow_run`, conclusion `success`) or on manual `workflow_dispatch`, so only a
+  verified build goes live. GitHub Actions does the build (`npm run build:worker` =
+  `opennextjs-cloudflare build`, Cloudflare never builds) and `npm run deploy:worker`
+  (`opennextjs-cloudflare deploy -- --keep-vars`) uploads that build output (`.open-next`) to the
+  Worker. The path scope is kept: a verified `main` commit that does not touch
+  `client/web/platform/**` skips the deploy. Needs `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN`
+  secrets and the `NEXT_PUBLIC_*` repository variables listed in `docs/RUNBOOKS/RELEASE.md` →
+  "Portal env vars".
 - [`codemagic.yaml`](../../codemagic.yaml) (repo root) — signed release `.ipa` for the **customer
   app** on Codemagic (macOS M2, Xcode 27) → TestFlight. Started manually from the Codemagic UI;
   the delivery/seller partner apps are Android/Play releases, not iOS (see "🍎 iOS release" below).
@@ -162,7 +167,8 @@ variables: `gh variable set NEXT_PUBLIC_GATEWAY_URL --body "https://api.faazio.c
 optional `NEXT_PUBLIC_*` listed in `docs/RUNBOOKS/RELEASE.md` → "Portal env vars". Worker runtime
 secrets (`SMTP_*`, `OTP_EMAIL_SECRET`, `PORTAL_PUBLIC_URL`) are set with
 `npx wrangler secret put <NAME>` from `client/web/platform` (Cloudflare side, not `gh`). The workflow
-runs on push to `main` touching `client/web/platform/**` and on `gh workflow run deploy-portal.yml`.
+runs when `Verify` finishes successfully on `main` (and skips unless that commit touched
+`client/web/platform/**`), or on `gh workflow run deploy-portal.yml`.
 
 ### Env files (mobile)
 

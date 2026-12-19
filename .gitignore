@@ -21,6 +21,10 @@ AuthKey_*.p8
 *.apk
 *.aab
 
+# One-time India district boundary GeoJSON for cmd/seed-india-h3-zones (never commit the raw
+# open-data download; the resulting delivery.zone_h3_cells rows are the seed).
+server/gateway/.seed/
+
 # Perch local tooling
 .perch/
 
