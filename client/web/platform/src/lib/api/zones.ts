@@ -170,11 +170,21 @@ export interface ZoneAutoGenerateResult {
   resolution: number;
 }
 
+/** One district the one-click fill could not complete (no centroid, a DB error or a timeout). */
+export interface ZoneAutoGenerateFailure {
+  districtCode: string;
+  reason: string;
+}
+
 /** The one-click fill across every active district that still owns a zero-cell zone. */
 export interface ZoneAutoGenerateAllResult {
   districtsProcessed: number;
   totalCellsCreated: number;
   skippedConflicts: number;
+  /** How many districts failed; the same districts are listed in `failedDistricts`. */
+  failedCount: number;
+  /** The districts that still need a manual polygon, each with why it failed. */
+  failedDistricts: ZoneAutoGenerateFailure[];
 }
 
 /**
