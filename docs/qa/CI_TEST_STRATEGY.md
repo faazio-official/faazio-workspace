@@ -18,13 +18,14 @@ Postgres running every migration then the seed, Valkey, Mongo and the real gatew
 it. `vars.E2E_GATEWAY_URL` still overrides the stack with a staging gateway; only when neither
 exists does the probe report itself as a skip.
 
-## Level 2 — nightly (`.github/workflows/qa.yml`, new)
+## Level 2 — nightly and agent-branch pushes (`.github/workflows/qa.yml`)
 
-`schedule` (20:30 IST) runs the `backend-race` job: throwaway pgvector Postgres + Valkey,
-migrations, `make verify-db`, seed, then `make test-backend-race`
-(`go test -race -count=1` over `internal/checkout`, `internal/delivery`, `internal/cartstock`,
-`internal/rewards`, `internal/tax`). This is where duplicate-row and race defects surface; a plain
-`go test` does not run the race detector.
+`schedule` (20:30 IST) and every push to an agent branch (`ai/**`, `feat/**`, `fix/**`) run the
+`backend-race` job: throwaway pgvector Postgres + Valkey, migrations, `make verify-db`, seed, then
+`make test-backend-race` (`go test -race -count=1` over `internal/checkout`, `internal/delivery`,
+`internal/cartstock`, `internal/rewards`, `internal/tax`). This is where duplicate-row and race
+defects surface; a plain `go test` does not run the race detector. The same push already runs the
+full Verify gate, so every suite executes on an agent branch.
 
 Not yet automated (Level 2 gaps, see [KNOWN_TEST_LIMITATIONS.md](KNOWN_TEST_LIMITATIONS.md)):
 customer and rider mobile E2E, seller portal E2E, cross-application simulations, visual
@@ -32,8 +33,10 @@ regression, the authorization matrix, the configuration matrix.
 
 ## Level 3 — manual dispatch (`.github/workflows/qa.yml`, new)
 
-`workflow_dispatch` with a `suite` choice: `backend-race`, `e2e-dispatch` (landing page only, no
-gateway URL set so the probe reports a skip) or `full`.
+`workflow_dispatch` with a `suite` choice: `backend-race`, `e2e-dispatch` (runs `make verify-e2e`
+as it is: the landing-page spec plus the envelope probe on the throwaway compose stack) or `full`.
+Pushes to an agent branch already run both `backend-race` and the full Verify gate, so a manual
+dispatch is only needed for a re-run.
 
 ## Rules
 

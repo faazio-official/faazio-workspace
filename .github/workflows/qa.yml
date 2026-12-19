@@ -1,6 +1,6 @@
 name: QA
 
-# Level 2 / Level 3 of docs/qa/CI_TEST_STRATEGY.md: the nightly race gate and the manually
+# Level 2 / Level 3 of docs/qa/CI_TEST_STRATEGY.md: the race gate and the manually
 # dispatched workflow runs. Every check is a Makefile target (`test-backend-race`, `verify`,
 # `verify-e2e`), so this file stays a thin wrapper like verify.yml and never holds a command of
 # its own. The stack is a throwaway Postgres (pgvector) + Valkey service pair, never production:
@@ -9,6 +9,13 @@ on:
   schedule:
     # 20:30 IST every night, after the merge window.
     - cron: "0 15 * * *"
+  # Agent branches already get the full Verify gate on push; the race detector runs on the same
+  # push so no suite is left waiting for the nightly.
+  push:
+    branches:
+      - "ai/**"
+      - "feat/**"
+      - "fix/**"
   workflow_dispatch:
     inputs:
       suite:
@@ -29,8 +36,8 @@ concurrency:
 
 jobs:
   backend-race:
-    name: backend race/retry gate (nightly)
-    if: github.event_name == 'schedule' || inputs.suite == 'backend-race' || inputs.suite == 'full'
+    name: backend race/retry gate
+    if: github.event_name == 'push' || github.event_name == 'schedule' || inputs.suite == 'backend-race' || inputs.suite == 'full'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -97,7 +104,8 @@ jobs:
       - name: Install (landing page)
         run: bun install --frozen-lockfile
         working-directory: client/web/landingpage
-      # A manual dispatch runs the landing-page specs only: no gateway URL is set, so the
-      # gateway-backed envelope probe reports itself as a skip (never a pass) in the log.
+      # A manual dispatch runs `make verify-e2e` as it is: the landing-page spec always runs and
+      # the gateway-backed envelope probe runs on the throwaway docker compose stack the script
+      # starts (a skip is still reported as a skip when docker is unavailable — never a pass).
       - name: E2E gate (make verify-e2e)
         run: make verify-e2e
