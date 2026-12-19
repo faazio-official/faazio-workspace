@@ -25,10 +25,20 @@ const packedRetryAfter = 60 * time.Second
 // column (UPI / COD_CASH / COD_UPI) and fulfillment is the enum value.
 func seedHardeningOrder(t *testing.T, pool *pgxpool.Pool, orderID, storeID string, statusDate time.Time, paymentStatus, paymentMode, fulfillment string) {
 	t.Helper()
+	sellerID := "sel-" + storeID
 	if _, err := pool.Exec(context.Background(), `
-		insert into directory.stores (id, app, name, state_code, latitude, longitude, address)
-		values ($1,'MART','Sweep Store','KA',12.9716,77.5946,'1 Counter St')
-		on conflict (id) do nothing`, storeID); err != nil {
+		insert into sellers.sellers (seller_id, owner_name, state_code)
+		values ($1,'Sweep Seller','KA')
+		on conflict (seller_id) do nothing`, sellerID); err != nil {
+		t.Fatalf("fatal error seeding the retry-sweeper seller %s: %v", sellerID, err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from sellers.sellers where seller_id=$1`, sellerID)
+	})
+	if _, err := pool.Exec(context.Background(), `
+		insert into directory.stores (id, app, name, seller_id, state_code, latitude, longitude, address)
+		values ($1,'MART','Sweep Store',$2,'KA',12.9716,77.5946,'1 Counter St')
+		on conflict (id) do nothing`, storeID, sellerID); err != nil {
 		t.Fatalf("fatal error seeding the retry-sweeper store %s: %v", storeID, err)
 	}
 	t.Cleanup(func() {
