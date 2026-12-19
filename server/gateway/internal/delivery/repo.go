@@ -1067,6 +1067,10 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 	// DROP is DELIVERED. PaymentStatus mirrors checkout.payments.status (freed text) so the rider
 	// app can render PENDING/PAID/FAILED; it is snapshotted to 'PAID' when the order has no ledger
 	// row (confirmed/COD/coins orders).
+	//
+	// payment_method is NOT NULL DEFAULT '' (0077), so an order with no non-COINS payment row
+	// (coins-paid, or a payment recorded after dispatch) must land '' — a nullif there raised a
+	// not-null violation and lost the dispatch outright.
 	method, payStatus, err := r.CheckoutPaymentMethod(ctx, o.CustomerOrderID)
 	if err != nil {
 		return Order{}, err
@@ -1119,7 +1123,7 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 		   fare_override_reason, assigned_at, accepted_at, expires_at,
 		   payment_method, payment_status, payment_required, split_id, tip_paisa, zone_id)
 		values ($1,$2,$3,$4,$20,$5,$6,$7,$8,$9,nullif($10,''),$11::delivery_payout_mode,
-		        $12,$13,$14,nullif($15,''),now(),$21,$16,nullif($17,''),coalesce(nullif($18,''),'PAID'),$19,
+		        $12,$13,$14,nullif($15,''),now(),$21,$16,coalesce(nullif($17,''),''),coalesce(nullif($18,''),'PAID'),$19,
 		        nullif($22,''),$23,nullif($24,''))`,
 		o.OrderID, o.CustomerOrderID, o.StoreID, o.RiderID, o.RouteSequence,
 		o.TotalDistanceMeters, o.EstimatedDurationSecs, o.PayoutAmountPaisa, o.RequireOTP,
