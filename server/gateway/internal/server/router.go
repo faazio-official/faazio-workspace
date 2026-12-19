@@ -190,10 +190,7 @@ func NewRouter(d Deps) http.Handler {
 			HMSRole:              d.Config.HMSRole,
 			HMSEndpoint:          d.Config.HMSEndpoint,
 			RingingAckSeconds:    d.Config.HMSRingingAckSeconds,
-		}).WithPushNudger(d.PushNudger).
-		// Offer TTL (0255): DELIVERY_OFFER_TTL_SECONDS (default 30 s) is the window every
-		// offer path uses — expires_at, the re-offer window and the push acceptSeconds.
-		WithOfferTTL(d.Config.DeliveryOfferTTLSeconds)
+		}).WithPushNudger(d.PushNudger)
 	// The expiry/offer/call sweeper and the packed-order retry sweeper are started after
 	// checkout wires its retrier below, so the worker never reads a half-wired handler.
 
@@ -291,7 +288,14 @@ func NewRouter(d Deps) http.Handler {
 	checkoutHandler := checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).
 		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithDeliveryCanceller(deliveryHandler).
-		WithSellerDeletionDrainer(sellersRepo).WithDispatchAlerts(alertsRepo).Register(r)
+		WithSellerDeletionDrainer(sellersRepo).WithDispatchAlerts(alertsRepo)
+	// 0255: the delivery retry sweeper re-runs the order-ready auto-dispatch through this
+	// handler, wired before the sweeper starts so the worker never reads a nil retrier.
+	deliveryHandler.WithAutoDispatchRetrier(checkoutHandler)
+	checkoutHandler.Register(r)
+	if d.WorkersCtx != nil && d.Pool != nil {
+		go deliveryHandler.RunExpiry(d.WorkersCtx)
+	}
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
 	// SDUI control plane (0148): versioned, district-targeted screen layouts + R2 upload signing.

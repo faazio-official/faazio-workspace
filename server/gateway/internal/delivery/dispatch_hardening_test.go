@@ -291,13 +291,13 @@ func TestOfferWindowDefaultsAndBounds(t *testing.T) {
 	if got := (&Handler{}).offerWindow(); got != DefaultOfferTTL {
 		t.Fatalf("zero-value offer window = %s, want %s", got, DefaultOfferTTL)
 	}
-	if got := h.WithOfferTTL(45).offerWindow(); got != 45*time.Second {
+	if got := h.WithOfferTTL(45 * time.Second).offerWindow(); got != 45*time.Second {
 		t.Fatalf("configured offer window = %s, want 45s", got)
 	}
-	if got := h.WithOfferTTL(5).offerWindow(); got != DefaultOfferTTL {
-		t.Fatalf("out-of-bounds offer window = %s, want the default %s", got, DefaultOfferTTL)
+	if got := h.WithOfferTTL(5 * time.Second).offerWindow(); got != 15*time.Second {
+		t.Fatalf("short offer window = %s, want the 15s floor", got)
 	}
-	if got := h.WithOfferTTL(600).offerWindow(); got != DefaultOfferTTL {
-		t.Fatalf("out-of-bounds offer window = %s, want the default %s", got, DefaultOfferTTL)
+	if got := h.WithOfferTTL(10 * time.Minute).offerWindow(); got != 120*time.Second {
+		t.Fatalf("long offer window = %s, want the 120s ceiling", got)
 	}
 }

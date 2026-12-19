@@ -32,9 +32,6 @@ type Handler struct {
 	matrix              RoadMatrix
 	orders              contracts.OrderOwnership
 	maxDispatchAttempts int
-	// offerTTL is the rider offer accept window (DELIVERY_OFFER_TTL_SECONDS). Every offer written
-	// by dispatch, the reject→reassign fallback and an admin manual assign uses it.
-	offerTTL time.Duration
 	// calls holds the server-side telephony config (0104). Zero value disables calling (503).
 	calls CallConfig
 	// nudger wakes the push worker so a ring is delivered immediately, not on the next 30s tick.
@@ -49,37 +46,6 @@ type Handler struct {
 	// readyRetry re-runs checkout's order-ready dispatch for a PACKED order the retry sweeper
 	// picked back up (0255). nil disables the sweeper (the STALE_NO_RIDER bell still fires).
 	readyRetry contracts.DeliveryReadyRetry
-}
-
-// Offer TTL bounds (0153). The default is Swiggy/Zomato's 30 s window; the gateway clamps the
-// configured value to these bounds, so a misconfigured offer window can never be zero (an offer
-// nobody can accept) or so long a rider's job table stalls behind one offer.
-const (
-	DefaultOfferTTLSeconds = 30
-	MinOfferTTLSeconds     = 15
-	MaxOfferTTLSeconds     = 120
-	// DefaultOfferTTL is the offer window when DELIVERY_OFFER_TTL_SECONDS is unset.
-	DefaultOfferTTL = DefaultOfferTTLSeconds * time.Second
-)
-
-// WithOfferTTL sets the rider offer window in seconds (DELIVERY_OFFER_TTL_SECONDS). A value
-// outside MinOfferTTLSeconds..MaxOfferTTLSeconds falls back to DefaultOfferTTL, so a bad config
-// is the documented default rather than an invented window.
-func (h *Handler) WithOfferTTL(seconds int) *Handler {
-	if seconds < MinOfferTTLSeconds || seconds > MaxOfferTTLSeconds {
-		seconds = DefaultOfferTTLSeconds
-	}
-	h.offerTTL = time.Duration(seconds) * time.Second
-	return h
-}
-
-// offerWindow is the offer window every offer path uses: expires_at on the job, the re-offer
-// window after a rejection and the push payload's acceptSeconds.
-func (h *Handler) offerWindow() time.Duration {
-	if h.offerTTL < MinOfferTTLSeconds*time.Second || h.offerTTL > MaxOfferTTLSeconds*time.Second {
-		return DefaultOfferTTL
-	}
-	return h.offerTTL
 }
 
 // WithAutoDispatchRetrier attaches checkout's order-ready dispatch so the 30 s retry sweeper can
@@ -105,7 +71,6 @@ func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, notifie
 		maxDispatchAttempts: maxDispatchAttempts,
 		offerTTL:            DefaultOfferTTL,
 		geofenceMaxMeters:   DefaultGeofenceMaxMeters,
-		offerTTL:            DefaultOfferTTL,
 	}
 }
 
@@ -2059,9 +2024,10 @@ const (
 // RetryAwaitingDispatch re-offers PACKED orders that have no live delivery job. It is the durable
 // recovery path for a background auto-dispatch that failed (checkout raises STALE_AUTO_DISPATCH)
 // or ran before any rider was online. Orders whose store already exhausted the dispatch-attempt
-// cap are skipped; a successful dispatch simply creates the job and lets the normal offer flow run.
+// cap are skipped; each retry re-runs checkout's order-ready dispatch through the wired retrier,
+// so the retry takes the same payment gate, split and handover-OTP path as pack time.
 func (h *Handler) RetryAwaitingDispatch(ctx context.Context) (int, error) {
-	if h.repo == nil || h.matrix == nil {
+	if h.repo == nil || h.readyRetry == nil {
 		return 0, nil
 	}
 	orders, err := h.repo.AwaitingDispatch(ctx, 60*time.Second, 50)
@@ -2076,31 +2042,12 @@ func (h *Handler) RetryAwaitingDispatch(ctx context.Context) (int, error) {
 		if o.Attempts >= h.maxDispatchAttempts {
 			continue
 		}
-		storeLat, storeLng := o.StoreLat, o.StoreLng
-		dropLat, dropLng := o.DropLat, o.DropLng
-		_, _, assigned, err := h.dispatch(ctx, dispatchRequest{
-			CustomerOrderID: o.OrderID,
-			CustomerUserID:  o.UserID,
-			StoreID:         o.StoreID,
-			StoreLabel:      o.StoreName,
-			StoreAddress:    o.StoreAddress,
-			StoreLatitude:   &storeLat,
-			StoreLongitude:  &storeLng,
-			CustomerName:    o.CustomerName,
-			CustomerPhone:   o.CustomerPhone,
-			CustomerAddress: o.CustomerAddr,
-			DropLatitude:    &dropLat,
-			DropLongitude:   &dropLng,
-			RequireOTP:      strings.EqualFold(o.PaymentMethod, "COD") || strings.EqualFold(o.PaymentMethod, "UPI"),
-		}, o.StateCode)
-		if err != nil {
-			slog.Warn("delivery: retry awaiting dispatch failed",
+		if err := h.readyRetry.RetryOrderDispatch(ctx, o.OrderID); err != nil {
+			slog.Warn("delivery: awaiting-dispatch retry failed",
 				"customerOrderId", o.OrderID, "storeId", o.StoreID, "err", err)
 			continue
 		}
-		if assigned {
-			retried++
-		}
+		retried++
 	}
 	return retried, nil
 }
@@ -2116,15 +2063,6 @@ func (h *Handler) RunExpiry(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-retry.C:
-			// Self-healing auto-dispatch: a PACKED order with no rider is retried here instead
-			// of waiting for the Super Admin bell.
-			n, err := h.RetryAwaitingDispatch(ctx)
-			if err != nil {
-				slog.Warn("delivery: packed-order retry sweep failed", "err", err)
-			} else if n > 0 {
-				slog.Info("delivery: packed orders re-dispatched", "count", n)
-			}
 		case <-ticker.C:
 			n, err := h.ExpireOffers(ctx)
 			if err != nil {
