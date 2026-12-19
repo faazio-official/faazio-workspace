@@ -27,6 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDate } from "@/lib/format";
+import { OsmLeafletPinMap } from "@/components/maps/OsmLeafletPinMap";
 import { fetchPrivateDocumentUrl } from "@/lib/api";
 import { remoteConfigured } from "@/lib/config";
 import {
@@ -970,14 +971,12 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
                 {location.source}
               </p>
               {typeof location.latitude === "number" && typeof location.longitude === "number" ? (
-                <iframe
-                  title="Rider location map"
+                <OsmLeafletPinMap
+                  latitude={location.latitude}
+                  longitude={location.longitude}
+                  zoom={15}
+                  label="Rider location map"
                   className="h-64 w-full rounded-lg border border-border"
-                  src={`https://www.openstreetmap.org/export/embed.html?bbox=${
-                    location.longitude - 0.01
-                  },${location.latitude - 0.01},${location.longitude + 0.01},${
-                    location.latitude + 0.01
-                  }&layer=mapnik&marker=${location.latitude},${location.longitude}`}
                 />
               ) : null}
               {typeof location.latitude === "number" && typeof location.longitude === "number" ? (

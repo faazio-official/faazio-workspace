@@ -1,7 +1,6 @@
-// Shared geometry, palette and label helpers for the Super Admin zones map. Both renderers use
-// them: the primary MapLibre GL + R2 PMTiles map (ZoneBaseMap) and the Leaflet 2D fallback used
-// when the browser has no WebGL2 (ZoneLeafletFallback). Keeping one copy means a zone gets the
-// same colour, polygon and label band in both maps.
+// Shared geometry, palette and label helpers for the Super Admin zones map. ZoneBaseMap renders
+// them through the Leaflet 2D map (ZoneLeafletFallback), so a zone keeps one colour, polygon and
+// label band in every view.
 import polylabel from "polylabel";
 import type { AdminZone, UnservedHotspot } from "@/lib/api/zones";
 
@@ -46,7 +45,7 @@ export const CELL_AREA_KM2: Record<number, number> = { 7: 5.16, 8: 0.74 };
 /** Precision (degrees) for the pole-of-inaccessibility label anchor — about 11 m. */
 const POLE_PRECISION = 0.0001;
 
-/** Basemap chooser: the navy vector style, a light street variant, or Esri satellite tiles. */
+/** Basemap chooser: the navy Dark tiles, a light Street variant, or Esri satellite tiles. */
 export type BasemapMode = "dark" | "street" | "satellite";
 
 /** Esri World Imagery raster tiles (public, no key): the Satellite basemap's tile source. */
@@ -54,9 +53,10 @@ export const SATELLITE_TILE_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 
 /**
- * Per-basemap colours for the vector base layers. Dark is the console's original navy; Street
- * is a light palette over the same R2 PMTiles layers; Satellite hides the vector base layers
- * under the Esri raster (the zone overlays stay on top of it).
+ * Per-basemap colours kept for the console palette. Dark is the console's original navy and
+ * Street is its light variant; on the Leaflet map both are OpenStreetMap raster tiles, Dark
+ * through a filter on the tile pane (the zone overlays keep their own true colours), and
+ * Satellite is the Esri raster with the zone overlays on top of it.
  */
 export const BASEMAP_PALETTE: Record<
   "dark" | "street",
@@ -184,18 +184,18 @@ export function zoneLineColorFor(
 /** Only the hex geometry of h3-js is used here, so a load failure still leaves a readable map. */
 export type H3Module = typeof import("h3-js");
 
-/** A stored zone ring is [lat, lng]; MapLibre wants [lng, lat], closed. */
+/** A stored zone ring is [lat, lng]; the GeoJSON ring helpers emit [lng, lat], closed. */
 export function toMapRing(loop: [number, number][]): [number, number][] {
   const ring = loop.map(([lat, lng]) => [lng, lat] as [number, number]);
   if (ring.length > 0) ring.push(ring[0]!);
   return ring;
 }
 
-/** One H3 cell as a closed MapLibre ring, or [] when h3-js is unavailable or rejects the cell. */
+/** One H3 cell as a closed [lng, lat] ring, or [] when h3-js is unavailable or rejects it. */
 export function cellRing(h3: H3Module | null, cell: string): [number, number][] {
   if (!h3) return [];
   try {
-    // cellToBoundary is [lat, lng]; MapLibre wants [lng, lat] in a closed ring.
+    // cellToBoundary is [lat, lng]; the ring helpers want [lng, lat] in a closed ring.
     const ring = h3.cellToBoundary(cell).map(([lat, lng]) => [lng, lat] as [number, number]);
     if (ring.length > 0) ring.push(ring[0]!);
     return ring;
@@ -733,7 +733,8 @@ export function styleLabelElement(el: HTMLElement, dark: boolean): void {
 }
 
 export interface ZoneBaseMapProps {
-  pmtilesUrl: string;
+  /** Kept for the console's existing wiring: the Leaflet OpenStreetMap map needs no archive URL. */
+  pmtilesUrl?: string;
   boundaryGeojsonUrl?: string;
   zones: AdminZone[];
   hotspots: UnservedHotspot[];

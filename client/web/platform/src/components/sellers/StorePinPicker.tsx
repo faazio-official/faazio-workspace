@@ -5,11 +5,13 @@
 // a nicety.
 //
 // Keyless by design: the portal ships no Maps SDK and no API key, so this is the device geolocation
-// API plus manual entry, with an OpenStreetMap embed for confirmation (same pattern as
-// DeliveryReviewBoard). Coordinates are never invented — an unavailable/denied geolocation leaves the
-// field empty and the seller types the pair instead.
+// API plus manual entry, with a Leaflet 2D OpenStreetMap map for confirmation. (The
+// openstreetmap.org embed iframe now needs WebGL inside its own frame, so it is gone.) Coordinates
+// are never invented — an unavailable/denied geolocation leaves the field empty and the seller
+// types the pair instead.
 import { useState } from "react";
 import { Crosshair, MapPin, X } from "lucide-react";
+import { OsmLeafletPinMap } from "@/components/maps/OsmLeafletPinMap";
 import { Card, TextField } from "@/components/sellers/kit";
 
 export interface PinValue {
@@ -166,14 +168,14 @@ export function StorePinPicker({
 
       {hasPin ? (
         <>
-          <iframe
-            title="Shop location map"
+          <OsmLeafletPinMap
+            latitude={pin.latitude!}
+            longitude={pin.longitude!}
+            label="Shop location map"
             className="mt-2 h-48 w-full rounded-lg border border-border"
-            src={`https://www.openstreetmap.org/export/embed.html?bbox=${
-              pin.longitude! - 0.004
-            },${pin.latitude! - 0.004},${pin.longitude! + 0.004},${
-              pin.latitude! + 0.004
-            }&layer=mapnik&marker=${pin.latitude},${pin.longitude}`}
+            onChange={(lat, lng) =>
+              commit({ latitude: lat, longitude: lng }, String(lat), String(lng))
+            }
           />
           <div className="mt-2 flex items-center justify-between gap-2">
             <a

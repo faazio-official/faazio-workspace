@@ -1,21 +1,21 @@
 "use client";
-// Leaflet 2D fallback for the Super Admin zones console. Mounted by ZoneBaseMap only when the
-// browser has no WebGL2 (or MapLibre GL refuses to start), so operators never hit a dead
-// "WebGL2 is required" wall. It renders the same zone polygons, hex partition, hotspots and
-// progressive labels on keyless public raster tiles: OpenStreetMap (dark mode via a CSS
-// filter on the tile pane only, so zone overlays keep their true colours) and Esri World
-// Imagery for Satellite. Edit Area painting stays view-only here: the draft cells render as
-// outlines, with no press handlers.
+// The Super Admin zones console map: plain Leaflet 2D on keyless public raster tiles —
+// OpenStreetMap (dark mode via a CSS filter on the tile pane only, so zone overlays keep their
+// true colours) and Esri World Imagery for Satellite. ZoneBaseMap renders this unconditionally,
+// so no WebGL2 is ever needed, and Edit Area painting works natively here: a press (then hold +
+// drag) adds or removes the H3 cell under the cursor, exactly as the console asks.
 import { useEffect, useRef, useState } from "react";
 import type {
   LatLngExpression,
   LayerGroup,
+  LeafletMouseEvent,
   Map as LeafletMap,
   TileLayer,
 } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
   HEX_DRAFT,
+  HEX_HOVER,
   HEX_MIN_ZOOM,
   HOTSPOT_FILL,
   PAINT_MIN_ZOOM,
@@ -53,7 +53,7 @@ const DRAFT_PANE = "zonesDraftPane";
 const LABEL_PANE = "zonesLabelsPane";
 const DOT_PANE = "zonesDistrictDotsPane";
 
-/** Leaflet module namespace (loaded dynamically — never statically on the WebGL2 path). */
+/** Leaflet module namespace (loaded dynamically so Leaflet never runs during SSR). */
 type LeafletModule = typeof import("leaflet");
 
 function escapeHtml(value: string): string {
@@ -189,7 +189,10 @@ export function ZoneLeafletFallback({
   hexGrid = false,
   hexResolution,
   paintMode = false,
+  paintErase = false,
+  paintResolution = 7,
   draftCells,
+  onPaintCell,
   basemap = "dark",
 }: ZoneBaseMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -223,8 +226,16 @@ export function ZoneLeafletFallback({
   hexResolutionRef.current = hexResolution;
   const paintModeRef = useRef(paintMode);
   paintModeRef.current = paintMode;
+  const paintEraseRef = useRef(paintErase);
+  paintEraseRef.current = paintErase;
+  const paintResolutionRef = useRef(paintResolution);
+  paintResolutionRef.current = paintResolution;
   const draftCellsRef = useRef<string[]>(draftCells ?? []);
   draftCellsRef.current = draftCells ?? [];
+  const onPaintCellRef = useRef(onPaintCell);
+  onPaintCellRef.current = onPaintCell;
+  /** The H3 cell under the cursor while painting: the next-press preview (emerald or grey). */
+  const hoverCellRef = useRef<string | null>(null);
   const basemapRef = useRef<BasemapMode>(basemap);
   basemapRef.current = basemap;
   const onSelectRef = useRef(onSelect);
@@ -247,6 +258,7 @@ export function ZoneLeafletFallback({
   useEffect(() => {
     let cancelled = false;
     let resizeObserver: ResizeObserver | null = null;
+    let releaseDrag: (() => void) | null = null;
     setStatus("loading");
     setMessage("");
 
@@ -482,26 +494,142 @@ export function ZoneLeafletFallback({
           group.clearLayers();
           const visible = Boolean(paintModeRef.current && current.getZoom() >= PAINT_MIN_ZOOM);
           draftShownRef.current = visible;
-          if (!visible) return;
+          if (!visible) {
+            hoverCellRef.current = null;
+            return;
+          }
           const h3mod = h3Ref.current;
           if (!h3mod) return;
-          for (const cell of draftCellsRef.current) {
+          const drafting = draftCellsRef.current;
+          const hover = hoverCellRef.current;
+          // The hovered cell is drawn once, as the preview of the next press: emerald when that
+          // press will add it, grey when it will remove it (already drafted, or Erase mode).
+          const hoverNextAdd =
+            hover !== null && !paintEraseRef.current && !drafting.includes(hover);
+          const drawCell = (
+            cell: string,
+            color: string,
+            fillOpacity: number,
+            weight: number,
+          ) => {
             const ring = cellRing(h3mod, cell).map(
               ([lng, lat]) => [lat, lng] as [number, number],
             );
-            if (ring.length < 4) continue;
+            if (ring.length < 4) return;
             Lm.polygon(ring, {
               pane: DRAFT_PANE,
-              color: HEX_DRAFT,
-              weight: 2,
+              color,
+              weight,
               opacity: 0.95,
-              fillColor: HEX_DRAFT,
-              fillOpacity: 0.28,
+              fillColor: color,
+              fillOpacity,
               interactive: false,
             }).addTo(group);
+          };
+          for (const cell of drafting) {
+            if (paintModeRef.current && hover !== null && cell === hover) continue;
+            drawCell(cell, HEX_DRAFT, 0.28, 2);
+          }
+          if (paintModeRef.current && hover !== null) {
+            drawCell(
+              hover,
+              hoverNextAdd ? HEX_DRAFT : HEX_HOVER,
+              hoverNextAdd ? 0.28 : 0.16,
+              hoverNextAdd ? 2 : 1,
+            );
           }
         };
         syncDraftRef.current = syncDraft;
+
+        // Edit Area painting: a press adds / removes the H3 cell under the cursor, and holding the
+        // button while dragging paints a strip of neighbours. Shift + drag pans the map instead,
+        // so the operator can still move around while painting.
+        let dragging = false;
+        let draggingAdd = false;
+        let lastPainted: string | null = null;
+
+        const paintCellAt = (latlng: { lat: number; lng: number }): string | null => {
+          if (!paintModeRef.current) return null;
+          const current = mapRef.current;
+          const h3mod = h3Ref.current;
+          if (!current || !h3mod || current.getZoom() < PAINT_MIN_ZOOM) return null;
+          try {
+            return h3mod.latLngToCell(latlng.lat, latlng.lng, paintResolutionRef.current);
+          } catch {
+            return null;
+          }
+        };
+
+        const setCursor = (value: string) => {
+          const current = mapRef.current;
+          if (current) current.getContainer().style.cursor = value;
+        };
+
+        map.on("mousedown", (raw) => {
+          if (!paintModeRef.current) return;
+          const e = raw as LeafletMouseEvent;
+          const original = e.originalEvent;
+          if (original instanceof MouseEvent && original.shiftKey) return;
+          const cell = paintCellAt(e.latlng);
+          if (!cell) return;
+          dragging = true;
+          draggingAdd = !paintEraseRef.current && !draftCellsRef.current.includes(cell);
+          lastPainted = cell;
+          hoverCellRef.current = cell;
+          try {
+            map.dragging.disable();
+          } catch {
+            /* dragPan is not essential here */
+          }
+          syncDraft();
+          onPaintCellRef.current?.(cell, draggingAdd);
+        });
+
+        const onWindowMouseUp = () => {
+          if (!dragging) return;
+          dragging = false;
+          lastPainted = null;
+          try {
+            map.dragging.enable();
+          } catch {
+            /* nothing to re-enable */
+          }
+        };
+        window.addEventListener("mouseup", onWindowMouseUp);
+        releaseDrag = () => {
+          window.removeEventListener("mouseup", onWindowMouseUp);
+          dragging = false;
+          lastPainted = null;
+        };
+
+        map.on("mousemove", (raw) => {
+          if (!paintModeRef.current) return;
+          const cell = paintCellAt((raw as LeafletMouseEvent).latlng);
+          if (!cell) {
+            if (hoverCellRef.current !== null) {
+              hoverCellRef.current = null;
+              syncDraft();
+            }
+            return;
+          }
+          if (dragging && cell !== lastPainted) {
+            lastPainted = cell;
+            onPaintCellRef.current?.(cell, draggingAdd);
+          }
+          if (cell === hoverCellRef.current) return;
+          hoverCellRef.current = cell;
+          setCursor("crosshair");
+          syncDraft();
+        });
+
+        map.on("mouseout", () => {
+          if (!paintModeRef.current) return;
+          if (hoverCellRef.current !== null) {
+            hoverCellRef.current = null;
+            syncDraft();
+          }
+          setCursor("");
+        });
 
         const applyLabelVisibility = () => {
           const current = mapRef.current;
@@ -620,7 +748,7 @@ export function ZoneLeafletFallback({
         const detail = err instanceof Error ? err.message : "Leaflet failed to load";
         setStatus("error");
         setMessage(detail);
-        console.warn("Zone 2D fallback map unavailable:", err);
+        console.warn("Zone map unavailable:", err);
       }
     })();
 
@@ -635,6 +763,8 @@ export function ZoneLeafletFallback({
       syncLabelsRef.current = () => {};
       applyZoomRef.current = () => {};
       applyBasemapRef.current = () => {};
+      releaseDrag?.();
+      hoverCellRef.current = null;
       for (const label of labelsRef.current) label.marker.remove();
       labelsRef.current = [];
       h3Ref.current = null;
@@ -675,9 +805,15 @@ export function ZoneLeafletFallback({
 
   useEffect(() => {
     if (status !== "ready") return;
+    // Leaving paint mode drops the hover preview and the crosshair cursor it painted on the map.
+    if (!paintMode) {
+      hoverCellRef.current = null;
+      const current = mapRef.current;
+      if (current) current.getContainer().style.cursor = "";
+    }
     syncDraftRef.current();
     applyZoomRef.current();
-  }, [paintMode, draftCells, status]);
+  }, [paintMode, paintErase, draftCells, status]);
 
   // Basemap swaps replace the raster tile layer in place; zones, hexes and listeners stay.
   useEffect(() => {
@@ -691,17 +827,12 @@ export function ZoneLeafletFallback({
       <div ref={containerRef} className="h-full w-full" />
       {status === "loading" ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#080d1a]/70 text-[12px] text-slate-300">
-          Loading 2D fallback map…
+          Loading map…
         </div>
       ) : null}
       {status === "error" ? (
         <div className="absolute inset-0 flex items-center justify-center bg-[#080d1a] px-6 text-center text-[12px] text-amber-300">
-          2D fallback map unavailable ({message}).
-        </div>
-      ) : null}
-      {paintMode && status === "ready" ? (
-        <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-amber-500/40 bg-slate-900/90 px-2.5 py-1 text-[11px] text-amber-200">
-          Hex painting needs WebGL2 — the grid is view-only in this fallback
+          Map unavailable ({message}).
         </div>
       ) : null}
     </div>
