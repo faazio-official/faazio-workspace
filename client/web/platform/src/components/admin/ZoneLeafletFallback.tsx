@@ -2,8 +2,10 @@
 // Leaflet 2D fallback for the Super Admin zones console. Mounted by ZoneBaseMap only when the
 // browser has no WebGL2 (or MapLibre GL refuses to start), so operators never hit a dead
 // "WebGL2 is required" wall. It renders the same zone polygons, hex partition, hotspots and
-// progressive labels on keyless public raster tiles (CARTO dark/light, Esri World Imagery).
-// Paint mode is view-only here: the draft cells render as outlines, with no press handlers.
+// progressive labels on keyless public raster tiles: OpenStreetMap (dark mode via a CSS
+// filter on the tile pane only, so zone overlays keep their true colours) and Esri World
+// Imagery for Satellite. Edit Area painting stays view-only here: the draft cells render as
+// outlines, with no press handlers.
 import { useEffect, useRef, useState } from "react";
 import type {
   LatLngExpression,
@@ -18,31 +20,38 @@ import {
   HOTSPOT_FILL,
   PAINT_MIN_ZOOM,
   SATELLITE_TILE_URL,
+  ZONE_MIN_ZOOM,
   cellRing,
+  cellsAtResolution,
   collectLabelGroups,
+  districtPoints,
   labelVisible,
+  statusColor,
+  zoneAreaSqKm,
   zoneColor,
   zoneFillColorFor,
   zoneLatLngPolygons,
   zoneLineColorFor,
+  zoneStatusLabel,
   type BasemapMode,
   type H3Module,
   type MapLabel,
   type ZoneBaseMapProps,
 } from "./zoneMapShared";
 
-const CARTO_DARK_TILES =
-  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-const CARTO_STREET_TILES =
-  "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
-const CARTO_ATTRIBUTION = "© OpenStreetMap contributors © CARTO";
+/** Keyless OpenStreetMap raster tiles: the Street basemap, and Dark via a tile-pane filter. */
+const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const OSM_ATTRIBUTION = "© OpenStreetMap contributors";
 const ESRI_ATTRIBUTION = "Tiles © Esri";
+/** Dark mode filter applied to the tile pane only — overlays and labels keep true colours. */
+const DARK_TILE_FILTER = "invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%)";
 
 const ZONES_PANE = "zonesPolygonsPane";
 const HEX_PANE = "zonesHexPane";
 const HOTSPOT_PANE = "zonesHotspotsPane";
 const DRAFT_PANE = "zonesDraftPane";
 const LABEL_PANE = "zonesLabelsPane";
+const DOT_PANE = "zonesDistrictDotsPane";
 
 /** Leaflet module namespace (loaded dynamically — never statically on the WebGL2 path). */
 type LeafletModule = typeof import("leaflet");
@@ -57,13 +66,6 @@ function escapeHtml(value: string): string {
 
 /** Keyless public raster tiles matching the Dark | Street | Satellite console modes. */
 function makeTileLayer(L: LeafletModule, mode: BasemapMode): TileLayer {
-  if (mode === "street") {
-    return L.tileLayer(CARTO_STREET_TILES, {
-      subdomains: "abcd",
-      maxZoom: 19,
-      attribution: CARTO_ATTRIBUTION,
-    });
-  }
   if (mode === "satellite") {
     return L.tileLayer(SATELLITE_TILE_URL, {
       tileSize: 256,
@@ -71,18 +73,33 @@ function makeTileLayer(L: LeafletModule, mode: BasemapMode): TileLayer {
       attribution: ESRI_ATTRIBUTION,
     });
   }
-  return L.tileLayer(CARTO_DARK_TILES, {
-    subdomains: "abcd",
+  // Dark and Street share the OpenStreetMap tile source; Dark is filtered in CSS below.
+  return L.tileLayer(OSM_TILES, {
     maxZoom: 19,
-    attribution: CARTO_ATTRIBUTION,
+    attribution: OSM_ATTRIBUTION,
   });
 }
 
+/**
+ * Dark mode is a CSS filter on `.leaflet-tile-pane` only — never the map container — so the
+ * translucent zone fills, hex outlines, hotspot dots and labels keep their true colours.
+ */
+function applyTileFilter(container: HTMLElement | null, mode: BasemapMode): void {
+  const pane = container?.querySelector<HTMLElement>(".leaflet-tile-pane");
+  if (!pane) return;
+  pane.style.filter = mode === "dark" ? DARK_TILE_FILTER : "none";
+}
+
 /** One label element as inline-styled HTML, flipping contrast for Street vs Dark/Satellite. */
-function labelHtml(kind: "state" | "district" | "zone", text: string, dark: boolean): string {
+function labelHtml(
+  kind: "state" | "district" | "zone",
+  text: string,
+  dark: boolean,
+  subtext = "",
+): string {
   const base =
     "position:absolute;pointer-events:none;user-select:none;white-space:nowrap;" +
-    "transform:translate(-50%,-50%);font-family:inherit;";
+    "transform:translate(-50%,-50%);font-family:inherit;text-align:center;";
   const color = dark ? "#e2e8f0" : "#0f172a";
   const shadow = dark
     ? "0 1px 3px rgba(2,6,23,.95),0 0 1px rgba(2,6,23,.95)"
@@ -93,29 +110,47 @@ function labelHtml(kind: "state" | "district" | "zone", text: string, dark: bool
       : kind === "district"
         ? "font-size:10px;font-weight:600;letter-spacing:.02em;"
         : "font-size:10px;font-weight:600;letter-spacing:.01em;";
-  return `<span style="${base}color:${color};text-shadow:${shadow};${font}">${escapeHtml(text)}</span>`;
+  const counts =
+    kind === "district" && subtext
+      ? `<span style="display:block;margin-top:1px;font-size:9px;font-weight:500;` +
+        `letter-spacing:.02em;opacity:.85;">${escapeHtml(subtext)}</span>`
+      : "";
+  return (
+    `<span style="${base}color:${color};text-shadow:${shadow};${font}">` +
+    `<span style="display:block">${escapeHtml(text)}</span>${counts}</span>`
+  );
 }
 
+/** The 5-field hover tooltip: name + code, status, orders/hr, riders, hex count + km². */
 function zoneTooltipHtml(zone: {
   zoneName: string;
-  districtName: string;
+  zoneCode: string;
   status: string;
   h3CellCount: number;
   freeRiders: number;
-  liveOrders: number;
-  zoneId: string;
-  zoneCode: string;
+  ridersOnline: number | null;
+  ordersPerHour: number;
+  resolution: 7 | 8;
 }): string {
-  const color = zoneColor(zone.zoneId, zone.zoneCode);
-  const district = zone.districtName
-    ? `<span style="color:#94a3b8"> · ${escapeHtml(zone.districtName)}</span>`
+  const color = statusColor(zone.status);
+  const online =
+    zone.ridersOnline !== null ? ` · ${zone.ridersOnline} online` : "";
+  const area = Math.round(zoneAreaSqKm(zone));
+  const code = zone.zoneCode
+    ? `<span style="font-family:ui-monospace,monospace;font-size:10px;color:#94a3b8;margin-left:6px">` +
+      `${escapeHtml(zone.zoneCode)}</span>`
     : "";
   return (
     `<div><span style="display:inline-block;width:8px;height:8px;border-radius:9999px;` +
     `background:${color};margin-right:6px"></span>` +
-    `<span style="font-weight:600">${escapeHtml(zone.zoneName)}</span>${district}</div>` +
-    `<div style="margin-top:2px;color:#94a3b8">${zone.h3CellCount} hex · ` +
-    `${zone.freeRiders} free · ${zone.liveOrders} orders · ${escapeHtml(zone.status)}</div>`
+    `<span style="font-weight:600">${escapeHtml(zone.zoneName)}</span>${code}</div>` +
+    `<div style="margin-top:3px"><span style="display:inline-flex;align-items:center;gap:4px;` +
+    `border:1px solid #475569;border-radius:9999px;padding:1px 6px;font-size:10px;color:#e2e8f0">` +
+    `<span style="display:inline-block;width:6px;height:6px;border-radius:9999px;` +
+    `background:${color}"></span>${escapeHtml(zoneStatusLabel(zone.status))}</span></div>` +
+    `<div style="color:#94a3b8">${zone.ordersPerHour} orders/hr</div>` +
+    `<div style="color:#94a3b8">${zone.freeRiders} free${online}</div>` +
+    `<div style="color:#94a3b8">${zone.h3CellCount} hex · ~${area} km²</div>`
   );
 }
 
@@ -151,7 +186,8 @@ export function ZoneLeafletFallback({
   overlay,
   onSelect,
   onZoomChange,
-  hexGrid = true,
+  hexGrid = false,
+  hexResolution,
   paintMode = false,
   draftCells,
   basemap = "dark",
@@ -164,9 +200,12 @@ export function ZoneLeafletFallback({
   const zonesGroupRef = useRef<LayerGroup | null>(null);
   const hexGroupRef = useRef<LayerGroup | null>(null);
   const hotspotGroupRef = useRef<LayerGroup | null>(null);
+  const dotGroupRef = useRef<LayerGroup | null>(null);
   const draftGroupRef = useRef<LayerGroup | null>(null);
   const labelGroupRef = useRef<LayerGroup | null>(null);
   const labelsRef = useRef<MapLabel[]>([]);
+  const zonesShownRef = useRef(false);
+  const dotsShownRef = useRef(false);
   const hexShownRef = useRef(false);
   const draftShownRef = useRef(false);
 
@@ -180,6 +219,8 @@ export function ZoneLeafletFallback({
   overlayRef.current = overlay;
   const hexGridRef = useRef(hexGrid);
   hexGridRef.current = hexGrid;
+  const hexResolutionRef = useRef<number | undefined>(hexResolution);
+  hexResolutionRef.current = hexResolution;
   const paintModeRef = useRef(paintMode);
   paintModeRef.current = paintMode;
   const draftCellsRef = useRef<string[]>(draftCells ?? []);
@@ -192,6 +233,7 @@ export function ZoneLeafletFallback({
   onZoomChangeRef.current = onZoomChange;
 
   const syncZonesRef = useRef<() => void>(() => {});
+  const syncDotsRef = useRef<() => void>(() => {});
   const syncHexRef = useRef<() => void>(() => {});
   const syncHotspotsRef = useRef<() => void>(() => {});
   const syncDraftRef = useRef<() => void>(() => {});
@@ -233,9 +275,11 @@ export function ZoneLeafletFallback({
         });
         mapRef.current = map;
 
-        // Stable panes: zone fills under hex outlines, hotspots above them, draft hexes above
-        // hotspots, labels on top. Rebuilding one group never reorders the others.
+        // Stable panes: district dots under zone fills, zone fills under hex outlines,
+        // hotspots above them, draft hexes above hotspots, labels on top. Rebuilding one group
+        // never reorders the others.
         for (const [name, zIndex] of [
+          [DOT_PANE, "405"],
           [ZONES_PANE, "410"],
           [HEX_PANE, "420"],
           [HOTSPOT_PANE, "430"],
@@ -251,7 +295,9 @@ export function ZoneLeafletFallback({
         const tile = makeTileLayer(L, basemapRef.current);
         tile.addTo(map);
         tileRef.current = tile;
+        applyTileFilter(containerRef.current, basemapRef.current);
 
+        dotGroupRef.current = L.layerGroup().addTo(map);
         zonesGroupRef.current = L.layerGroup().addTo(map);
         hexGroupRef.current = L.layerGroup().addTo(map);
         hotspotGroupRef.current = L.layerGroup().addTo(map);
@@ -262,11 +308,17 @@ export function ZoneLeafletFallback({
           if (cancelled) return;
           const Lm = leafletRef.current;
           const group = zonesGroupRef.current;
-          if (!Lm || !group || !mapRef.current) return;
+          const current = mapRef.current;
+          if (!Lm || !group || !current) return;
           group.clearLayers();
+          // Far out (z < 7): no zone polygons — state names and active-district dots only.
+          const visible = current.getZoom() >= ZONE_MIN_ZOOM;
+          zonesShownRef.current = visible;
+          if (!visible) return;
           const sel = selectedIdRef.current;
           const ov = overlayRef.current;
           const painting = paintModeRef.current;
+          const borders = ov === "borders";
           for (const zone of zonesRef.current) {
             const polygons = zoneLatLngPolygons(zone);
             if (polygons.length === 0) continue;
@@ -274,31 +326,48 @@ export function ZoneLeafletFallback({
             const fillColor = zoneFillColorFor(zone, sel, ov);
             const lineColor = zoneLineColorFor(zone, sel, ov);
             const baseFillOpacity = selected ? 0.34 : 0.22;
-            const baseWeight = selected ? 3.5 : 2.5;
+            const baseWeight = borders ? (selected ? 3 : 1.5) : selected ? 3.5 : 2.5;
+            const baseFill = borders ? 0 : painting ? 0.16 : baseFillOpacity;
             const poly = Lm.polygon(polygons as unknown as LatLngExpression[][][], {
               pane: ZONES_PANE,
               color: lineColor,
               weight: baseWeight,
               opacity: 0.95,
               fillColor,
-              fillOpacity: painting ? 0.16 : baseFillOpacity,
+              fillOpacity: baseFill,
               className: "zone-polygon",
             });
             poly.on("click", () => {
               if (!paintModeRef.current) onSelectRef.current(zone.zoneId);
             });
-            poly.bindTooltip(zoneTooltipHtml(zone), TOOLTIP_OPTIONS);
+            poly.bindTooltip(
+              zoneTooltipHtml({
+                zoneName: zone.zoneName,
+                zoneCode: zone.zoneCode,
+                status: zone.status,
+                h3CellCount: zone.h3CellCount,
+                freeRiders: zone.freeRiders,
+                ridersOnline:
+                  typeof zone.ridersOnline === "number" ? zone.ridersOnline : null,
+                ordersPerHour:
+                  typeof zone.ordersPerHour === "number"
+                    ? zone.ordersPerHour
+                    : zone.liveOrders,
+                resolution: zone.resolution,
+              }),
+              TOOLTIP_OPTIONS,
+            );
             poly.on("mouseover", () => {
               if (paintModeRef.current) return;
               poly.setStyle({
-                fillOpacity: 0.32,
-                weight: selected ? 3.5 : 3,
+                fillOpacity: borders ? 0 : 0.32,
+                weight: borders ? (selected ? 3 : 2) : selected ? 3.5 : 3,
                 opacity: 1,
               });
             });
             poly.on("mouseout", () => {
               poly.setStyle({
-                fillOpacity: paintModeRef.current ? 0.16 : baseFillOpacity,
+                fillOpacity: borders ? 0 : paintModeRef.current ? 0.16 : baseFillOpacity,
                 weight: baseWeight,
                 opacity: 0.95,
               });
@@ -308,6 +377,32 @@ export function ZoneLeafletFallback({
         };
         syncZonesRef.current = syncZones;
 
+        // Subtle dots for active districts, shown only in the far-out band (z < 7).
+        const syncDots = () => {
+          if (cancelled) return;
+          const Lm = leafletRef.current;
+          const group = dotGroupRef.current;
+          const current = mapRef.current;
+          if (!Lm || !group || !current) return;
+          group.clearLayers();
+          const visible = current.getZoom() < ZONE_MIN_ZOOM;
+          dotsShownRef.current = visible;
+          if (!visible) return;
+          for (const district of districtPoints(zonesRef.current)) {
+            if (district.open <= 0) continue;
+            Lm.circleMarker([district.lat, district.lng], {
+              pane: DOT_PANE,
+              radius: 3,
+              color: "#94a3b8",
+              weight: 0,
+              fillColor: "#94a3b8",
+              fillOpacity: 0.5,
+              interactive: false,
+            }).addTo(group);
+          }
+        };
+        syncDotsRef.current = syncDots;
+
         const syncHex = () => {
           if (cancelled) return;
           const Lm = leafletRef.current;
@@ -315,20 +410,29 @@ export function ZoneLeafletFallback({
           const current = mapRef.current;
           if (!Lm || !group || !current) return;
           group.clearLayers();
-          const visible = Boolean(hexGridRef.current && current.getZoom() >= HEX_MIN_ZOOM);
+          // Hex outlines stay on while Edit Area is painting, even with the hex grid toggled off.
+          const visible = Boolean(
+            (hexGridRef.current || paintModeRef.current) &&
+              current.getZoom() >= HEX_MIN_ZOOM,
+          );
           hexShownRef.current = visible;
           if (!visible) return;
           const h3mod = h3Ref.current;
           if (!h3mod) return;
           const sel = selectedIdRef.current;
           const painting = paintModeRef.current;
+          const cut = hexResolutionRef.current;
           for (const zone of zonesRef.current) {
             if (!zone.h3Cells || zone.h3Cells.length === 0) continue;
             const color = zoneColor(zone.zoneId, zone.zoneCode);
             const selected = zone.zoneId === sel;
             const fillOpacity = painting ? 0.05 : selected ? 0.32 : 0.22;
             const lineOpacity = painting ? 0.35 : selected ? 0.95 : 0.65;
-            for (const cell of zone.h3Cells) {
+            const cells =
+              cut === undefined || cut === zone.resolution
+                ? zone.h3Cells
+                : cellsAtResolution(h3mod, zone.h3Cells, cut);
+            for (const cell of cells) {
               // cellRing is [lng, lat]; Leaflet wants [lat, lng].
               const ring = cellRing(h3mod, cell).map(
                 ([lng, lat]) => [lat, lng] as [number, number],
@@ -426,9 +530,14 @@ export function ZoneLeafletFallback({
             [zoneLabels, "zone"],
           ] as const) {
             for (const item of groups.values()) {
+              // Districts carry their compact live counts, hidden when the district has no open zone.
+              const subtext =
+                kind === "district" && item.open > 0
+                  ? `${item.open} open · ${item.off} off`
+                  : "";
               const icon = Lm.divIcon({
                 className: "zone-leaflet-label",
-                html: labelHtml(kind, item.text, dark),
+                html: labelHtml(kind, item.text, dark, subtext),
                 iconSize: [0, 0],
               });
               const marker = Lm.marker([item.lat / item.count, item.lng / item.count], {
@@ -451,7 +560,13 @@ export function ZoneLeafletFallback({
           const current = mapRef.current;
           if (!current) return;
           const z = current.getZoom();
-          const showHex = Boolean(hexGridRef.current && z >= HEX_MIN_ZOOM);
+          const showZones = z >= ZONE_MIN_ZOOM;
+          const showDots = !showZones;
+          if (showZones !== zonesShownRef.current) syncZones();
+          if (showDots !== dotsShownRef.current) syncDots();
+          const showHex = Boolean(
+            (hexGridRef.current || paintModeRef.current) && z >= HEX_MIN_ZOOM,
+          );
           if (showHex !== hexShownRef.current) syncHex();
           const showDraft = Boolean(paintModeRef.current && z >= PAINT_MIN_ZOOM);
           if (showDraft !== draftShownRef.current) syncDraft();
@@ -468,6 +583,8 @@ export function ZoneLeafletFallback({
           const layer = makeTileLayer(Lm, mode);
           layer.addTo(current);
           tileRef.current = layer;
+          // Dark mode filters the tile pane only, so overlays and labels keep true colours.
+          applyTileFilter(containerRef.current, mode);
           syncLabels();
         };
         applyBasemapRef.current = applyBasemap;
@@ -483,6 +600,7 @@ export function ZoneLeafletFallback({
         map.on("zoomend", onZoom);
 
         syncZones();
+        syncDots();
         syncHex();
         syncHotspots();
         syncDraft();
@@ -510,6 +628,7 @@ export function ZoneLeafletFallback({
       cancelled = true;
       resizeObserver?.disconnect();
       syncZonesRef.current = () => {};
+      syncDotsRef.current = () => {};
       syncHexRef.current = () => {};
       syncHotspotsRef.current = () => {};
       syncDraftRef.current = () => {};
@@ -524,6 +643,7 @@ export function ZoneLeafletFallback({
       mapRef.current = null;
       tileRef.current = null;
       zonesGroupRef.current = null;
+      dotGroupRef.current = null;
       hexGroupRef.current = null;
       hotspotGroupRef.current = null;
       draftGroupRef.current = null;
@@ -538,6 +658,7 @@ export function ZoneLeafletFallback({
   useEffect(() => {
     if (status !== "ready") return;
     syncZonesRef.current();
+    syncDotsRef.current();
     syncHexRef.current();
     syncLabelsRef.current();
   }, [zones, selectedZoneId, overlay, paintMode, status]);
@@ -545,7 +666,7 @@ export function ZoneLeafletFallback({
   useEffect(() => {
     if (status !== "ready") return;
     syncHexRef.current();
-  }, [hexGrid, status]);
+  }, [hexGrid, hexResolution, status]);
 
   useEffect(() => {
     if (status !== "ready") return;

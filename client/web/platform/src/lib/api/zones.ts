@@ -40,6 +40,10 @@ export interface AdminZone {
   multiPolygon?: [number, number][][][];
   liveOrders: number;
   freeRiders: number;
+  /** Optional live field: rolling 60-minute orders/hr (falls back to liveOrders until PR 2). */
+  ordersPerHour?: number;
+  /** Optional live field: total online riders (the tooltip hides it until the API sends it). */
+  ridersOnline?: number;
   createdAt: string;
   updatedAt: string;
 }

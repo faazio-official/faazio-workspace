@@ -24,6 +24,7 @@ import { ZoneLeafletFallback } from "./ZoneLeafletFallback";
 import {
   BASEMAP_PALETTE,
   BOUNDARY_LINE,
+  DISTRICT_DOT,
   EMPTY_FC,
   HEX_DRAFT,
   HEX_HOVER,
@@ -38,22 +39,26 @@ import {
   SELECTED_LINE,
   WATER_FILL,
   ZONE_ARCHIVED,
+  ZONE_BORDER_LINE,
   ZONE_DRAFT,
   ZONE_LIVE,
+  ZONE_MIN_ZOOM,
   ZONE_PAUSED,
   ZONE_SOFT_LAUNCH,
   ZONE_PALETTE,
+  activeDistrictDotFeatures,
   cellRing,
   collectLabelGroups,
   hexFeature,
   hotspotFeatureCollection,
   labelVisible,
   makeLabelElement,
+  statusColor,
   styleLabelElement,
-  toMapRing,
   zoneColor,
   zoneFeatureCollection,
   zoneHexFeatureCollection,
+  zoneStatusLabel,
   type BasemapMode,
   type H3Module,
   type HoverInfo,
@@ -101,28 +106,36 @@ const HEX_STATE_MATCH: unknown[] = ["match", ["get", "state"], "draft", HEX_DRAF
 let protocolRegistered = false;
 
 /**
- * Zone paint. "colors" is the default: every zone keeps its own deterministic boundary colour
- * (the map the console is opened on), painted translucently so the basemap still reads through.
- * "status" colours by lifecycle state, and "demand" highlights the zones carrying live orders.
+ * Zone paint expressions. "status" is the default: every zone takes its lifecycle colour
+ * (Open green, Testing amber, Paused grey, Not Ready dim slate). "demand" highlights the
+ * zones carrying live orders, and "borders" draws only quiet muted outlines with no fills.
  */
 function zoneFillColor(
   selectedZoneId: string | null,
   overlay: ZoneOverlay,
 ): ExpressionSpecification {
-  if (overlay === "colors") {
+  if (overlay === "borders") {
     return [
       "case",
       ["==", ["get", "zoneId"], selectedZoneId ?? ""],
       SELECTED_LINE,
-      ["coalesce", ["get", "zoneColor"], HEX_HOVER],
+      ZONE_BORDER_LINE,
+    ] as unknown as ExpressionSpecification;
+  }
+  if (overlay === "demand") {
+    return [
+      "case",
+      ["==", ["get", "zoneId"], selectedZoneId ?? ""],
+      SELECTED_LINE,
+      [">", ["get", "liveOrders"], 0],
+      ZONE_LIVE,
+      "#64748b",
     ] as unknown as ExpressionSpecification;
   }
   return [
     "case",
     ["==", ["get", "zoneId"], selectedZoneId ?? ""],
     SELECTED_LINE,
-    ["==", overlay, "demand"],
-    ["case", [">", ["get", "liveOrders"], 0], ZONE_LIVE, "#64748b"],
     STATUS_MATCH,
   ] as unknown as ExpressionSpecification;
 }
@@ -131,12 +144,12 @@ function zoneLineColor(
   selectedZoneId: string | null,
   overlay: ZoneOverlay,
 ): ExpressionSpecification {
-  if (overlay === "colors") {
+  if (overlay === "borders") {
     return [
       "case",
       ["==", ["get", "zoneId"], selectedZoneId ?? ""],
       SELECTED_LINE,
-      ["coalesce", ["get", "zoneColor"], ZONE_DRAFT],
+      ZONE_BORDER_LINE,
     ] as unknown as ExpressionSpecification;
   }
   return [
@@ -156,7 +169,8 @@ export function ZoneBaseMap({
   overlay,
   onSelect,
   onZoomChange,
-  hexGrid = true,
+  hexGrid = false,
+  hexResolution,
   paintMode = false,
   paintErase = false,
   paintResolution = 7,
@@ -386,7 +400,8 @@ export function ZoneBaseMap({
         };
         syncPaintRef.current = syncPaint;
 
-        const hexVisible = () => hexGridRef.current && instance.getZoom() >= HEX_MIN_ZOOM;
+        const hexVisible = () =>
+          (hexGridRef.current || paintModeRef.current) && instance.getZoom() >= HEX_MIN_ZOOM;
 
         const applyZonePaint = () => {
           if (cancelled || !map || !map.getStyle()) return;
@@ -394,10 +409,22 @@ export function ZoneBaseMap({
           const hov = hoverIdRef.current ?? "";
           const ov = overlayRef.current;
           const painting = paintModeRef.current;
+          const zoom = map.getZoom();
 
-          // The hex partition is drawn once the map shows zone polygons (z9+) and the operator
-          // hasn't switched to Borders Only.
-          const showHex = hexGridRef.current && map.getZoom() >= HEX_MIN_ZOOM;
+          // Far out (z < 7): state names and active-district dots only, no zone polygons.
+          const showZones = zoom >= ZONE_MIN_ZOOM;
+          for (const id of ["zones-fill", "zones-line"]) {
+            if (map.getLayer(id)) {
+              map.setLayoutProperty(id, "visibility", showZones ? "visible" : "none");
+            }
+          }
+          if (map.getLayer("district-dots")) {
+            map.setLayoutProperty("district-dots", "visibility", showZones ? "none" : "visible");
+          }
+
+          // The hex partition is drawn once the map shows zone polygons (z9+), and always while
+          // Edit Area is active so the operator sees the exact cells being edited.
+          const showHex = (hexGridRef.current || painting) && zoom >= HEX_MIN_ZOOM;
           for (const id of ["zones-hex-fill", "zones-hex-line"]) {
             if (map.getLayer(id)) {
               map.setLayoutProperty(id, "visibility", showHex ? "visible" : "none");
@@ -450,18 +477,21 @@ export function ZoneBaseMap({
               "fill-color",
               zoneFillColor(selectedIdRef.current, ov),
             );
-            // A selected / hovered zone lifts slightly (0.22 → 0.34) so its boundary stays the focus.
+            // Borders mode draws quiet outlines only; Status / Demand keep a translucent fill
+            // and lift the selected / hovered zone slightly (0.22 → 0.34) so it stays the focus.
             map.setPaintProperty(
               "zones-fill",
               "fill-opacity",
-              [
-                "case",
-                ["==", ["get", "zoneId"], sel],
-                0.34,
-                ["==", ["get", "zoneId"], hov],
-                0.30,
-                0.22,
-              ] as unknown as ExpressionSpecification,
+              (ov === "borders"
+                ? 0
+                : [
+                    "case",
+                    ["==", ["get", "zoneId"], sel],
+                    0.34,
+                    ["==", ["get", "zoneId"], hov],
+                    0.30,
+                    0.22,
+                  ]) as unknown as ExpressionSpecification,
             );
           }
           if (map.getLayer("zones-line")) {
@@ -470,25 +500,35 @@ export function ZoneBaseMap({
               "line-color",
               zoneLineColor(selectedIdRef.current, ov),
             );
+            // Zone borders mode stays a distinct muted 1.5 px outline with no loud fills.
             map.setPaintProperty(
               "zones-line",
               "line-width",
-              [
-                "case",
-                ["==", ["get", "zoneId"], sel],
-                3.5,
-                ["==", ["get", "zoneId"], hov],
-                3,
-                2.5,
-              ] as unknown as ExpressionSpecification,
+              (ov === "borders"
+                ? [
+                    "case",
+                    ["==", ["get", "zoneId"], sel],
+                    3,
+                    ["==", ["get", "zoneId"], hov],
+                    2,
+                    1.5,
+                  ]
+                : [
+                    "case",
+                    ["==", ["get", "zoneId"], sel],
+                    3.5,
+                    ["==", ["get", "zoneId"], hov],
+                    3,
+                    2.5,
+                  ]) as unknown as ExpressionSpecification,
             );
           }
         };
         applyPaintRef.current = applyZonePaint;
 
-        // Progressive labels: State names at the country overview (z < 6.3), District names once
-        // the map is close enough to read districts (6.3 ≤ z < 9.3), and Zone names on the H3
-        // partitions (z ≥ 9.3). Each band hides the one below/above, and every label steps aside
+        // Progressive labels: State names in the far-out band (z4–6), District names with their
+        // compact live counts at the mid band (z7–9), and the human zone display name inside
+        // each zone from z10. Each band hides the one below/above, and every label steps aside
         // while painting hexes.
         const syncLabels = () => {
           const current = mapRef.current;
@@ -597,6 +637,20 @@ export function ZoneBaseMap({
               "line-color": ["coalesce", ["get", "zoneColor"], HEX_HOVER] as unknown as ExpressionSpecification,
               "line-width": 1,
               "line-opacity": 0.65,
+            },
+          });
+
+          // Subtle active-district dots, shown only in the far-out band (z < 7) where the zone
+          // polygons are hidden so operators still see which districts are live.
+          instance.addSource("district-dots", { type: "geojson", data: EMPTY_FC });
+          instance.addLayer({
+            id: "district-dots",
+            type: "circle",
+            source: "district-dots",
+            paint: {
+              "circle-radius": 3,
+              "circle-color": DISTRICT_DOT,
+              "circle-opacity": 0.5,
             },
           });
 
@@ -721,12 +775,7 @@ export function ZoneBaseMap({
         instance.on("zoom", () => {
           const z = instance.getZoom();
           onZoomChangeRef.current?.(z);
-          const show = hexGridRef.current && z >= HEX_MIN_ZOOM;
-          for (const id of ["zones-hex-fill", "zones-hex-line"]) {
-            if (instance.getLayer(id)) {
-              instance.setLayoutProperty(id, "visibility", show ? "visible" : "none");
-            }
-          }
+          applyZonePaint();
           syncPaint();
           syncLabels();
         });
@@ -833,6 +882,10 @@ export function ZoneBaseMap({
             applyZonePaint();
           }
           instance.getCanvas().style.cursor = "pointer";
+          const zoneStatus = String(props?.["status"] ?? "");
+          const liveOrders = Number(props?.["liveOrders"] ?? 0);
+          const ordersProp = props?.["ordersPerHour"];
+          const ridersProp = props?.["ridersOnline"];
           setHover({
             x: e.point.x,
             y: e.point.y,
@@ -840,11 +893,15 @@ export function ZoneBaseMap({
             zoneName: String(props?.["zoneName"] ?? ""),
             zoneCode: String(props?.["zoneCode"] ?? ""),
             districtName: String(props?.["districtName"] ?? ""),
-            status: String(props?.["status"] ?? ""),
+            status: zoneStatus,
+            statusLabel: zoneStatusLabel(zoneStatus),
             h3CellCount: Number(props?.["h3CellCount"] ?? 0),
+            areaSqKm: Number(props?.["areaSqKm"] ?? 0),
             freeRiders: Number(props?.["freeRiders"] ?? 0),
-            liveOrders: Number(props?.["liveOrders"] ?? 0),
-            color: String(props?.["zoneColor"] ?? ZONE_PALETTE[0]),
+            ridersOnline: typeof ridersProp === "number" ? ridersProp : null,
+            ordersPerHour: typeof ordersProp === "number" ? ordersProp : liveOrders,
+            liveOrders,
+            color: statusColor(zoneStatus),
           });
         });
 
@@ -930,8 +987,10 @@ export function ZoneBaseMap({
     const source = map.getSource("zones") as GeoJSONSource | undefined;
     if (source) source.setData(zoneFeatureCollection(zones));
     const hexSource = map.getSource("zones-hex") as GeoJSONSource | undefined;
-    if (hexSource) hexSource.setData(zoneHexFeatureCollection(zones, h3Ref.current));
-  }, [zones, status]);
+    if (hexSource) hexSource.setData(zoneHexFeatureCollection(zones, h3Ref.current, hexResolution));
+    const dotsSource = map.getSource("district-dots") as GeoJSONSource | undefined;
+    if (dotsSource) dotsSource.setData(activeDistrictDotFeatures(zones));
+  }, [zones, hexResolution, status]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -957,7 +1016,10 @@ export function ZoneBaseMap({
       [zoneLabels, "zone"],
     ] as const) {
       for (const group of groups.values()) {
-        const el = makeLabelElement(kind, group.text);
+        // Districts carry their compact live counts, hidden when the district has no open zone.
+        const subtext =
+          kind === "district" && group.open > 0 ? `${group.open} open · ${group.off} off` : "";
+        const el = makeLabelElement(kind, group.text, subtext);
         const marker = new maplibre.Marker({ element: el, anchor: "center" })
           .setLngLat([group.lng / group.count, group.lat / group.count])
           .addTo(map);
@@ -1014,6 +1076,7 @@ export function ZoneBaseMap({
         onSelect={onSelect}
         {...(onZoomChange ? { onZoomChange } : {})}
         hexGrid={hexGrid}
+        {...(hexResolution !== undefined ? { hexResolution } : {})}
         paintMode={paintMode}
         paintErase={paintErase}
         paintResolution={paintResolution}
@@ -1043,19 +1106,37 @@ export function ZoneBaseMap({
           className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-md border border-slate-600 bg-slate-900/95 px-2.5 py-1.5 text-[11px] text-slate-200 shadow-lg"
           style={{ left: hover.x, top: hover.y - 10 }}
         >
+          {/* 1. Display name plus the small muted zone code. */}
           <span className="flex items-center gap-1.5">
             <span
               className="inline-block size-2 shrink-0 rounded-full"
               style={{ backgroundColor: hover.color }}
             />
             <span className="font-medium">{hover.zoneName}</span>
-            {hover.districtName ? (
-              <span className="text-slate-400">· {hover.districtName}</span>
+            {hover.zoneCode ? (
+              <span className="font-mono text-[10px] text-slate-400">{hover.zoneCode}</span>
             ) : null}
           </span>
+          {/* 2. Status pill (Open / Testing / Paused / Not Ready). */}
+          <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-slate-600 px-1.5 py-0.5 text-[10px] text-slate-300">
+            <span
+              className="inline-block size-1.5 rounded-full"
+              style={{ backgroundColor: hover.color }}
+            />
+            {hover.statusLabel}
+          </span>
+          {/* 3. Orders per hour — the live count until the 60-minute rolling field lands. */}
           <span className="num mt-0.5 block text-slate-400">
-            {hover.h3CellCount} hex · {hover.freeRiders} free · {hover.liveOrders} orders ·{" "}
-            {hover.status}
+            {hover.ordersPerHour} orders/hr
+          </span>
+          {/* 4. Free riders out of the riders online. */}
+          <span className="num block text-slate-400">
+            {hover.freeRiders} free
+            {hover.ridersOnline !== null ? ` · ${hover.ridersOnline} online` : ""}
+          </span>
+          {/* 5. Hex count and the approximate area (~0.74 km² Res 8, ~5.16 km² Res 7). */}
+          <span className="num block text-slate-400">
+            {hover.h3CellCount} hex · ~{Math.round(hover.areaSqKm)} km²
           </span>
         </div>
       ) : null}

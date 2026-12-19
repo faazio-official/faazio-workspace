@@ -1,16 +1,16 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, ChevronRight, Layers, Plus, RefreshCw, Truck } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import {
-  ZONE_PALETTE,
   ZoneBaseMap,
   zoneColor,
   type BasemapMode,
 } from "@/components/admin/ZoneBaseMap";
+import { statusColor, zoneStatusLabel } from "@/components/admin/zoneMapShared";
 import { ManualAllocationBoard } from "@/components/delivery/ManualAllocationBoard";
 import { can } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/hooks/useSession";
@@ -71,16 +71,46 @@ function polygonPath(points: [number, number][] | undefined): string {
   );
 }
 
-const STATUS_TONE: Record<string, string> = {
-  DRAFT: "var(--color-muted-foreground)",
-  SOFT_LAUNCH: "var(--color-warning, #B4690E)",
-  LIVE: "var(--color-success, #0E7C5B)",
-  PAUSED: "var(--color-info, #0E7C9E)",
-  ARCHIVED: "var(--color-destructive, #B42318)",
-};
-
 const ZONE_TYPES = ["ALL", "Food", "Mart", "Pharmacy"] as const;
 type ZoneType = (typeof ZONE_TYPES)[number];
+
+/** The top-bar map modes: Status is the default, Demand heat and Zone borders sit beside it. */
+const ZONE_OVERLAYS = ["status", "demand", "borders"] as const;
+type ZoneOverlayMode = (typeof ZONE_OVERLAYS)[number];
+const OVERLAY_LABEL: Record<ZoneOverlayMode, string> = {
+  status: "Status",
+  demand: "Demand heat",
+  borders: "Zone borders",
+};
+
+/** Lifecycle states shown in the Status legend, in plain English. */
+const ZONE_STATUSES = ["LIVE", "SOFT_LAUNCH", "PAUSED", "DRAFT", "ARCHIVED"] as const;
+
+/** One draft boundary string split into unique H3 cell ids. */
+function parseCells(value: string): string[] {
+  return Array.from(
+    new Set(
+      value
+        .split(/[\s,]+/)
+        .map((c) => c.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+/** Zone lifecycle pill in plain English: Open / Testing / Paused / Not Ready / Archived. */
+function ZoneStatusPill({ status }: { status: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted-foreground">
+      <span
+        aria-hidden
+        className="size-1.5 shrink-0 rounded-full"
+        style={{ backgroundColor: statusColor(status) }}
+      />
+      {zoneStatusLabel(status)}
+    </span>
+  );
+}
 
 const BASEMAP_KEY = "faazio.zones.basemap";
 
@@ -142,14 +172,29 @@ export default function ZonesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Default "colors": every zone keeps its own deterministic boundary colour. Status and Demand
-  // are a switch away for the operator, and the legend + inspector always carry the status.
-  const [overlay, setOverlay] = useState<"colors" | "status" | "demand" | "cash">("colors");
-  const [tab, setTab] = useState("overview");
+  // Default "status": Open green, Testing amber, Paused grey, Not Ready dim slate. Demand heat
+  // and Zone borders (muted outlines, no fills) are one switch away; the legend and inspector
+  // always carry the status, so switching the paint never hides it.
+  const [overlay, setOverlay] = useState<ZoneOverlayMode>("status");
+  const [tab, setTab] = useState("summary");
   const [boundaryDraft, setBoundaryDraft] = useState("");
+  // Undo / Redo stacks for the staged draft cells, mirrored in refs so a drag stroke never
+  // reads stale state: `historyVersion` just re-renders the Undo / Redo buttons.
+  const boundaryDraftRef = useRef("");
+  const draftPastRef = useRef<string[]>([]);
+  const draftFutureRef = useRef<string[]>([]);
+  const lastEditAtRef = useRef(0);
+  const [, setHistoryVersion] = useState(0);
   const [paintOn, setPaintOn] = useState(false);
   const [paintErase, setPaintErase] = useState(false);
-  const [hexGrid, setHexGrid] = useState(true);
+  // Res 7 macro brush: a Res 8 zone is painted a whole Res 7 parent (its 7 children) at a time.
+  const [macroBrush, setMacroBrush] = useState(false);
+  // Hex outlines are off during normal monitoring; Edit Area turns them on automatically.
+  const [hexGrid, setHexGrid] = useState(false);
+  // Layers drawer: missed-demand hotspots (on) and the hex-grid debug toggle (off).
+  const [showHotspots, setShowHotspots] = useState(true);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const h3Ref = useRef<typeof import("h3-js") | null>(null);
   // Basemap under the zone overlays: default dark navy vector, light street vector, or Esri
   // satellite raster tiles. Swapped in place on the live map, never a style rebuild, and the
   // operator's last choice is remembered in localStorage.
@@ -182,6 +227,22 @@ export default function ZonesPage() {
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 15000);
     return () => clearInterval(id);
+  }, []);
+
+  // h3-js is loaded once for the Res 7 → Res 8 macro brush and the draft area estimate; a
+  // load failure just leaves the macro brush a no-op.
+  useEffect(() => {
+    let cancelled = false;
+    void import("h3-js")
+      .then((h3) => {
+        if (!cancelled) h3Ref.current = h3;
+      })
+      .catch(() => {
+        /* h3-js unavailable — the macro brush stays a no-op */
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -328,12 +389,18 @@ export default function ZonesPage() {
     return `${newDistrict}-Z${inDistrict + 1}`;
   }, [newDistrict, zones]);
 
+  // Selecting another zone (or a save reloading the list) starts a fresh draft with no undo
+  // history, and resets the macro brush since only a Res 8 zone has children to paint.
   useEffect(() => {
-    if (!selected) {
-      setBoundaryDraft("");
-      return;
-    }
-    setBoundaryDraft((selected.h3Cells ?? []).join("\n"));
+    const saved = selected ? (selected.h3Cells ?? []).join("\n") : "";
+    boundaryDraftRef.current = saved;
+    draftPastRef.current = [];
+    draftFutureRef.current = [];
+    lastEditAtRef.current = 0;
+    setBoundaryDraft(saved);
+    setMacroBrush(false);
+    setHistoryVersion((v) => v + 1);
+    if (!selected) return;
     setSplitCells([]);
     setMergeTarget("");
     setRollbackVersion(String(Math.max(1, selected.boundaryVersion - 1)));
@@ -341,23 +408,54 @@ export default function ZonesPage() {
 
   // The draft boundary is one list, whether it was typed, pasted or painted on the map: the
   // textarea, the painted hexes on the map and the cell count all read this same draft.
-  const draftCells = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          boundaryDraft
-            .split(/[\s,]+/)
-            .map((c) => c.trim())
-            .filter(Boolean),
-        ),
-      ),
-    [boundaryDraft],
-  );
+  const draftCells = useMemo(() => parseCells(boundaryDraft), [boundaryDraft]);
+
+  // Undo / Redo for the staged draft cells: one snapshot per edit, with a drag stroke coalesced
+  // into one step so Undo takes back the whole stroke instead of a single hex.
+  const writeDraft = useCallback((next: string, coalesce = false) => {
+    const prev = boundaryDraftRef.current;
+    if (next === prev) return;
+    const now = Date.now();
+    if (!(coalesce && now - lastEditAtRef.current < 500)) {
+      draftPastRef.current = [...draftPastRef.current.slice(-79), prev];
+    }
+    lastEditAtRef.current = now;
+    draftFutureRef.current = [];
+    boundaryDraftRef.current = next;
+    setBoundaryDraft(next);
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  const undoDraft = useCallback(() => {
+    const prev = draftPastRef.current.pop();
+    if (prev === undefined) return;
+    draftFutureRef.current = [...draftFutureRef.current, boundaryDraftRef.current];
+    boundaryDraftRef.current = prev;
+    lastEditAtRef.current = 0;
+    setBoundaryDraft(prev);
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  const redoDraft = useCallback(() => {
+    const next = draftFutureRef.current.pop();
+    if (next === undefined) return;
+    draftPastRef.current = [...draftPastRef.current, boundaryDraftRef.current];
+    boundaryDraftRef.current = next;
+    lastEditAtRef.current = 0;
+    setBoundaryDraft(next);
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  const canUndo = draftPastRef.current.length > 0;
+  const canRedo = draftFutureRef.current.length > 0;
 
   const liveZoom = Math.round(zoom);
-  // Painting is on for the Map Area tab once the map shows resolution-7 hexes (z10+) or the
-  // operator flips the Paint on map toggle — and only in the manual Advanced edit mode.
-  const paintActive = tab === "area" && advancedEdit && (paintOn || liveZoom >= 10);
+  // Edit Area (the Map Area tab in Advanced edit) automatically shows the hex outlines, so
+  // the grid stays off during normal monitoring and appears only where cells are edited.
+  const editAreaActive = tab === "area" && advancedEdit;
+  // Painting is on for the Edit Area tab once the map shows resolution-7 hexes (z10+) or the
+  // operator flips the Edit Area on map toggle — and only in the manual Advanced edit mode.
+  const paintActive = editAreaActive && (paintOn || liveZoom >= 10);
 
   useEffect(() => {
     let cancelled = false;
@@ -382,23 +480,88 @@ export default function ZonesPage() {
     };
   }, [draftCells]);
 
+  // Which zone currently owns each H3 cell, so the Res 7 macro brush can skip (or confirm)
+  // children already painted into another active zone.
+  const cellOwner = useMemo(() => {
+    const owners = new Map<string, AdminZone>();
+    for (const zone of zones) {
+      for (const cell of zone.h3Cells ?? []) owners.set(cell, zone);
+    }
+    return owners;
+  }, [zones]);
+
   // One press on the map, or one dragged-over hex, adds or removes a single cell of the draft
   // boundary — the textarea, the map hexes and the cell count all read this same draft.
-  const paintCell = useCallback((cell: string, add: boolean) => {
-    setBoundaryDraft((prev) => {
-      const current = Array.from(
-        new Set(
-          prev
-            .split(/[\s,]+/)
-            .map((c) => c.trim())
-            .filter(Boolean),
-        ),
-      );
-      if (add === current.includes(cell)) return prev;
+  const paintCell = useCallback(
+    (cell: string, add: boolean) => {
+      const current = parseCells(boundaryDraftRef.current);
+      if (add === current.includes(cell)) return;
       const next = add ? [...current, cell] : current.filter((c) => c !== cell);
-      return next.join("\n");
-    });
-  }, []);
+      writeDraft(next.join("\n"), true);
+    },
+    [writeDraft],
+  );
+
+  // Res 7 macro brush on a Res 8 zone: h3-js cellToChildren(cell, 8) expands the dragged
+  // Res 7 cell into its seven Res 8 children, so one stroke paints or erases them together.
+  // Children owned by another active zone are skipped unless the operator confirms them.
+  const paintMacroCell = useCallback(
+    (cell: string, add: boolean) => {
+      const h3 = h3Ref.current;
+      const active = selected;
+      if (!h3 || !active) return;
+      let children: string[] = [];
+      try {
+        children = h3.cellToChildren(cell, 8);
+      } catch {
+        return;
+      }
+      if (children.length === 0) return;
+      const current = parseCells(boundaryDraftRef.current);
+      if (!add) {
+        const drop = new Set(children);
+        const next = current.filter((c) => !drop.has(c));
+        if (next.length !== current.length) writeDraft(next.join("\n"), true);
+        return;
+      }
+      const inDraft = new Set(current);
+      const foreign = children.filter((child) => {
+        if (inDraft.has(child)) return false;
+        const owner = cellOwner.get(child);
+        return Boolean(
+          owner &&
+            owner.zoneId !== active.zoneId &&
+            (owner.isActive || owner.status === "LIVE" || owner.status === "SOFT_LAUNCH"),
+        );
+      });
+      let skipForeign = false;
+      if (foreign.length > 0 && typeof window !== "undefined") {
+        const names = Array.from(
+          new Set(foreign.map((child) => cellOwner.get(child)?.zoneName ?? "another zone")),
+        );
+        skipForeign = !window.confirm(
+          `${foreign.length} Res 8 cell${foreign.length === 1 ? "" : "s"} already belong to ` +
+            `${names.join(", ")}. Add them to this draft anyway?`,
+        );
+      }
+      const skip = skipForeign ? new Set(foreign) : new Set<string>();
+      const added = children.filter((child) => !inDraft.has(child) && !skip.has(child));
+      if (added.length === 0) return;
+      writeDraft([...current, ...added].join("\n"), true);
+    },
+    [cellOwner, selected, writeDraft],
+  );
+
+  const handlePaintCell = useCallback(
+    (cell: string, add: boolean) => {
+      if (macroBrush && selected?.resolution === 8) {
+        paintMacroCell(cell, add);
+        return;
+      }
+      paintCell(cell, add);
+    },
+    [macroBrush, paintCell, paintMacroCell, selected?.resolution],
+  );
 
   const totals = useMemo(
     () => ({
@@ -429,6 +592,44 @@ export default function ZonesPage() {
       }
     },
     [load],
+  );
+
+  // The save bar only offers Save when the staged draft differs from the saved boundary.
+  const savedCells = useMemo(
+    () => new Set(selected ? (selected.h3Cells ?? []) : []),
+    [selected],
+  );
+  const draftDirty = useMemo(() => {
+    if (!selected) return false;
+    if (draftCells.length !== savedCells.size) return true;
+    return draftCells.some((cell) => !savedCells.has(cell));
+  }, [draftCells, savedCells, selected]);
+
+  // Clicking a zone on the map opens the right-hand panel straight on Summary — no popup step.
+  const selectFromMap = useCallback((zoneId: string) => {
+    setSelectedId(zoneId);
+    setTab("summary");
+  }, []);
+
+  const clearDraft = useCallback(() => writeDraft(""), [writeDraft]);
+
+  const saveDraft = useCallback(
+    (allowDisconnected = false) => {
+      if (!selected) return;
+      void run(
+        () =>
+          updateZoneBoundary(selected.zoneId, {
+            cells: draftCells,
+            expectedVersion: selected.boundaryVersion,
+            ...(allowDisconnected ? { allowDisconnected: true } : {}),
+            reason: allowDisconnected ? "Disconnected boundary accepted" : "Boundary edit",
+          }),
+        allowDisconnected
+          ? "Saved with disconnected islands"
+          : `Saved v${selected.boundaryVersion + 1}`,
+      );
+    },
+    [draftCells, run, selected],
   );
 
   // Inline Active / Inactive switch on a District header: toggling the district off pauses every
@@ -553,7 +754,7 @@ export default function ZonesPage() {
             onClick={() => goView("zones")}
           />
           <FilterChip
-            label="Dispatch (manual assign)"
+            label="Assign Riders"
             active={view === "dispatch"}
             onClick={() => goView("dispatch")}
           />
@@ -733,7 +934,13 @@ export default function ZonesPage() {
         <SectionCard
           title="Map"
           description={`${visible.length} zones · z${liveZoom} · ${
-            liveZoom < 9 ? "overview" : liveZoom <= 10 ? "zone borders" : "paint hexes"
+            liveZoom < 7
+              ? "states & districts"
+              : liveZoom < 10
+                ? "zone borders"
+                : tab === "area" && advancedEdit
+                  ? "Edit Area hexes"
+                  : "zone view"
           } · drag to pan`}
           bodyClassName="p-0"
         >
@@ -749,17 +956,20 @@ export default function ZonesPage() {
                   pmtilesUrl={config.indiaPmtilesUrl}
                   boundaryGeojsonUrl={config.indiaBoundaryGeojsonUrl}
                   zones={visible}
-                  hotspots={hotspots}
+                  hotspots={showHotspots ? hotspots : []}
                   selectedZoneId={selected?.zoneId ?? selectedId}
                   overlay={overlay}
-                  onSelect={setSelectedId}
+                  onSelect={selectFromMap}
                   onZoomChange={setZoom}
-                  hexGrid={hexGrid}
+                  hexGrid={hexGrid || editAreaActive}
+                  {...(editAreaActive && selected?.resolution === 8 ? { hexResolution: 8 } : {})}
                   paintMode={paintActive}
                   paintErase={paintErase}
-                  paintResolution={selected?.resolution ?? 7}
+                  paintResolution={
+                    macroBrush && selected?.resolution === 8 ? 7 : (selected?.resolution ?? 7)
+                  }
                   draftCells={draftCells}
-                  onPaintCell={paintCell}
+                  onPaintCell={handlePaintCell}
                   basemap={basemap}
                 />
               ) : (
@@ -776,9 +986,9 @@ export default function ZonesPage() {
                   if (!path) return null;
                   const active = selected?.zoneId === zone.zoneId;
                   const tone =
-                    overlay === "colors"
-                      ? zoneColor(zone.zoneId, zone.zoneCode)
-                      : (STATUS_TONE[zone.status] ?? "var(--color-muted-foreground)");
+                    overlay === "borders"
+                      ? "var(--color-muted-foreground)"
+                      : statusColor(zone.status);
                   return (
                     <path
                       key={zone.zoneId}
@@ -809,40 +1019,28 @@ export default function ZonesPage() {
                 </>
               )}
               <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-full border border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300">
-                {(["colors", "status", "demand", "cash"] as const).map((mode) => (
+                {ZONE_OVERLAYS.map((mode) => (
                   <button
                     key={mode}
                     type="button"
+                    aria-pressed={overlay === mode}
                     onClick={() => setOverlay(mode)}
                     className={
                       overlay === mode
                         ? "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-900"
                         : "rounded-full px-2 py-0.5"
                     }
-                  >
-                    {mode === "colors"
-                      ? "Zone Colors"
-                      : mode === "status"
-                        ? "Status"
+                    title={
+                      mode === "status"
+                        ? "Status: Open green, Testing amber, Paused grey, Not Ready dim slate"
                         : mode === "demand"
-                          ? "Demand"
-                          : "Cash Risk"}
+                          ? "Demand heat: zones carrying live orders"
+                          : "Zone borders: quiet muted outlines, no fills"
+                    }
+                  >
+                    {OVERLAY_LABEL[mode]}
                   </button>
                 ))}
-                <span className="mx-0.5 h-4 w-px bg-slate-700" />
-                <button
-                  type="button"
-                  aria-pressed={hexGrid}
-                  onClick={() => setHexGrid((v) => !v)}
-                  className={
-                    hexGrid
-                      ? "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-900"
-                      : "rounded-full px-2 py-0.5"
-                  }
-                  title="Draw each zone's individual H3 hexagons (Hex Grid) or only its merged outer border (Borders Only)"
-                >
-                  {hexGrid ? "Hex Grid" : "Borders Only"}
-                </button>
                 {config.indiaPmtilesUrl ? (
                   <>
                     <span className="mx-0.5 h-4 w-px bg-slate-700" />
@@ -859,7 +1057,7 @@ export default function ZonesPage() {
                         }
                         title={
                           mode === "dark"
-                            ? "Dark vector basemap"
+                            ? "Dark basemap"
                             : mode === "street"
                               ? "Light street basemap"
                               : "Esri World Imagery satellite tiles"
@@ -870,19 +1068,56 @@ export default function ZonesPage() {
                     ))}
                   </>
                 ) : null}
+                <span className="mx-0.5 h-4 w-px bg-slate-700" />
+                <button
+                  type="button"
+                  aria-pressed={layersOpen}
+                  onClick={() => setLayersOpen((v) => !v)}
+                  className={
+                    layersOpen
+                      ? "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-900"
+                      : "rounded-full px-2 py-0.5"
+                  }
+                  title="Layers: missed demand and the debug hex grid"
+                >
+                  Layers
+                </button>
               </div>
+              {layersOpen ? (
+                <div className="absolute left-3 top-14 z-20 w-56 space-y-2 rounded-lg border border-slate-700 bg-slate-900/95 p-3 text-[11px] text-slate-200 shadow-lg">
+                  <p className="font-medium">Layers</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Missed demand</span>
+                    <Switch
+                      checked={showHotspots}
+                      onCheckedChange={setShowHotspots}
+                      aria-label="Missed demand layer switch"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Hex grid (debug)</span>
+                    <Switch
+                      checked={hexGrid}
+                      onCheckedChange={setHexGrid}
+                      aria-label="Hex grid layer switch"
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    Hex outlines also come on by themselves while Edit Area is open.
+                  </p>
+                </div>
+              ) : null}
               <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-700 bg-slate-900/85 px-3 py-1.5 text-[11px] text-slate-300">
-                {overlay === "colors" ? (
-                  <span className="flex items-center gap-1.5">
-                    {ZONE_PALETTE.slice(0, 4).map((color) => (
+                {overlay === "status" ? (
+                  ZONE_STATUSES.map((status) => (
+                    <span key={status} className="flex items-center gap-1.5">
                       <span
-                        key={color}
                         className="inline-block size-2 rounded-full"
-                        style={{ backgroundColor: color }}
+                        style={{ backgroundColor: statusColor(status) }}
                       />
-                    ))}
-                    <span>Colored by zone</span>
-                  </span>
+                      {zoneStatusLabel(status)}
+                    </span>
+                  ))
                 ) : overlay === "demand" ? (
                   <>
                     <span>
@@ -899,20 +1134,7 @@ export default function ZonesPage() {
                     </span>
                   </>
                 ) : (
-                  <>
-                    <span>
-                      <span className="mr-1 inline-block size-2 rounded-full bg-emerald-400" />
-                      Live
-                    </span>
-                    <span>
-                      <span className="mr-1 inline-block size-2 rounded-full bg-amber-400" />
-                      Soft launch
-                    </span>
-                    <span>
-                      <span className="mr-1 inline-block size-2 rounded-full bg-slate-400" />
-                      Draft
-                    </span>
-                  </>
+                  <span>Zone outlines only — quiet 1.5 px borders, no fills</span>
                 )}
               </div>
             </div>
@@ -924,19 +1146,19 @@ export default function ZonesPage() {
             <SectionCard
               title={selected.zoneName}
               description={`${selected.stateCode} · ${selected.districtName} · v${selected.boundaryVersion}`}
-              actions={<StatusPill status={selected.status} />}
+              actions={<ZoneStatusPill status={selected.status} />}
               bodyClassName="p-0"
             >
               <Tabs value={tab} onValueChange={setTab} className="p-3">
                 <TabsList className="grid h-auto w-full grid-cols-5 gap-1">
-                  <TabsTrigger value="overview" className="px-2 text-[12px]">Overview</TabsTrigger>
+                  <TabsTrigger value="summary" className="px-2 text-[12px]">Summary</TabsTrigger>
                   <TabsTrigger value="riders" className="px-2 text-[12px]">Riders &amp; Cash</TabsTrigger>
                   <TabsTrigger value="fees" className="px-2 text-[12px]">Fees &amp; Surge</TabsTrigger>
-                  <TabsTrigger value="area" className="px-2 text-[12px]">Map Area</TabsTrigger>
+                  <TabsTrigger value="area" className="px-2 text-[12px]">Edit Area</TabsTrigger>
                   <TabsTrigger value="health" className="px-2 text-[12px]">Health &amp; History</TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="overview" className="mt-3 space-y-3">
+                <TabsContent value="summary" className="mt-3 space-y-3">
                   {/* Four real counters from GET /admin/zones/{zoneId}/health: a zone with no
                       data answers 0, never a placeholder. */}
                   <KpiStrip
@@ -1148,7 +1370,7 @@ export default function ZonesPage() {
                     )}
                   </div>
                   <div className="space-y-2 rounded-lg border border-border p-3">
-                    <p className="text-[12px] font-medium">Zone Cash Head</p>
+                    <p className="text-[12px] font-medium">Zone Manager (Cash)</p>
                     <Input
                       defaultValue={selected.zoneCashHeadName ?? ""}
                       placeholder="Name"
@@ -1260,18 +1482,61 @@ export default function ZonesPage() {
                 <TabsContent value="area" className="mt-3 space-y-3">
                   <p className="text-[12px] text-muted-foreground">
                     Grid size: Standard ~5 km² · Dense ~0.7 km² (H3 Res {selected.resolution}). Zoom
-                    the map to z10+, then click or hold-and-drag hexes to paint or erase cells
-                    (Shift + drag pans). Neighbouring zones stay faintly outlined so borders snap
-                    tight. You can also paste cell IDs.
+                    the map to z10+, then click or hold-and-drag hexes to add or erase cells
+                    (Shift + drag pans). Undo and Redo step through the staged draft, and nothing
+                    is saved until you press Save. You can also paste cell IDs.
                   </p>
                   {advancedEdit ? (
                     <>
+                  {/* Save bar: one click ends the draft, nothing reaches the API before it. */}
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 p-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!canUndo || busy}
+                      onClick={undoDraft}
+                      title="Undo the last draft change"
+                    >
+                      Undo
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!canRedo || busy}
+                      onClick={redoDraft}
+                      title="Redo the undone draft change"
+                    >
+                      Redo
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={draftCells.length === 0 || busy}
+                      onClick={clearDraft}
+                      title="Clear every staged draft cell"
+                    >
+                      Clear draft
+                    </Button>
+                    <span className="num text-[11px] text-muted-foreground">
+                      {formatNumber(draftCells.length)} hex ·{" "}
+                      {draftDirty ? "unsaved changes" : "matches saved"}
+                    </span>
+                    <Button
+                      size="sm"
+                      className="ml-auto"
+                      disabled={busy || !draftDirty}
+                      onClick={() => saveDraft(false)}
+                      title="Save the draft boundary as the next version"
+                    >
+                      Save v{selected.boundaryVersion + 1}
+                    </Button>
+                  </div>
                   <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
-                    <span className="text-[12px]">Paint on map</span>
+                    <span className="text-[12px]">Edit Area on map</span>
                     <Switch
                       checked={paintOn}
                       onCheckedChange={setPaintOn}
-                      aria-label="Paint on map switch"
+                      aria-label="Edit Area on map switch"
                     />
                   </div>
                   <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
@@ -1282,6 +1547,18 @@ export default function ZonesPage() {
                       aria-label="Erase mode switch"
                     />
                   </div>
+                  {selected.resolution === 8 ? (
+                    <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+                      <span className="text-[12px]">
+                        Res 7 macro brush (one drag paints all 7 Res 8 cells)
+                      </span>
+                      <Switch
+                        checked={macroBrush}
+                        onCheckedChange={setMacroBrush}
+                        aria-label="Res 7 macro brush switch"
+                      />
+                    </div>
+                  ) : null}
                   <div className="grid grid-cols-2 gap-2">
                     <Stat label="Draft cells" value={formatNumber(draftCells.length)} />
                     <Stat
@@ -1310,7 +1587,7 @@ export default function ZonesPage() {
                       <Textarea
                         id="boundary-cells"
                         value={boundaryDraft}
-                        onChange={(e) => setBoundaryDraft(e.target.value)}
+                        onChange={(e) => writeDraft(e.target.value, true)}
                         rows={5}
                         className="font-mono text-[11px]"
                       />
@@ -1319,37 +1596,9 @@ export default function ZonesPage() {
                   <div className="flex flex-wrap gap-2">
                     <Button
                       size="sm"
-                      disabled={busy}
-                      onClick={() => {
-                        void run(
-                          () =>
-                            updateZoneBoundary(selected.zoneId, {
-                              cells: draftCells,
-                              expectedVersion: selected.boundaryVersion,
-                              reason: "Boundary edit",
-                            }),
-                          `Saved v${selected.boundaryVersion + 1}`,
-                        );
-                      }}
-                    >
-                      Save v{selected.boundaryVersion + 1}
-                    </Button>
-                    <Button
-                      size="sm"
                       variant="outline"
                       disabled={busy}
-                      onClick={() =>
-                        void run(
-                          () =>
-                            updateZoneBoundary(selected.zoneId, {
-                              cells: draftCells,
-                              expectedVersion: selected.boundaryVersion,
-                              allowDisconnected: true,
-                              reason: "Disconnected boundary accepted",
-                            }),
-                          "Saved with disconnected islands",
-                        )
-                      }
+                      onClick={() => saveDraft(true)}
                     >
                       Allow disconnected
                     </Button>
@@ -1549,9 +1798,9 @@ export default function ZonesPage() {
             <>
               <SectionCard title="Overview" description="All zones in scope">
                 <div className="grid grid-cols-2 gap-2">
-                  <Stat label="Live Zones" value={formatNumber(totals.live)} />
-                  <Stat label="Draft Zones" value={formatNumber(totals.draft)} />
-                  <Stat label="Free Riders" value={formatNumber(totals.riders)} />
+                  <Stat label="Open zones" value={formatNumber(totals.live)} />
+                  <Stat label="Not Ready zones" value={formatNumber(totals.draft)} />
+                  <Stat label="Free riders" value={formatNumber(totals.riders)} />
                   <Stat label="Orders/hr" value={formatNumber(totals.orders)} />
                 </div>
               </SectionCard>
@@ -1723,7 +1972,7 @@ export default function ZonesPage() {
                             onCheckedChange={(v) => void setZoneActive(zone, v)}
                             aria-label={`Toggle ${zone.zoneName} active`}
                           />
-                          <StatusPill status={zone.status} />
+                          <ZoneStatusPill status={zone.status} />
                         </div>
                       );
                     })}
