@@ -461,12 +461,15 @@ camera plus foreground location; no unused/generic permission strings.
 
 The portal (`client/web/platform`) deploys to **Cloudflare Workers** via `@opennextjs/cloudflare`:
 the worker `faazio-portal` in `wrangler.jsonc` serves `.open-next/worker.js` + `.open-next/assets`.
-GitHub Actions (`.github/workflows/deploy-portal.yml`) runs the build and deploy on every push to
-`main` touching `client/web/platform/**` (`npm run deploy` =
-`opennextjs-cloudflare build && opennextjs-cloudflare deploy -- --keep-vars`), so Cloudflare's
-Workers Builds quota is never used. CI runs Node 22 (`engines.node`), and `public/robots.txt` +
-`metadata.robots` keep the console unindexed. Security headers come from `next.config.ts`
-`headers()` + `public/_headers` (with immutable `/_next/static/*` caching). See
+GitHub Actions (`.github/workflows/deploy-portal.yml`) ships **only the build that passed `Verify` on
+`main`**: the workflow is triggered by `Verify` completing (`workflow_run`, conclusion `success`) and
+skips unless that commit touched `client/web/platform/**`. GitHub Actions does the build
+(`npm run build:worker` = `opennextjs-cloudflare build`; `npm run deploy` =
+`npm run build:worker && npm run deploy:worker`), and `npm run deploy:worker`
+(`opennextjs-cloudflare deploy -- --keep-vars`) uploads that build output to the Worker — Cloudflare
+never builds, so its Workers Builds quota is never used. CI runs Node 22 (`engines.node`), and
+`public/robots.txt` + `metadata.robots` keep the console unindexed. Security headers come from
+`next.config.ts` `headers()` + `public/_headers` (with immutable `/_next/static/*` caching). See
 `docs/architecture/web-portal.md` → "Deployment (Cloudflare Workers)".
 
 Only `NEXT_PUBLIC_GATEWAY_URL` (and optionally `NEXT_PUBLIC_MEDIA_CDN_BASE`) is

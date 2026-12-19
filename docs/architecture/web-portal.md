@@ -1010,11 +1010,13 @@ npm test           # vitest run (logic tests, e.g. src/lib/api/__tests__/createP
 
 The portal is a standard Next.js App Router app deployed to **Cloudflare Workers** with
 `@opennextjs/cloudflare` (worker `faazio-portal`). GitHub Actions
-(`.github/workflows/deploy-portal.yml`) builds and deploys on every push to `main` that touches
-`client/web/platform/**` (and on manual dispatch) using `npm run deploy`
-(`opennextjs-cloudflare build` → `opennextjs-cloudflare deploy -- --keep-vars`). Cloudflare never
-builds the app, so no Workers Builds quota is consumed; CI runs Node 22 (`engines.node >=22.19.0`,
-matching Wrangler's minimum).
+(`.github/workflows/deploy-portal.yml`) ships **only the build that passed `Verify` on `main`**: it is
+triggered by `Verify` completing on `main` (`workflow_run`, conclusion `success`) and skips unless
+that commit touched `client/web/platform/**` (manual `workflow_dispatch` ships directly). GitHub
+Actions does the build — `npm run build:worker` (`opennextjs-cloudflare build`) — and
+`npm run deploy:worker` (`opennextjs-cloudflare deploy -- --keep-vars`) uploads that build output
+(`.open-next`) to the Worker. Cloudflare never builds the app, so no Workers Builds quota is consumed;
+CI runs Node 22 (`engines.node >=22.19.0`, matching Wrangler's minimum).
 The workflow needs repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (Edit
 Cloudflare Workers), and `app.faazio.com` is attached as the Worker's custom domain. No custom
 server or separate output bundle is required.

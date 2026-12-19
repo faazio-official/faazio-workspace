@@ -164,7 +164,7 @@ services:
         sync: false
       # Exact origins (no wildcard): the seller portal plus the landing page at the apex and www host,
       # which calls /public/* and /media/avif cross-origin to api.faazio.com. Keep the portal entry in
-      # sync with the Vercel deployment origin.
+      # sync with the Cloudflare Workers custom domain (https://app.faazio.com).
       - key: ALLOWED_ORIGINS
         value: https://app.faazio.com,https://www.faazio.com,https://faazio.com
       # Razorpay customer payments (UPI): RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET create the UPI order
