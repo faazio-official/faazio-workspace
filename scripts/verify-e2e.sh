@@ -24,11 +24,30 @@ trap cleanup EXIT
 
 if [ -z "${E2E_GATEWAY_URL:-}" ] && command -v docker >/dev/null 2>&1; then
   echo "== e2e: starting the throwaway gateway stack (docker-compose.test.yml) =="
-  compose up -d --build
+  # Start the dependencies first: the Postgres entrypoint answers its compose healthcheck on the
+  # Unix socket while it is still applying the migrations (its temporary init server listens on the
+  # socket only), so a gateway started at that moment exits on `db: ping postgres ... connection
+  # refused`. Wait for the real TCP server, then start the gateway against the seeded database.
+  compose up -d --build postgres valkey mongo
   stack_started=1
-  # The gateway image has no compose healthcheck: wait on its own /health probe instead of a sleep.
+  pg_ready=0
+  for _ in $(seq 1 150); do
+    if compose exec -T postgres pg_isready -h 127.0.0.1 -U postgres -d faazio >/dev/null 2>&1; then
+      pg_ready=1
+      break
+    fi
+    sleep 2
+  done
+  if [ "$pg_ready" != 1 ]; then
+    echo "e2e: the compose Postgres never accepted TCP connections on 5432" >&2
+    compose logs postgres >&2 || true
+    exit 1
+  fi
+  compose up -d gateway
+  # The gateway image has no compose healthcheck (distroless: no curl to run one), so wait on its
+  # own /health probe instead of a sleep.
   ready=0
-  for _ in $(seq 1 90); do
+  for _ in $(seq 1 60); do
     if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
       ready=1
       break
