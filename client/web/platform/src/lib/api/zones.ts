@@ -40,10 +40,10 @@ export interface AdminZone {
   multiPolygon?: [number, number][][][];
   liveOrders: number;
   freeRiders: number;
-  /** Optional live field: rolling 60-minute orders/hr (falls back to liveOrders until PR 2). */
-  ordersPerHour?: number;
-  /** Optional live field: total online riders (the tooltip hides it until the API sends it). */
-  ridersOnline?: number;
+  /** Rolling 60-minute orders placed in this zone (cancelled excluded) — the orders/hr rate. */
+  ordersPerHour: number;
+  /** Riders online in this zone (status ACTIVE), free or carrying a job. */
+  ridersOnline: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -265,6 +265,8 @@ export interface ZoneHealth {
   stateCode: string;
   windowMinutes: number;
   liveOrders: number;
+  /** Rolling 60-minute orders placed in this zone (cancelled excluded) — the orders/hr rate. */
+  ordersPerHour: number;
   unassignedOrders: number;
   freeRiders: number;
   busyRiders: number;

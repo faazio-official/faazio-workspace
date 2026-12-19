@@ -62,6 +62,10 @@ type AdminZone struct {
 	MultiPolygon [][][][2]float64 `json:"multiPolygon,omitempty"`
 	LiveOrders             int             `json:"liveOrders"`
 	FreeRiders             int             `json:"freeRiders"`
+	/** Rolling 60-minute orders placed in this zone (cancelled excluded) — the orders/hr rate. */
+	OrdersPerHour int `json:"ordersPerHour"`
+	/** Riders online in this zone (status ACTIVE). */
+	RidersOnline int `json:"ridersOnline"`
 	CreatedAt              string          `json:"createdAt"`
 	UpdatedAt              string          `json:"updatedAt"`
 }
@@ -937,6 +941,11 @@ func (r *Repo) AdminZones(ctx context.Context, district, state string, zoom int,
 		if z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID); z.LiveOrders < 0 {
 			z.LiveOrders = 0
 		}
+		// The map's free riders, orders/hr and online riders come from the same counters the
+		// inspector reads, so a zone's hover tooltip and the Summary panel never disagree.
+		z.FreeRiders = r.zoneFreeRiders(ctx, z.ZoneID)
+		z.OrdersPerHour = r.zoneOrdersPerHour(ctx, z.ZoneID)
+		z.RidersOnline = r.zoneOnlineRiders(ctx, z.ZoneID)
 		out = append(out, z)
 	}
 	return out, rows.Err()
@@ -988,6 +997,8 @@ func (r *Repo) AdminZoneByID(ctx context.Context, zoneID string) (AdminZone, err
 	applyZoneGeometry(&z)
 	z.LiveOrders, _ = r.zoneLiveOrders(ctx, z.ZoneID)
 	z.FreeRiders = r.zoneFreeRiders(ctx, z.ZoneID)
+	z.OrdersPerHour = r.zoneOrdersPerHour(ctx, z.ZoneID)
+	z.RidersOnline = r.zoneOnlineRiders(ctx, z.ZoneID)
 	return z, nil
 }
 
@@ -1012,6 +1023,19 @@ func (r *Repo) zoneFreeRiders(ctx context.Context, zoneID string) int {
 	_ = r.pool.QueryRow(ctx, `
 		select count(*) from delivery.delivery_boys
 		 where zone_id = $1 and status = 'ACTIVE' and is_available and current_load = 0`, zoneID).Scan(&n)
+	return n
+}
+
+// zoneOnlineRiders is every ACTIVE rider parked in the zone, free or carrying a job — the
+// "online" half of the free / online pair the map tooltip shows next to the free count.
+func (r *Repo) zoneOnlineRiders(ctx context.Context, zoneID string) int {
+	if r.pool == nil || zoneID == "" {
+		return 0
+	}
+	var n int
+	_ = r.pool.QueryRow(ctx, `
+		select count(*) from delivery.delivery_boys
+		 where zone_id = $1 and status = 'ACTIVE'`, zoneID).Scan(&n)
 	return n
 }
 

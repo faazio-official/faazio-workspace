@@ -1125,7 +1125,7 @@ export function ZoneBaseMap({
             />
             {hover.statusLabel}
           </span>
-          {/* 3. Orders per hour — the live count until the 60-minute rolling field lands. */}
+          {/* 3. Orders/hr — the zone's rolling 60-minute order rate. */}
           <span className="num mt-0.5 block text-slate-400">
             {hover.ordersPerHour} orders/hr
           </span>

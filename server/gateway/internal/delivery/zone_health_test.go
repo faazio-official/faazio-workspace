@@ -118,7 +118,7 @@ func TestNewZoneHealthEmptyShape(t *testing.T) {
 	}
 	for _, field := range []string{
 		`"o2aMinutes":null`, `"kptMinutes":null`, `"fmMinutes":null`, `"lmMinutes":null`,
-		`"liveOrders":0`, `"unassignedOrders":0`, `"freeRiders":0`, `"busyRiders":0`,
+		`"liveOrders":0`, `"ordersPerHour":0`, `"unassignedOrders":0`, `"freeRiders":0`, `"busyRiders":0`,
 		`"cancellations":0`, `"codCollectedPaisa":0`, `"riders":[]`, `"history":[]`,
 	} {
 		if !strings.Contains(string(raw), field) {
@@ -258,6 +258,131 @@ func TestZoneHealthNoRowsAndRealTimestamps(t *testing.T) {
 		}
 		if !filled.CODHandoverPending {
 			t.Error("COD must be flagged handover-pending: no cash-handover ledger exists yet")
+		}
+	})
+}
+
+// TestZoneOrdersPerHourAndOnlineRiders drives the rolling 60-minute orders/hr and the online /
+// free rider counters against Postgres: only orders placed in the zone over the last hour and
+// not cancelled count toward ordersPerHour, an order two hours old is outside the window, and
+// the zone list + detail carry the same free, online and orders/hr figures the health read does.
+func TestZoneOrdersPerHourAndOnlineRiders(t *testing.T) {
+	pool := testenv.Pool(t)
+	repo := New(pool)
+	ctx := context.Background()
+
+	var district, state string
+	if err := pool.QueryRow(ctx, `
+		select district_code, state_code from admins.district_master order by district_code limit 1`).
+		Scan(&district, &state); err != nil {
+		t.Skipf("no district to attach a test zone to: %v", err)
+	}
+
+	sfx := fmt.Sprintf("%d", time.Now().UnixNano())
+	zoneID := "zn-oph-" + sfx
+	cell := "cell-oph-" + sfx
+	freeRider := "rider-oph-free-" + sfx
+	busyRider := "rider-oph-busy-" + sfx
+	recentOrder := "co-oph-recent-" + sfx
+	oldOrder := "co-oph-old-" + sfx
+	cancelledOrder := "co-oph-cancel-" + sfx
+
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.zones
+		  (zone_code, zone_id, zone_name, district_code, state_code, is_active, status, resolution)
+		values ($1,$2,'Orders PH Test Zone',$3,$4,true,'LIVE',7)`,
+		"Z-"+sfx, zoneID, district, state); err != nil {
+		t.Fatalf("fatal error seeding the orders/hr test zone: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, orderID := range []string{recentOrder, oldOrder, cancelledOrder} {
+			_, _ = pool.Exec(context.Background(), `delete from checkout.orders where order_id=$1`, orderID)
+		}
+		_, _ = pool.Exec(context.Background(), `delete from delivery.delivery_boys where rider_id = any($1)`,
+			[]string{freeRider, busyRider})
+		_, _ = pool.Exec(context.Background(), `delete from delivery.zones where zone_id=$1`, zoneID)
+	})
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution)
+		values ($1,$2,7)`, cell, zoneID); err != nil {
+		t.Fatalf("fatal error seeding the orders/hr zone cell: %v", err)
+	}
+	seedRider := func(riderID, phone string, available bool, load int) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `
+			insert into delivery.delivery_boys
+			  (rider_id, user_id, zone_id, phone, full_name, state_code, hub_zone, city, pincode,
+			   vehicle_type, max_capacity, status, is_available, current_load)
+			values ($1,'user-1',$2,$3,'Orders PH Rider',$4,'HUB','Bengaluru','560001',
+			   'TWO_WHEELER',2,$5,$6,$7)`,
+			riderID, zoneID, phone, state, StatusActive, available, load); err != nil {
+			t.Fatalf("fatal error seeding the orders/hr rider: %v", err)
+		}
+	}
+	seedRider(freeRider, "+9197"+sfx[len(sfx)-8:], true, 0)
+	seedRider(busyRider, "+9196"+sfx[len(sfx)-8:], false, 1)
+
+	now := time.Now().UTC()
+	seedOrder := func(orderID string, placedAt time.Time, status string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `
+			insert into checkout.orders
+			  (order_id, order_number, user_id, placed_at, status, total_paisa, delivery_zone_id)
+			values ($1,$2,'user-1',$3,$4::order_status,1000,$5)`,
+			orderID, "#"+orderID, placedAt, status, cell); err != nil {
+			t.Fatalf("fatal error seeding the orders/hr checkout order: %v", err)
+		}
+	}
+	seedOrder(recentOrder, now.Add(-10*time.Minute), "Processing")
+	seedOrder(oldOrder, now.Add(-2*time.Hour), "Processing")
+	seedOrder(cancelledOrder, now.Add(-5*time.Minute), "Cancelled")
+
+	zone := AdminZone{ZoneID: zoneID, ZoneCode: "Z-" + sfx, DistrictCode: district, StateCode: state, Status: "LIVE"}
+
+	t.Run("zone_health", func(t *testing.T) {
+		health, err := repo.ZoneHealth(ctx, zone, zoneHealthWindowMinutes)
+		if err != nil {
+			t.Fatalf("fatal error in the zone health read: %v", err)
+		}
+		if health.OrdersPerHour != 1 {
+			t.Errorf("ordersPerHour = %d, want 1 (only the recent non-cancelled order)", health.OrdersPerHour)
+		}
+	})
+
+	t.Run("zone_list", func(t *testing.T) {
+		zones, err := repo.AdminZones(ctx, district, state, 10, nil)
+		if err != nil {
+			t.Fatalf("fatal error in the zone list read: %v", err)
+		}
+		var found *AdminZone
+		for i := range zones {
+			if zones[i].ZoneID == zoneID {
+				found = &zones[i]
+				break
+			}
+		}
+		if found == nil {
+			t.Fatalf("zone %s missing from AdminZones", zoneID)
+		}
+		if found.FreeRiders != 1 {
+			t.Errorf("list freeRiders = %d, want 1 (the available rider)", found.FreeRiders)
+		}
+		if found.RidersOnline != 2 {
+			t.Errorf("list ridersOnline = %d, want 2 (both ACTIVE riders)", found.RidersOnline)
+		}
+		if found.OrdersPerHour != 1 {
+			t.Errorf("list ordersPerHour = %d, want 1 (only the recent non-cancelled order)", found.OrdersPerHour)
+		}
+	})
+
+	t.Run("zone_detail", func(t *testing.T) {
+		detail, err := repo.AdminZoneByID(ctx, zoneID)
+		if err != nil {
+			t.Fatalf("fatal error in the zone detail read: %v", err)
+		}
+		if detail.FreeRiders != 1 || detail.RidersOnline != 2 || detail.OrdersPerHour != 1 {
+			t.Errorf("detail free/online/ordersPerHour = %d/%d/%d, want 1/2/1",
+				detail.FreeRiders, detail.RidersOnline, detail.OrdersPerHour)
 		}
 	})
 }

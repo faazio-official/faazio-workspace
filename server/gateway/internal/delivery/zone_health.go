@@ -26,6 +26,9 @@ const (
 	zoneHealthMaxBuckets    = zoneHealthWindowMinutes / zoneHealthBucketMinutes
 	zoneHealthHistoryLimit  = 20
 	zoneHealthMaxRiders     = 200
+	// The orders/hr figure is a rolling 60-minute count of orders placed in the zone, so it
+	// measures current demand (unlike liveOrders, which counts jobs still open right now).
+	zoneOrdersPerHourWindowMinutes = 60
 )
 
 // ZoneHealth is one zone's live operations read (GET /admin/zones/{zoneId}/health). Every field
@@ -44,6 +47,7 @@ type ZoneHealth struct {
 	StateCode           string            `json:"stateCode"`
 	WindowMinutes       int               `json:"windowMinutes"`
 	LiveOrders          int               `json:"liveOrders"`
+	OrdersPerHour       int               `json:"ordersPerHour"`
 	UnassignedOrders    int               `json:"unassignedOrders"`
 	FreeRiders          int               `json:"freeRiders"`
 	BusyRiders          int               `json:"busyRiders"`
@@ -209,6 +213,7 @@ func (r *Repo) ZoneHealth(ctx context.Context, zone AdminZone, windowMinutes int
 		return ZoneHealth{}, err
 	}
 	out.LiveOrders = counts.LiveOrders
+	out.OrdersPerHour = r.zoneOrdersPerHour(ctx, zone.ZoneID)
 	out.UnassignedOrders = counts.UnassignedOrders
 	out.FreeRiders = counts.FreeRiders
 	out.BusyRiders = counts.BusyRiders
@@ -250,6 +255,22 @@ func (r *Repo) ZoneHealth(ctx context.Context, zone AdminZone, windowMinutes int
 	}
 	out.History = history
 	return out, nil
+}
+
+// zoneOrdersPerHour is the zone's rolling 60-minute order rate: the orders placed in the zone
+// over the last hour, cancelled ones excluded, so orders/hr reflects live demand instead of the
+// jobs still open right now. It uses the same zone scope (zoneOrdersCTE) as the health read,
+// so a zone's rate and its stage averages always describe the same set of orders.
+func (r *Repo) zoneOrdersPerHour(ctx context.Context, zoneID string) int {
+	if r.pool == nil || zoneID == "" {
+		return 0
+	}
+	since := time.Now().UTC().Add(-time.Duration(zoneOrdersPerHourWindowMinutes) * time.Minute)
+	var n int
+	_ = r.pool.QueryRow(ctx, zoneOrdersCTE+`
+		select count(*) from zone_orders
+		 where placed_at >= $2::timestamptz and status <> 'CANCELLED'`, zoneID, since).Scan(&n)
+	return n
 }
 
 // zoneHealthCounts runs the five counters in one row: live jobs stamped with the zone,

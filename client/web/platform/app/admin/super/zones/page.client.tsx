@@ -568,7 +568,11 @@ export default function ZonesPage() {
       live: zones.filter((z) => z.status === "LIVE").length,
       draft: zones.filter((z) => z.status === "DRAFT").length,
       riders: zones.reduce((sum, z) => sum + z.freeRiders, 0),
-      orders: zones.reduce((sum, z) => sum + z.liveOrders, 0),
+      orders: zones.reduce(
+        (sum, z) =>
+          sum + (typeof z.ordersPerHour === "number" ? z.ordersPerHour : z.liveOrders),
+        0,
+      ),
     }),
     [zones],
   );
@@ -1167,6 +1171,18 @@ export default function ZonesPage() {
                         label: "Live orders",
                         value: healthLoading ? "…" : formatNumber(health?.liveOrders ?? selected.liveOrders),
                         info: "Open delivery jobs stamped with this zone (not CANCELLED, ROUTE_COMPLETE or RTO).",
+                      },
+                      {
+                        label: "Orders/hr (60m)",
+                        value: healthLoading
+                          ? "…"
+                          : formatNumber(
+                              health?.ordersPerHour ??
+                                (typeof selected.ordersPerHour === "number"
+                                  ? selected.ordersPerHour
+                                  : selected.liveOrders),
+                            ),
+                        info: "Orders placed in this zone over the rolling 60 minutes, cancelled ones excluded.",
                       },
                       {
                         label: "Unassigned",
