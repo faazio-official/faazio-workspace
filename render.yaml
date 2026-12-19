@@ -19,6 +19,7 @@
 #   SDUI layout edge purge on publish/rollback),
 #   GOOGLE_ROUTES_API_KEY (server-side Routes API key for road-aware delivery dispatch; optional —
 #   unset means the straight-line fallback), DELIVERY_MAX_DISPATCH_ATTEMPTS (default 5),
+#   DELIVERY_OFFER_TTL_SECONDS (rider offer window, default 30 s, bounds 15–120 s; 0255),
 #   MONGO_DATABASE=faazio, PRESCRIPTION_BUCKET=prescriptions,
 #   SUPABASE_URL=https://mivisyjvvizyyidjdjmh.supabase.co,
 #   R2_ACCOUNT_ID=28cbf78411f854a8a41a5b737e698004, R2_PUBLIC_BUCKET=faazio-public,

@@ -3556,6 +3556,52 @@ func (r *Repo) DeliveryContextForOrder(ctx context.Context, orderID string) (Del
 	return dc, true, nil
 }
 
+// UpsertOrderAlert opens (or refreshes) one admins.order_alerts row for the order (0255). The
+// order_alerts_open_idx partial unique index keeps a single open row per (customer_order_id,
+// kind), matching alerts.Repo.Scan's own upsert, so a repeated failure bumps last_seen instead
+// of stacking rows. The district is derived the same way the allocation board does (store →
+// seller) so a district admin's bell sees the alert too. A missing order inserts nothing.
+func (r *Repo) UpsertOrderAlert(ctx context.Context, orderID, kind, detail string) error {
+	if r.pool == nil {
+		return fmt.Errorf("checkout: database not configured")
+	}
+	if orderID == "" || kind == "" {
+		return nil
+	}
+	_, err := r.pool.Exec(ctx, `
+		insert into admins.order_alerts (alert_id, customer_order_id, kind, district, detail)
+		select gen_random_uuid()::text, o.order_id, $2::text,
+		       coalesce((select sl.district_code
+		                   from directory.stores st
+		                   left join sellers.sellers sl on sl.seller_id = st.seller_id
+		                  where st.id = any(o.vendor_store_ids) limit 1), ''),
+		       $3::text
+		  from checkout.orders o
+		 where o.order_id = $1
+		on conflict (customer_order_id, kind) where resolved_at is null
+		do update set last_seen = now(), district = excluded.district, detail = excluded.detail`,
+		orderID, kind, detail)
+	return err
+}
+
+// ResolveOrderAlert closes the open alert of that kind for the order. Idempotent: an order with
+// no open alert of the kind updates nothing. Used once a delivery job is assigned (0255), so the
+// bell only ever shows live auto-dispatch failures.
+func (r *Repo) ResolveOrderAlert(ctx context.Context, orderID, kind string) error {
+	if r.pool == nil {
+		return fmt.Errorf("checkout: database not configured")
+	}
+	if orderID == "" || kind == "" {
+		return nil
+	}
+	_, err := r.pool.Exec(ctx, `
+		update admins.order_alerts
+		   set resolved_at = now()
+		 where customer_order_id = $1 and kind = $2 and resolved_at is null`,
+		orderID, kind)
+	return err
+}
+
 // OrderTrackingForUser returns the lightweight status projection for one of the caller's own orders
 // (never cross-user). Used by the app's order-tracking poll so it does not refetch full orders.
 func (r *Repo) OrderTrackingForUser(ctx context.Context, orderID, userID string) (OrderTracking, bool, error) {

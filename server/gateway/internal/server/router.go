@@ -189,10 +189,12 @@ func NewRouter(d Deps) http.Handler {
 			HMSRole:              d.Config.HMSRole,
 			HMSEndpoint:          d.Config.HMSEndpoint,
 			RingingAckSeconds:    d.Config.HMSRingingAckSeconds,
-		}).WithPushNudger(d.PushNudger)
-	if d.WorkersCtx != nil && d.Pool != nil {
-		go deliveryHandler.RunExpiry(d.WorkersCtx)
-	}
+		}).WithPushNudger(d.PushNudger).
+		// Offer TTL (0255): DELIVERY_OFFER_TTL_SECONDS (default 30 s) is the window every
+		// offer path uses — expires_at, the re-offer window and the push acceptSeconds.
+		WithOfferTTL(d.Config.DeliveryOfferTTLSeconds)
+	// The expiry/offer/call sweeper and the packed-order retry sweeper are started after
+	// checkout wires its retrier below, so the worker never reads a half-wired handler.
 
 	// Server-authoritative delivery pricing: weather budget/override (Weather Union) + festival
 	// calendar. Checkout reads the rider surge card via deliveryHandler (contracts.SurgeReader).
@@ -285,10 +287,18 @@ func NewRouter(d Deps) http.Handler {
 		go alerts.NewWorker(alertsRepo, 30*time.Second, slog.Default()).Run(d.WorkersCtx)
 	}
 	blood.NewHandler(bloodRepo, d.Cache, adminsRepo, notificationsRepo).Register(r)
-	checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
+	checkoutHandler := checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).
 		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithDeliveryCanceller(deliveryHandler).
-		WithSellerDeletionDrainer(sellersRepo).Register(r)
+		WithSellerDeletionDrainer(sellersRepo)
+	checkoutHandler.Register(r)
+	// Packed-order retry (0255): the delivery sweeper re-runs checkout's own order-ready
+	// dispatch for PACKED orders that still have no rider, so a failed dispatch heals itself
+	// instead of waiting for the 5-minute STALE_NO_RIDER bell. Wired before the worker starts.
+	deliveryHandler.WithAutoDispatchRetrier(checkoutHandler)
+	if d.WorkersCtx != nil && d.Pool != nil {
+		go deliveryHandler.RunExpiry(d.WorkersCtx)
+	}
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
 	// SDUI control plane (0148): versioned, district-targeted screen layouts + R2 upload signing.

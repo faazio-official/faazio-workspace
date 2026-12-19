@@ -39,6 +39,51 @@ type Handler struct {
 	// geofenceMaxMeters is how close the rider's live heartbeat must be to a stop before an
 	// arrival/completion is accepted (DELIVERY_GEOFENCE_MAX_METERS). Zero disables the gate.
 	geofenceMaxMeters float64
+	// offerTTL is the rider offer window (DELIVERY_OFFER_TTL_SECONDS, default DefaultOfferTTL).
+	// It is the expires_at the accept endpoint enforces, the re-offer window and the
+	// acceptSeconds the rider push carries, so the server and the app's countdown agree.
+	offerTTL time.Duration
+	// readyRetry re-runs checkout's order-ready dispatch for a PACKED order the retry sweeper
+	// picked back up (0255). nil disables the sweeper (the STALE_NO_RIDER bell still fires).
+	readyRetry contracts.DeliveryReadyRetry
+}
+
+// Offer TTL bounds (0153). The default is Swiggy/Zomato's 30 s window; the gateway clamps the
+// configured value to these bounds, so a misconfigured offer window can never be zero (an offer
+// nobody can accept) or so long a rider's job table stalls behind one offer.
+const (
+	DefaultOfferTTLSeconds = 30
+	MinOfferTTLSeconds     = 15
+	MaxOfferTTLSeconds     = 120
+	// DefaultOfferTTL is the offer window when DELIVERY_OFFER_TTL_SECONDS is unset.
+	DefaultOfferTTL = DefaultOfferTTLSeconds * time.Second
+)
+
+// WithOfferTTL sets the rider offer window in seconds (DELIVERY_OFFER_TTL_SECONDS). A value
+// outside MinOfferTTLSeconds..MaxOfferTTLSeconds falls back to DefaultOfferTTL, so a bad config
+// is the documented default rather than an invented window.
+func (h *Handler) WithOfferTTL(seconds int) *Handler {
+	if seconds < MinOfferTTLSeconds || seconds > MaxOfferTTLSeconds {
+		seconds = DefaultOfferTTLSeconds
+	}
+	h.offerTTL = time.Duration(seconds) * time.Second
+	return h
+}
+
+// offerWindow is the offer window every offer path uses: expires_at on the job, the re-offer
+// window after a rejection and the push payload's acceptSeconds.
+func (h *Handler) offerWindow() time.Duration {
+	if h.offerTTL < MinOfferTTLSeconds*time.Second || h.offerTTL > MaxOfferTTLSeconds*time.Second {
+		return DefaultOfferTTL
+	}
+	return h.offerTTL
+}
+
+// WithAutoDispatchRetrier attaches checkout's order-ready dispatch so the 30 s retry sweeper can
+// re-run a failed dispatch for a PACKED order (0255). nil disables the sweeper.
+func (h *Handler) WithAutoDispatchRetrier(retrier contracts.DeliveryReadyRetry) *Handler {
+	h.readyRetry = retrier
+	return h
 }
 
 // NewHandler builds the delivery handler. A nil matrix means the route matrix is not configured;
@@ -56,6 +101,7 @@ func NewHandler(repo *Repo, c *cache.Cache, audit contracts.AuditWriter, notifie
 		repo: repo, cache: c, audit: audit, notifier: notifier, matrix: matrix, orders: orders,
 		maxDispatchAttempts: maxDispatchAttempts,
 		geofenceMaxMeters:   DefaultGeofenceMaxMeters,
+		offerTTL:            DefaultOfferTTL,
 	}
 }
 
@@ -1426,6 +1472,12 @@ func (h *Handler) DispatchOrder(ctx context.Context, req contracts.DeliveryDispa
 		RequireOTP:        req.RequireOTP,
 		PayoutAmountPaisa: req.PayoutAmountPaisa,
 	}, req.StateCode)
+	// 0255: a concurrent dispatch for the same order + store won the race between the
+	// HasCustomerOrder read above and the insert, so the partial unique index rejected this
+	// one. The job exists and the winner already pinged the rider: this call is idempotent.
+	if errors.Is(err, ErrAlreadyDispatched) {
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -1469,7 +1521,7 @@ func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode s
 	if prepMins > 0 {
 		etaSeconds += int64(prepMins) * 60
 	}
-	expires := time.Now().Add(45 * time.Second)
+	expires := time.Now().Add(h.offerWindow())
 	district, _ := h.repo.StoreDistrict(ctx, req.StoreID)
 	order := Order{
 		OrderID: orderID, CustomerOrderID: req.CustomerOrderID, StoreID: req.StoreID,
@@ -1908,7 +1960,7 @@ func (h *Handler) retryReleasedOrder(ctx context.Context, order Order, stateCode
 	}
 	updated, err := h.repo.ReassignOrder(
 		ctx, order.OrderID, next.Rider.RiderID,
-		time.Now().Add(45*time.Second),
+		time.Now().Add(h.offerWindow()),
 		approachMeters+dropMeters, approachSeconds+dropSeconds,
 	)
 	if err != nil {
@@ -1930,9 +1982,10 @@ func (h *Handler) retryReleasedOrder(ctx context.Context, order Order, stateCode
 	return true, nil
 }
 
-// ExpireOffers releases ASSIGNED jobs whose 45 s accept window elapsed and re-offers them to the
-// next candidate. It is safe to run on multiple gateway instances: the conditional reject makes
-// exactly one worker win a given order, and an accepted order is never touched.
+// ExpireOffers releases ASSIGNED jobs whose accept window (DELIVERY_OFFER_TTL_SECONDS) elapsed
+// and re-offers them to the next candidate. It is safe to run on multiple gateway instances: the
+// conditional reject makes exactly one worker win a given order, and an accepted order is never
+// touched.
 func (h *Handler) ExpireOffers(ctx context.Context) (int, error) {
 	ids, err := h.repo.ExpiredAssignments(ctx, 25)
 	if err != nil {
@@ -1972,15 +2025,63 @@ const (
 	deliveryCallActiveTTL = 2 * time.Hour
 )
 
+// The packed-order retry sweeper (0255). A PACKED order whose pack-time dispatch failed — no
+// rider free, a Routes outage or a database error — used to wait for a human until the
+// 5-minute STALE_NO_RIDER bell. Every 30 s the sweeper re-runs checkout's own dispatch for the
+// oldest such orders, bounded per tick so one slow tick never starves the offer expiry sweep.
+const (
+	packedRetryAfter = 60 * time.Second
+	packedRetryBatch = 25
+	packedRetryEvery = 30 * time.Second
+)
+
+// RetryAwaitingDispatch re-runs checkout's order-ready dispatch for PACKED orders that have
+// waited past packedRetryAfter with a store split that still has no live delivery job and is
+// under the dispatch-attempt cap (DELIVERY_MAX_DISPATCH_ATTEMPTS). It returns how many orders
+// were retried; a per-order failure is logged with the order id and never swallowed, so a Routes
+// outage or a database error is a warning line instead of silence.
+func (h *Handler) RetryAwaitingDispatch(ctx context.Context) (int, error) {
+	if h.readyRetry == nil {
+		return 0, nil
+	}
+	ids, err := h.repo.PackedOrdersAwaitingDispatch(ctx, packedRetryAfter, h.maxDispatchAttempts, packedRetryBatch)
+	if err != nil {
+		return 0, err
+	}
+	retried := 0
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return retried, err
+		}
+		if err := h.readyRetry.RetryOrderDispatch(ctx, id); err != nil {
+			slog.Warn("delivery: packed order dispatch retry failed", "customer_order_id", id, "err", err)
+			continue
+		}
+		retried++
+	}
+	return retried, nil
+}
+
 // RunExpiry sweeps elapsed offers until ctx is cancelled. Started by the composition root when a
 // database is configured.
 func (h *Handler) RunExpiry(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	retry := time.NewTicker(packedRetryEvery)
+	defer retry.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-retry.C:
+			// Self-healing auto-dispatch: a PACKED order with no rider is retried here instead
+			// of waiting for the Super Admin bell.
+			n, err := h.RetryAwaitingDispatch(ctx)
+			if err != nil {
+				slog.Warn("delivery: packed-order retry sweep failed", "err", err)
+			} else if n > 0 {
+				slog.Info("delivery: packed orders re-dispatched", "count", n)
+			}
 		case <-ticker.C:
 			n, err := h.ExpireOffers(ctx)
 			if err != nil {
@@ -2429,7 +2530,7 @@ func (h *Handler) notifyRider(ctx context.Context, rider Rider, order Order) {
 	if h.notifier == nil || rider.UserID == "" {
 		return
 	}
-	ttl := 45
+	ttl := int(h.offerWindow() / time.Second)
 	_ = h.notifier.Enqueue(ctx, rider.UserID, "delivery_assigned",
 		"New delivery assigned",
 		"Open Faazio Delivery Partner to accept before the offer expires.",

@@ -8,6 +8,12 @@
 //	STALE_PICKUP         an assigned pickup stop stayed PENDING for > 10 min.
 //	RIDER_UNREACHABLE    an active rider's heartbeat went stale for > 5 min.
 //
+// STALE_AUTO_DISPATCH (0255) is the one kind this scanner does not derive: the checkout pack
+// path writes it when the order-ready auto-dispatch itself fails (a Routes outage, a database
+// error), and resolves it once the order has a delivery job — see checkout/handler.go
+// (autoDispatchFailed / resolveAutoDispatchAlert). Scan never touches it, so it can never be
+// resolved by a rule that does not know about the failure.
+//
 // A row auto-resolves the moment its condition stops holding, so the portal only ever sees live
 // problems. Acking suppresses the ring but keeps the row visible until it resolves.
 package alerts

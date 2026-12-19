@@ -1128,6 +1128,13 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired, status, acceptedAt, o.SplitID, o.TipPaisa,
 		o.ZoneID)
 	if err != nil {
+		// 0255: two concurrent dispatches for the same customer order + store split both pass
+		// the HasCustomerOrder read check, and the partial unique index rejects the loser's
+		// insert. Map it to the typed sentinel so the caller can finish idempotently instead of
+		// failing with a duplicate job already committed by the winner.
+		if isUniqueViolation(err) {
+			return Order{}, ErrAlreadyDispatched
+		}
 		return Order{}, err
 	}
 	for i := range stops {
@@ -1631,6 +1638,61 @@ func (r *Repo) HasCustomerOrder(ctx context.Context, customerOrderID, storeID st
 		                   and status not in ('REJECTED','CANCELLED'))`,
 		customerOrderID, storeID).Scan(&exists)
 	return exists, err
+}
+
+// PackedOrdersAwaitingDispatch returns the customer order ids of PACKED checkout orders that have
+// waited past `after` with a store split that still has no live delivery job and has used fewer
+// than maxAttempts dispatch rounds — the work list of the self-healing retry sweeper (0255).
+//
+// A dispatch round is one delivery.delivery_orders row for the split: the reject→reassign chain
+// reuses that row, so the row count is a durable attempt cap with no new column. Only an order
+// that passes the same gates checkout's pack-time dispatch applies is returned (a PAID delivery
+// order), so the sweeper never retries an unpaid UPI order that is legitimately waiting for the
+// payment webhook, never retries a PICKUP order, and never retries an order whose splits all have
+// a job. Oldest first, capped at limit so one tick can never run away.
+func (r *Repo) PackedOrdersAwaitingDispatch(ctx context.Context, after time.Duration, maxAttempts, limit int) ([]string, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 25
+	}
+	rows, err := r.pool.Query(ctx, `
+		select o.order_id
+		  from checkout.orders o
+		 where o.status = 'PACKED'
+		   and coalesce(o.payment_status, '') = 'PAID'
+		   and coalesce(o.fulfillment::text, '') in ('', 'DELIVERY')
+		   and coalesce(o.status_date, o.placed_at) <= now() - make_interval(secs => $1)
+		   and exists (
+		     select 1
+		       from unnest(o.vendor_store_ids) as sid(store_id)
+		      where not exists (
+		              select 1 from delivery.delivery_orders d
+		               where d.customer_order_id = o.order_id
+		                 and d.store_id = sid.store_id
+		                 and `+openJobFilter+`)
+		        and (select count(*) from delivery.delivery_orders d
+		              where d.customer_order_id = o.order_id
+		                and d.store_id = sid.store_id) < $2)
+		 order by coalesce(o.status_date, o.placed_at)
+		 limit $3`, after.Seconds(), maxAttempts, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return ids, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // OrderByID returns one order (any rider) for the internal dispatch fallback chain.

@@ -183,7 +183,7 @@ type allocateRequest struct {
 	RiderID    string `json:"riderId"`
 	PayoutMode string `json:"payoutMode"`
 	// Immediate is the Super Admin manual-immediate path: the job lands already ACCEPTED with no
-	// 45 s offer window, so a rider already carrying a stacked route takes it without ringing.
+	// offer window, so a rider already carrying a stacked route takes it without ringing.
 	// Auto-dispatch never sets it.
 	Immediate bool `json:"immediate"`
 	// AllowInactiveZone is the operator's explicit override for allocating to a rider whose zone
@@ -193,8 +193,8 @@ type allocateRequest struct {
 }
 
 // allocateOrder is the mandatory manual assignment path: the admin picks the rider and the payout
-// mode, and the gateway creates (or re-offers) the job with a fresh 45-second accept window, or
-// with no window at all when immediate=true.
+// mode, and the gateway creates (or re-offers) the job with a fresh accept window
+// (DELIVERY_OFFER_TTL_SECONDS), or with no window at all when immediate=true.
 func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	var req allocateRequest
 	if err := httpx.Decode(r, &req); err != nil {
@@ -287,7 +287,7 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	var expires *time.Time
 	if !req.Immediate {
-		exp := time.Now().Add(45 * time.Second)
+		exp := time.Now().Add(h.offerWindow())
 		expires = &exp
 	}
 	mode := payoutModeOrDefault(req.PayoutMode)

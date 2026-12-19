@@ -1193,6 +1193,17 @@ type DeliveryCanceller interface {
 	CancelForCustomerOrder(ctx context.Context, customerOrderID, reason string) error
 }
 
+// DeliveryReadyRetry re-runs the order-ready auto-dispatch for one PACKED order the delivery
+// retry sweeper picked back up (0255). A PACKED order whose pack-time dispatch failed (no rider
+// free, a Routes outage or a database error) is retried here instead of waiting for a human.
+// Implemented by checkout.Handler, which owns the order context and composes the dispatch
+// request (payment gate, handover OTP, per-store splits); delivery owns the ticker and the
+// candidate query, so the two contexts stay one-directional. A nil error means the retry ran —
+// the order itself is never moved by this call, and an error leaves it PACKED for the next tick.
+type DeliveryReadyRetry interface {
+	RetryOrderDispatch(ctx context.Context, customerOrderID string) error
+}
+
 // ErrSellerDeleting is returned when a customer adds to cart or places an order with a seller whose
 // Super Admin deletion is queued (status PENDING_DELETION). The seller is already hidden; this stops
 // the last race where a cached catalogue still lists their items.

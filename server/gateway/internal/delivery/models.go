@@ -129,6 +129,12 @@ var ErrNotFound = errors.New("delivery: not found")
 // ErrConflict is returned when a mutation is invalid for the current state.
 var ErrConflict = errors.New("delivery: state conflict")
 
+// ErrAlreadyDispatched is returned when a live (or completed) job already exists for the
+// customer order + store split — the partial unique index on delivery.delivery_orders (0255)
+// raised a unique violation because a concurrent dispatch won the race. It wraps ErrConflict so
+// the admin HTTP path still answers 409, and DispatchOrder treats it as idempotent success.
+var ErrAlreadyDispatched = fmt.Errorf("delivery: order already has a live job: %w", ErrConflict)
+
 // ErrPaymentRequired is returned when a COD drop is marked DELIVERED before the rider confirmed
 // "Payment received" (migration 0077).
 var ErrPaymentRequired = errors.New("delivery: payment not received")

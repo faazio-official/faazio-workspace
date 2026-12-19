@@ -42,6 +42,12 @@ type Config struct {
 	GoogleRoutesAPIKey string
 	// DeliveryMaxDispatchAttempts caps the reject→reassign fallback chain (initial offer + retries).
 	DeliveryMaxDispatchAttempts int
+	// DeliveryOfferTTLSeconds is the rider offer window (DELIVERY_OFFER_TTL_SECONDS, default 30 s,
+	// accepted 15–120 s; anything else falls back to the default). It is the offer's expires_at
+	// the accept endpoint enforces, the re-offer window and the acceptSeconds the rider push
+	// carries, so the rider app's countdown and the server never disagree. A shorter window
+	// re-offers faster; a longer one gives a rider more time to reach the counter.
+	DeliveryOfferTTLSeconds int
 	// DeliveryGeofenceMaxMeters is how close the rider's live heartbeat must be to a stop before a
 	// pickup arrival or drop completion is accepted (DELIVERY_GEOFENCE_MAX_METERS, default 250 m).
 	// It is applied only when both the rider heartbeat and the stop coordinates exist. Set 0 (or a
@@ -147,6 +153,7 @@ func Load() Config {
 		FirebaseProjectID:           env("FIREBASE_PROJECT_ID", ""),
 		GoogleRoutesAPIKey:          env("GOOGLE_ROUTES_API_KEY", ""),
 		DeliveryMaxDispatchAttempts: envInt("DELIVERY_MAX_DISPATCH_ATTEMPTS", 5),
+		DeliveryOfferTTLSeconds:     envIntBetween("DELIVERY_OFFER_TTL_SECONDS", 30, 15, 120),
 		DeliveryGeofenceMaxMeters:   envOptionalInt("DELIVERY_GEOFENCE_MAX_METERS", 250),
 		ZomatoWeatherUnionBaseURL:   env("ZOMATO_WEATHER_UNION_BASE_URL", ""),
 		ZomatoWeatherUnionKey:       env("ZOMATO_WEATHER_UNION_KEY", ""),
@@ -250,6 +257,22 @@ func envOptionalInt(key string, fallback int) int {
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
 	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+// envIntBetween reads an integer that must stay inside [min, max]. A value outside the window (or
+// an unparsable one) falls back to the default rather than clamping, so a typo'd offer window is
+// the documented default instead of a silently invented number. Used by
+// DELIVERY_OFFER_TTL_SECONDS (15–120 s).
+func envIntBetween(key string, fallback, min, max int) int {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < min || n > max {
 		return fallback
 	}
 	return n

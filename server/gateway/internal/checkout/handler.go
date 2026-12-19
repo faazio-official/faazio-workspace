@@ -1739,9 +1739,15 @@ func (h *Handler) drainSellerDeletions(ctx context.Context, status string) {
 	}()
 }
 
+// OrderAlertStaleAutoDispatch is the admins.order_alerts kind an order-ready auto-dispatch
+// failure opens (0255). The order stays PACKED — the seller's "Mark packed" already answered
+// 200 — and the delivery retry sweeper (delivery/handler.go, RetryAwaitingDispatch) picks it up
+// on its 30 s tick; the alert resolves once the order has a delivery job.
+const OrderAlertStaleAutoDispatch = "STALE_AUTO_DISPATCH"
+
 // autoDispatch queues the ready order for rider assignment. Best-effort: the order is already
-// PACKED, and a failed/unavailable dispatch is left for an admin to assign manually. Runs in the
-// background so a slow Routes API call never delays the seller's status action.
+// PACKED, and a failed/unavailable dispatch is left for the retry sweeper or an admin. Runs in
+// the background so a slow Routes API call never delays the seller's status action.
 func (h *Handler) autoDispatch(ctx context.Context, orderID string) {
 	if h.stores == nil || h.delivery == nil {
 		return
@@ -1750,51 +1756,130 @@ func (h *Handler) autoDispatch(ctx context.Context, orderID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(base, 20*time.Second)
 		defer cancel()
-		dc, ok, err := h.repo.DeliveryContextForOrder(ctx, orderID)
-		if err != nil || !ok || (dc.Fulfillment != "" && dc.Fulfillment != "DELIVERY") ||
-			len(dc.StoreIDs) == 0 || dc.Latitude == nil || dc.Longitude == nil {
-			return
-		}
-		// Payment gate (0078): only a confirmed (PAID) order is dispatchable. A PENDING_PAYMENT UPI
-		// order is never handed to a rider here — the webhook releases it once payment is captured.
-		if ps, paidOK, err := h.repo.OrderPaymentStatusByID(ctx, dc.OrderID); err != nil || !paidOK || ps != "PAID" {
-			return
-		}
-		// Handover OTP is mandatory for the cash/UPI rails (COD includes pay-by-QR at the door;
-		// UPI is the in-app rail). The delivery context generates and delivers it to the customer.
-		method, _, _ := h.repo.OrderPaymentMethodByID(ctx, dc.OrderID)
-		requireOTP := strings.EqualFold(method, "COD") || strings.EqualFold(method, "UPI")
-		// Multi-seller split (0221): one customer order with N vendor stores yields N independent
-		// rider pickup jobs. Each store's split job is dispatched and tracked on its own, so a
-		// 5-item order across 3 sellers creates 3 pickups — never just the first store.
-		for _, storeID := range dc.StoreIDs {
-			storeID = strings.TrimSpace(storeID)
-			if storeID == "" {
-				continue
-			}
-			store, ok, err := h.stores.ByID(ctx, storeID)
-			if err != nil || !ok || store.Latitude == nil || store.Longitude == nil ||
-				strings.TrimSpace(store.StateCode) == "" {
-				continue
-			}
-			_, _ = h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
-				CustomerOrderID: dc.OrderID,
-				CustomerUserID:  dc.UserID,
-				StoreID:         store.ID,
-				StoreName:       store.Name,
-				StoreAddress:    store.Address,
-				StoreLatitude:   *store.Latitude,
-				StoreLongitude:  *store.Longitude,
-				StateCode:       store.StateCode,
-				CustomerName:    dc.CustomerName,
-				CustomerPhone:   dc.CustomerPhone,
-				CustomerAddress: dc.CustomerAddr,
-				DropLatitude:    *dc.Latitude,
-				DropLongitude:   *dc.Longitude,
-				RequireOTP:      requireOTP,
-			})
-		}
+		// The failure is already logged and alerted inside dispatchPackedOrder, so the
+		// goroutine has nothing to return it to. The order stays PACKED for the sweeper.
+		_ = h.dispatchPackedOrder(ctx, orderID)
 	}()
+}
+
+// RetryOrderDispatch re-runs the order-ready auto-dispatch for one PACKED order the delivery
+// retry sweeper picked back up (0255). Synchronous, so the sweeper logs the returned error with
+// the order id; the order itself is never moved here and stays PACKED for the next tick.
+// Implemented for contracts.DeliveryReadyRetry.
+func (h *Handler) RetryOrderDispatch(ctx context.Context, customerOrderID string) error {
+	if h.repo == nil || h.stores == nil || h.delivery == nil {
+		return errors.New("checkout: auto-dispatch retry is not configured")
+	}
+	return h.dispatchPackedOrder(ctx, customerOrderID)
+}
+
+// dispatchPackedOrder runs the order-ready auto-dispatch for one PACKED order: the delivery
+// context, the confirmed-payment gate, the handover-OTP rail and one dispatch per store split
+// (0221). A dispatch failure is logged and alerted (autoDispatchFailed) and returned, so a
+// Routes outage or a database error is never lost; a nil error means every split was handled
+// (a rider may still be unavailable, which is STALE_NO_RIDER's job, not a failure here).
+func (h *Handler) dispatchPackedOrder(ctx context.Context, orderID string) error {
+	dc, ok, err := h.repo.DeliveryContextForOrder(ctx, orderID)
+	if err != nil {
+		return h.autoDispatchFailed(ctx, orderID, err)
+	}
+	if !ok || (dc.Fulfillment != "" && dc.Fulfillment != "DELIVERY") ||
+		len(dc.StoreIDs) == 0 || dc.Latitude == nil || dc.Longitude == nil {
+		return nil
+	}
+	// Payment gate (0078): only a confirmed (PAID) order is dispatchable. A PENDING_PAYMENT UPI
+	// order is never handed to a rider here — the webhook releases it once payment is captured.
+	ps, paidOK, err := h.repo.OrderPaymentStatusByID(ctx, dc.OrderID)
+	if err != nil {
+		return h.autoDispatchFailed(ctx, orderID, err)
+	}
+	if !paidOK || ps != "PAID" {
+		return nil
+	}
+	// Handover OTP is mandatory for the cash/UPI rails (COD includes pay-by-QR at the door;
+	// UPI is the in-app rail). The delivery context generates and delivers it to the customer.
+	method, _, _ := h.repo.OrderPaymentMethodByID(ctx, dc.OrderID)
+	requireOTP := strings.EqualFold(method, "COD") || strings.EqualFold(method, "UPI")
+	// Multi-seller split (0221): one customer order with N vendor stores yields N independent
+	// rider pickup jobs. Each store's split job is dispatched and tracked on its own, so a
+	// 5-item order across 3 sellers creates 3 pickups — never just the first store.
+	var dispatchErr error
+	assigned := false
+	for _, storeID := range dc.StoreIDs {
+		storeID = strings.TrimSpace(storeID)
+		if storeID == "" {
+			continue
+		}
+		store, ok, err := h.stores.ByID(ctx, storeID)
+		if err != nil {
+			dispatchErr = h.autoDispatchFailed(ctx, orderID, err)
+			continue
+		}
+		if !ok || store.Latitude == nil || store.Longitude == nil ||
+			strings.TrimSpace(store.StateCode) == "" {
+			continue
+		}
+		got, err := h.delivery.DispatchOrder(ctx, contracts.DeliveryDispatchRequest{
+			CustomerOrderID: dc.OrderID,
+			CustomerUserID:  dc.UserID,
+			StoreID:         store.ID,
+			StoreName:       store.Name,
+			StoreAddress:    store.Address,
+			StoreLatitude:   *store.Latitude,
+			StoreLongitude:  *store.Longitude,
+			StateCode:       store.StateCode,
+			CustomerName:    dc.CustomerName,
+			CustomerPhone:   dc.CustomerPhone,
+			CustomerAddress: dc.CustomerAddr,
+			DropLatitude:    *dc.Latitude,
+			DropLongitude:   *dc.Longitude,
+			RequireOTP:      requireOTP,
+		})
+		if err != nil {
+			// A Routes outage, a database error or the "rider at capacity" conflict: the
+			// order stays PACKED and the dispatch itself was the failure — record it.
+			dispatchErr = h.autoDispatchFailed(ctx, orderID, err)
+			continue
+		}
+		if got {
+			assigned = true
+		}
+	}
+	// The order now has a rider: the auto-dispatch failure (if any earlier tick opened one) is
+	// over, so the bell's STALE_AUTO_DISPATCH row resolves instead of lingering.
+	if assigned && dispatchErr == nil {
+		h.resolveAutoDispatchAlert(ctx, orderID)
+	}
+	return dispatchErr
+}
+
+// autoDispatchFailed records one order-ready auto-dispatch failure: a structured warning with
+// the order id, and an open STALE_AUTO_DISPATCH alert so the Super Admin bell sees the order
+// instead of the failure vanishing (the audit's §2.5 silent-discard bug). The alert write is
+// best-effort — a database outage must not mask the original error — but never silent: its own
+// failure is logged with the same order id. The cause is returned unchanged.
+func (h *Handler) autoDispatchFailed(ctx context.Context, orderID string, cause error) error {
+	slog.Warn("checkout: order-ready auto-dispatch failed",
+		"customer_order_id", orderID, "err", cause)
+	alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := h.repo.UpsertOrderAlert(alertCtx, orderID, OrderAlertStaleAutoDispatch, cause.Error()); err != nil {
+		slog.Warn("checkout: auto-dispatch alert write failed",
+			"customer_order_id", orderID, "err", err)
+	}
+	return cause
+}
+
+// resolveAutoDispatchAlert closes the open STALE_AUTO_DISPATCH alert once the order has a
+// delivery job. Best-effort: the job is already created, so a failed resolve is logged and the
+// next successful dispatch resolves it.
+func (h *Handler) resolveAutoDispatchAlert(ctx context.Context, orderID string) {
+	alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := h.repo.ResolveOrderAlert(alertCtx, orderID, OrderAlertStaleAutoDispatch); err != nil {
+		slog.Warn("checkout: auto-dispatch alert resolve failed",
+			"customer_order_id", orderID, "err", err)
+	}
 }
 
 // notifyStatus enqueues a customer notification for customer-facing status changes. Best-effort:
