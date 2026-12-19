@@ -179,7 +179,13 @@ export function LiveZoneCard({
     setFix(here);
     const resolved = await gateway
       .resolveDeliveryZone(here.latitude, here.longitude)
-      .catch(() => null);
+      .catch((err: unknown) => {
+        // Never swallow the failure silently: a network / 4xx / 5xx error is the difference
+        // between "your zone is unresolved" and a zone resolution that never happened. Dev only
+        // (Logcat), and no token or coordinate is logged.
+        if (__DEV__) console.warn('[LiveZoneCard] resolveDeliveryZone failed', err);
+        return null;
+      });
     if (!mounted.current) return;
     if (!resolved) {
       setStatus('unavailable');
@@ -269,6 +275,14 @@ export function LiveZoneCard({
     return nearest.flatMap((z) => z.polygon ?? []);
   }, [nearest, pickedRing]);
   const region = useMemo(() => regionFor(framed, fix), [fix, framed]);
+  const mapRef = useRef<MapView | null>(null);
+
+  // With nothing to frame (unmatched, or the fix sits outside every zone) the little map still
+  // re-centres on the rider's GPS fix, so it never sits on a blank tile with no clue where they are.
+  useEffect(() => {
+    if (!fix || framed.length > 0) return;
+    mapRef.current?.animateToRegion(regionFor([], fix), 350);
+  }, [fix, framed]);
 
   return (
     <View style={styles.card}>
@@ -288,6 +302,7 @@ export function LiveZoneCard({
 
       <View style={styles.mapWrap}>
         <MapView
+          ref={mapRef}
           style={StyleSheet.absoluteFill}
           region={region}
           scrollEnabled={false}

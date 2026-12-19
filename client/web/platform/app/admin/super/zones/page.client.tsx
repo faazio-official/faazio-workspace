@@ -495,18 +495,29 @@ export default function ZonesPage() {
     [load],
   );
 
-  // One click for every active district whose zone still owns 0 H3 cells.
+  // One click for every active district whose zone still owns 0 H3 cells. The server keeps going
+  // past a failing district, so a partial run is reported with the districts that still need a
+  // manual polygon instead of claiming everything succeeded.
   const autoGenerateAll = useCallback(async () => {
     setBusy(true);
     try {
       const res = await autoGenerateActiveZones();
-      toast.success(
+      const failed = res.failedDistricts ?? [];
+      const created =
         res.totalCellsCreated > 0
           ? `${res.totalCellsCreated} hexes created across ${res.districtsProcessed} district${
               res.districtsProcessed === 1 ? "" : "s"
             }`
-          : "Every active district zone already has hexes",
-      );
+          : "Every active district zone already has hexes";
+      if (failed.length > 0) {
+        toast.warning(
+          `${created} · ${failed.length} district${failed.length === 1 ? "" : "s"} skipped: ${failed
+            .map((f) => `${f.districtCode} (${f.reason})`)
+            .join(", ")}`,
+        );
+      } else {
+        toast.success(created);
+      }
       await load();
     } catch (err) {
       toast.error(errorText(err));
@@ -614,7 +625,7 @@ export default function ZonesPage() {
           variant="outline"
           disabled={busy}
           onClick={() => void autoGenerateAll()}
-          className={advancedEdit ? "" : "hidden"}
+          title="Fill every active district's zero-cell zone from its centroid"
         >
           <Layers className="mr-1.5 size-3.5" /> Auto-generate H3 zones
         </Button>
@@ -1844,6 +1855,8 @@ function auditActionLabel(action: string): string {
       return "Surge & controls saved";
     case "DELIVERY_ZONE_AUTO_GENERATE":
       return "Hexes auto-generated";
+    case "DELIVERY_ZONE_AUTO_GENERATE_ALL":
+      return "All districts auto-generated";
     default:
       return action;
   }
