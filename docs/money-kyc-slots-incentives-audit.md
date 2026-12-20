@@ -353,3 +353,47 @@ daily-target / incentive / referral file (`server/gateway/internal/delivery/over
 migrations they depend on. All edits in this run were confined to the Maps billing/authz wiring, the
 seller ETA and item-mute surfaces, the drop-photo flow, the rider external-navigation contract and
 this document.
+
+
+
+## Verification record (this run)
+
+No shell in this chat, so every command ran on GitHub Actions, on commit `6552fa5`
+(`fix/osm-leaflet-maps`):
+
+| Gate | Result |
+|---|---|
+| `types` (`make gen-types`, capabilities generated file in sync) | **pass** |
+| `backend` (migrations 0001–0258, `make verify-db`, `make test-backend`: go build, vet, `go test ./...`, importlint) | **pass** |
+| `test` (Server Gateway: build, vet, Postgres + Valkey services, full `go test`, importlint, `TestAdminRouteCapabilityCoverage`) | **pass** |
+| `backend race/retry gate` (`go test -race` on checkout/delivery/cartstock/rewards/tax) | **pass** |
+| `frontend` (mobile `ts:check` + `check:boundaries` + jest, portal `tsc --noEmit` + vitest + `next build`) | **pass** |
+| `landing page` (bun typecheck, theme, vitest, build) | **pass** |
+| `e2e` (playwright against the throwaway stack) | **pass** |
+| `Workers Builds: faazio-portal` (Cloudflare) | **fail — pre-existing**: it fails identically on `e63a1a6`, the commit before this work |
+
+Fixes found by the gate and applied:
+
+1. `internal/mapsbilling/handler.go` was missing the `context` import (build error).
+2. `internal/delivery/seller_eta.go` redefined `haversineMeters` (duplicate with `dispatch.go`).
+3. `internal/delivery/rider_cooldown.go` used `http.Status*` without importing `net/http`.
+4. `internal/delivery/handler.go:1193` dereferenced the float64 heartbeat fields (`*hb.Latitude`).
+5. `tools/importlint` rejected delivery → mapsbilling as a sibling import; `mapsbilling` is now a
+   documented `special` context (the one cost-tracking adapter every context reports calls to).
+6. `internal/mapsbilling/pricing_test.go`: the 5,000,001 case never asserted its USD (a zero
+   `wantUSD` was read as "must be free"), and the two-wheeler case expected a Routes SKU while the
+   table was classified with the matrix classifier.
+7. `client/web/platform` `ZoneLeafletFallback.tsx:370` called `.blur()` on a Leaflet `Element`.
+8. `PickupOtpSheet`'s new bag-sealed confirmation broke two existing tests — both now tick it.
+
+## Remaining manual steps
+
+1. Apply `server/supabase/migrations/0257_maps_billing.sql` and
+   `0258_delivery_dispatch_upgrades.sql` to the live database (they are additive and idempotent).
+2. Set the gateway env var `GOOGLE_ROUTES_API_KEY` (or `GOOGLE_MAPS_API_KEY`, the fallback read at
+   `config.go:151`) and the Android Maps SDK key in `google_maps_api_key.xml`.
+3. Confirm the Cloud billing account is an India billing account, so the India SKU price list seeded
+   by 0257 is the one Google actually charges.
+4. Open `/admin/costs/maps` after a day of traffic and check the retry/double-dispatch watch list
+   (`Top orders`), the free-cap burn bars and the Enterprise alert.
+5. Check the Cloudflare `faazio-portal` Workers build, which is red independently of this work.
