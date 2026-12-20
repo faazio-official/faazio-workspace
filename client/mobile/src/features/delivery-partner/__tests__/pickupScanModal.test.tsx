@@ -11,6 +11,7 @@ describe('PickupOtpSheet (Workflow 3 — seller pickup OTP)', () => {
 
     const field = screen.getByPlaceholderText('0000');
     await fireEvent.changeText(field, '1a2b3c4d5');
+    await fireEvent.press(screen.getByRole('checkbox'));
     await fireEvent.press(screen.getByText('Verify & pick up'));
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
