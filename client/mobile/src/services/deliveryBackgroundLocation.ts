@@ -5,7 +5,7 @@
  * deliveryTracking.ts). iOS has no equivalent service, so this module keeps a
  * background-enabled geolocation watch alive while the rider is online. The watch is delivered by
  * CoreLocation while the app is backgrounded (UIBackgroundModes: location) and posts a heartbeat
- * throttled to one request every 120 s. Coarse continuous updates (no distance filter) are used on
+ * throttled to 7 s on an active leg and 120 s while idle. Coarse continuous updates (no distance filter) are used on
  * purpose: a movement-gated watch would stop firing while a rider waits at a store, letting the
  * 5 min Valkey key expire and silently dropping them from dispatch. The JS foreground interval
  * remains the primary heartbeat while the app is active; this module deliberately posts only when
@@ -87,9 +87,9 @@ export function startIOSBackgroundLocation(options: { prompt?: boolean } = {}): 
       },
       () => undefined,
       {
-        // Active leg: ~8 m movement filter and 7 s interval; idle throttles to 120 s below.
+        // Coarse continuous fixes, no movement filter: the watch must fire while stationary.
         enableHighAccuracy: false,
-        distanceFilter: 8,
+        distanceFilter: 0,
         interval: ACTIVE_HEARTBEAT_MS,
         fastestInterval: ACTIVE_HEARTBEAT_MS,
         maximumAge: ACTIVE_HEARTBEAT_MS,

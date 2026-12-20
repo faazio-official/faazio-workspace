@@ -16,10 +16,10 @@ import { ManualAllocationBoard } from "@/components/delivery/ManualAllocationBoa
 import { can } from "@/lib/auth/permissions";
 import { useSession } from "@/lib/hooks/useSession";
 import { config } from "@/lib/config";
-import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { FilterChip } from "@/components/patterns/FilterChip";
 import { KpiStrip } from "@/components/patterns/KpiCard";
+import { SectionCard } from "@/components/patterns/SectionCard";
 import { StatusPill } from "@/components/patterns/Pills";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,28 +49,6 @@ import {
   type UnservedHotspot,
   type ZoneHealth,
 } from "@/lib/api/zones";
-
-const INDIA = { minLng: 67.5, maxLng: 97.8, minLat: 6.2, maxLat: 37.5 };
-const VIEW_W = 820;
-const VIEW_H = 540;
-
-function project(lat: number, lng: number): [number, number] {
-  const x = ((lng - INDIA.minLng) / (INDIA.maxLng - INDIA.minLng)) * VIEW_W;
-  const y = ((INDIA.maxLat - lat) / (INDIA.maxLat - INDIA.minLat)) * VIEW_H;
-  return [x, y];
-}
-
-function polygonPath(points: [number, number][] | undefined): string {
-  if (!points || points.length < 3) return "";
-  return (
-    points
-      .map(([lat, lng], i) => {
-        const [x, y] = project(lat, lng);
-        return `${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
-      })
-      .join(" ") + " Z"
-  );
-}
 
 const ZONE_TYPES = ["ALL", "Food", "Mart", "Pharmacy"] as const;
 type ZoneType = (typeof ZONE_TYPES)[number];
@@ -956,73 +934,25 @@ export default function ZonesPage() {
             />
           }>
             <div className="relative overflow-hidden bg-[#080d1a]">
-              {config.indiaPmtilesUrl ? (
-                <ZoneBaseMap
-                  pmtilesUrl={config.indiaPmtilesUrl}
-                  boundaryGeojsonUrl={config.indiaBoundaryGeojsonUrl}
-                  zones={visible}
-                  hotspots={showHotspots ? hotspots : []}
-                  selectedZoneId={selected?.zoneId ?? selectedId}
-                  overlay={overlay}
-                  onSelect={selectFromMap}
-                  onZoomChange={setZoom}
-                  hexGrid={hexGrid || editAreaActive}
-                  {...(editAreaActive && selected?.resolution === 8 ? { hexResolution: 8 } : {})}
-                  paintMode={paintActive}
-                  paintErase={paintErase}
-                  paintResolution={
-                    macroBrush && selected?.resolution === 8 ? 7 : (selected?.resolution ?? 7)
-                  }
-                  draftCells={draftCells}
-                  onPaintCell={handlePaintCell}
-                  basemap={basemap}
-                />
-              ) : (
-                <>
-                  <svg viewBox={`0 0 ${VIEW_W} ${VIEW_H}`} className="h-[520px] w-full">
-                <defs>
-                  <pattern id="zoneGrid" width="40" height="40" patternUnits="userSpaceOnUse">
-                    <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" strokeWidth="1" />
-                  </pattern>
-                </defs>
-                <rect width={VIEW_W} height={VIEW_H} fill="url(#zoneGrid)" />
-                {visible.map((zone) => {
-                  const path = polygonPath(zone.polygon);
-                  if (!path) return null;
-                  const active = selected?.zoneId === zone.zoneId;
-                  const tone =
-                    overlay === "borders"
-                      ? "var(--color-muted-foreground)"
-                      : statusColor(zone.status);
-                  return (
-                    <path
-                      key={zone.zoneId}
-                      d={path}
-                      fill={overlay === "demand" && zone.liveOrders > 0 ? "#0e7c5b" : tone}
-                      fillOpacity={active ? 0.34 : 0.22}
-                      stroke={active ? "#22d3ee" : tone}
-                      strokeWidth={active ? 3 : 2}
-                      className="cursor-pointer transition-all"
-                      onClick={() => setSelectedId(zone.zoneId)}
-                    >
-                      <title>{`${zone.zoneName} · ${zone.freeRiders} free riders · ${zone.liveOrders} live orders`}</title>
-                    </path>
-                  );
-                })}
-                {hotspots.map((spot) => {
-                  const [x, y] = project(spot.latitude, spot.longitude);
-                  return (
-                    <circle key={spot.h3Cell} cx={x} cy={y} r={4} fill="#f59e0b" opacity={0.85}>
-                      <title>{`Missed demand · ${spot.hitCount} hits`}</title>
-                    </circle>
-                  );
-                })}
-                  </svg>
-                  <div className="absolute right-3 top-3 max-w-[240px] rounded-lg border border-slate-700 bg-slate-900/85 px-2.5 py-1.5 text-[11px] text-slate-400">
-                    Base map off — set NEXT_PUBLIC_INDIA_PMTILES_URL to load the India .pmtiles layer.
-                  </div>
-                </>
-              )}
+              <ZoneBaseMap
+                boundaryGeojsonUrl={config.indiaBoundaryGeojsonUrl}
+                zones={visible}
+                hotspots={showHotspots ? hotspots : []}
+                selectedZoneId={selected?.zoneId ?? selectedId}
+                overlay={overlay}
+                onSelect={selectFromMap}
+                onZoomChange={setZoom}
+                hexGrid={hexGrid || editAreaActive}
+                {...(editAreaActive && selected?.resolution === 8 ? { hexResolution: 8 } : {})}
+                paintMode={paintActive}
+                paintErase={paintErase}
+                paintResolution={
+                  macroBrush && selected?.resolution === 8 ? 7 : (selected?.resolution ?? 7)
+                }
+                draftCells={draftCells}
+                onPaintCell={handlePaintCell}
+                basemap={basemap}
+              />
               <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-full border border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300">
                 {ZONE_OVERLAYS.map((mode) => (
                   <button
@@ -1046,33 +976,29 @@ export default function ZonesPage() {
                     {OVERLAY_LABEL[mode]}
                   </button>
                 ))}
-                {config.indiaPmtilesUrl ? (
-                  <>
-                    <span className="mx-0.5 h-4 w-px bg-slate-700" />
-                    {(["dark", "street", "satellite"] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={basemap === mode}
-                        onClick={() => setBasemap(mode)}
-                        className={
-                          basemap === mode
-                            ? "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-900"
-                            : "rounded-full px-2 py-0.5"
-                        }
-                        title={
-                          mode === "dark"
-                            ? "Dark basemap"
-                            : mode === "street"
-                              ? "Light street basemap"
-                              : "Esri World Imagery satellite tiles"
-                        }
-                      >
-                        {mode === "dark" ? "Dark" : mode === "street" ? "Street" : "Satellite"}
-                      </button>
-                    ))}
-                  </>
-                ) : null}
+                <span className="mx-0.5 h-4 w-px bg-slate-700" />
+                {(["dark", "street", "satellite"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={basemap === mode}
+                    onClick={() => setBasemap(mode)}
+                    className={
+                      basemap === mode
+                        ? "rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-900"
+                        : "rounded-full px-2 py-0.5"
+                    }
+                    title={
+                      mode === "dark"
+                        ? "Dark basemap"
+                        : mode === "street"
+                          ? "Light street basemap"
+                          : "Esri World Imagery satellite tiles"
+                    }
+                  >
+                    {mode === "dark" ? "Dark" : mode === "street" ? "Street" : "Satellite"}
+                  </button>
+                ))}
                 <span className="mx-0.5 h-4 w-px bg-slate-700" />
                 <button
                   type="button"

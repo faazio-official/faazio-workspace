@@ -74,3 +74,43 @@ export function useSmoothedCoordinate(
 
   return current;
 }
+
+/** Great-circle heading from `from` to `to`, or null when the bike moved less than 3 m. */
+function headingDegrees(from: LatLng, to: LatLng): number | null {
+  const rad = Math.PI / 180;
+  const dLat = (to.latitude - from.latitude) * rad;
+  const dLng = (to.longitude - from.longitude) * rad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(from.latitude * rad) * Math.cos(to.latitude * rad) * Math.sin(dLng / 2) ** 2;
+  const meters = 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(a)));
+  if (meters < 3) return null;
+  const y = Math.sin(dLng) * Math.cos(to.latitude * rad);
+  const x =
+    Math.cos(from.latitude * rad) * Math.sin(to.latitude * rad) -
+    Math.sin(from.latitude * rad) * Math.cos(to.latitude * rad) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/**
+ * Heading of the bike marker, derived from movement between accepted fixes (0 = north). The last
+ * fix that carried real movement is kept as the origin, so a stationary ping does not reset it.
+ */
+export function useRiderBearing(target: LatLng | null | undefined): number | null {
+  const lat = usable(target) ? target.latitude : null;
+  const lng = usable(target) ? target.longitude : null;
+  const [bearing, setBearing] = useState<number | null>(null);
+  const last = useRef<LatLng | null>(usable(target) ? target : null);
+
+  useEffect(() => {
+    if (lat === null || lng === null) return;
+    const goal: LatLng = { latitude: lat, longitude: lng };
+    const prev = last.current;
+    last.current = goal;
+    if (!prev) return;
+    const next = headingDegrees(prev, goal);
+    if (next !== null) setBearing(next);
+  }, [lat, lng]);
+
+  return bearing;
+}

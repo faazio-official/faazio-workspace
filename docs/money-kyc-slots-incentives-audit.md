@@ -397,3 +397,30 @@ Fixes found by the gate and applied:
 4. Open `/admin/costs/maps` after a day of traffic and check the retry/double-dispatch watch list
    (`Top orders`), the free-cap burn bars and the Enterprise alert.
 5. Check the Cloudflare `faazio-portal` Workers build, which is red independently of this work.
+
+## Local verification record (2026-12-21)
+
+Fixes applied on the developer machine (not yet pushed):
+
+1. `client/mobile/src/services/deliveryBackgroundLocation.ts`: iOS background watch uses
+   `distanceFilter: 0` (coarse continuous fixes) so the heartbeat keeps firing while the rider waits
+   at a shop and the 5-min Valkey key cannot lapse; header now states 7 s active / 120 s idle.
+2. `server/gateway/internal/geo/routes.go`: `BillingMonth` now reuses `mapsbilling.BillingMonth`
+   (America/Los_Angeles), so the Routes hard-stop counter resets at Google's real free-tier reset
+   instead of IST midnight; `RoutesIST` still buckets the daily usage trail. `routes_test.go`
+   assertion updated from IST to the Pacific reset boundary.
+3. `server/gateway/internal/mapsbilling/handler.go`: `beacon` validates every event (including
+   order ownership) before recording any, so a rejected batch records nothing.
+4. Stale (>60 s) / coarse (>100 m) GPS `--`: the offer leg split is server total + straight-line
+   geometry and neither offer surface reads rider GPS, so there is no GPS value on which to apply
+   it; left unchanged rather than adding a dead helper.
+
+Checks run locally:
+
+| Check | Result |
+|---|---|
+| `GOTOOLCHAIN=go1.24.0 go build ./... && go vet ./...` (server/gateway) | pass |
+| `go test -count=1 -p 1 ./internal/mapsbilling/... ./internal/checkout/... ./internal/delivery/... ./internal/geo/... ./internal/alerts/... ./internal/platform/config/...` | pass (`alerts` has no test files) |
+| `client/mobile`: `npx tsc --noEmit -p tsconfig.json` | pass |
+| `client/web/platform`: `npx tsc --noEmit -p tsconfig.json` | pass |
+| Not run: `next build`, `cmd/dbcheck` / DB-backed tests (no `TEST_DATABASE_URL`), mobile jest | not verified |

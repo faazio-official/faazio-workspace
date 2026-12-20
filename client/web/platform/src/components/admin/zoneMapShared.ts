@@ -738,8 +738,6 @@ export function styleLabelElement(el: HTMLElement, dark: boolean): void {
 }
 
 export interface ZoneBaseMapProps {
-  /** Kept for the console's existing wiring: the Leaflet OpenStreetMap map needs no archive URL. */
-  pmtilesUrl?: string;
   boundaryGeojsonUrl?: string;
   zones: AdminZone[];
   hotspots: UnservedHotspot[];

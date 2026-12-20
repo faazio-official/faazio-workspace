@@ -10,6 +10,7 @@ const buildId =
   `local-${Date.now()}`;
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["*.vercel.run"],
   env: { NEXT_PUBLIC_PORTAL_BUILD: buildId },
   // The portal renders real catalogue photos with plain <img> so the UI matches
   // the Vite reference byte-for-byte; image optimisation is intentionally off.

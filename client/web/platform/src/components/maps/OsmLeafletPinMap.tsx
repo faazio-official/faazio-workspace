@@ -1,6 +1,6 @@
 "use client";
 // Keyless 2D OpenStreetMap pin map: Leaflet on direct OSM raster tiles. It never touches WebGL,
-// so it works where the `openstreetmap.org/export/embed.html` iframe fails ("WebGL is required
+// so it renders in every browser (the old iframe embed failed wherever WebGL was unavailable).
 // to display this map"). Omit `onChange` for a read-only pin (order tracking / rider location);
 // pass it and the pin drags and clicks move it — both call back with the rounded pair.
 import { useEffect, useRef, useState } from "react";

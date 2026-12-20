@@ -36,10 +36,13 @@ func TestQuoteHashForStoreBindsStoreID(t *testing.T) {
 	}
 }
 
-func TestBillingMonthUsesIST(t *testing.T) {
-	// 2026-01-31 20:00 UTC is 2026-02-01 01:30 IST → February.
-	at := time.Date(2026, 1, 31, 20, 0, 0, 0, time.UTC)
-	if got := BillingMonth(at); got != "2026-02" {
+func TestBillingMonthUsesGooglePacificReset(t *testing.T) {
+	// 2026-02-01 04:00 UTC is 2026-01-31 20:00 PST → still January; 08:00 UTC is Feb 1 Pacific.
+	at := time.Date(2026, 2, 1, 4, 0, 0, 0, time.UTC)
+	if got := BillingMonth(at); got != "2026-01" {
+		t.Fatalf("BillingMonth = %q, want 2026-01", got)
+	}
+	if got := BillingMonth(at.Add(4 * time.Hour)); got != "2026-02" {
 		t.Fatalf("BillingMonth = %q, want 2026-02", got)
 	}
 }

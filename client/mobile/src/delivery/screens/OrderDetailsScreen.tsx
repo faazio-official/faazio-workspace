@@ -28,7 +28,8 @@ import { gateway, type DeliveryOrder, type DeliveryStop } from '@/services/api/G
 import type { DeliveryPartnerStackParamList } from '@/features/delivery-partner/navigation';
 import { formatRupees } from '@/features/delivery-partner/format';
 import { useCockpitStore } from '@/state/deliveryCockpitStore';
-import { TripMap, navigateTo } from '../components/TripMap';
+import { TripMap } from '../components/TripMap';
+import { navigateToStop } from '@/features/delivery-partner/components/navigateToStop';
 import { ProgressStepper } from '../components/ProgressStepper';
 import { SwipeAction } from '../components/SwipeAction';
 import { VerificationModal, type CollectedMode } from '../components/VerificationModal';
@@ -254,7 +255,7 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
             accessibilityRole="button"
             accessibilityLabel="Navigate to stop"
             style={[styles.toolButton, styles.toolPrimary]}
-            onPress={() => (target ? navigateTo(target.latitude, target.longitude, target.address) : undefined)}
+            onPress={() => navigateToStop(target)}
           >
             <Navigation size={ms(19)} color={COCKPIT.onBrand} />
           </Pressable>
@@ -322,7 +323,7 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           done={Boolean(pickup && isDoneStop(pickup))}
           icon="store"
           onCall={() => call(pickup)}
-          onNavigate={() => (pickup ? navigateTo(pickup.latitude, pickup.longitude, pickup.address) : undefined)}
+          onNavigate={() => navigateToStop(pickup)}
         />
         <StopCard
           kicker="DELIVER TO"
@@ -330,7 +331,7 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           done={Boolean(drop && drop.status === 'DELIVERED')}
           icon="drop"
           onCall={() => call(drop)}
-          onNavigate={() => (drop ? navigateTo(drop.latitude, drop.longitude, drop.address) : undefined)}
+          onNavigate={() => navigateToStop(drop)}
         />
 
         {stage === 'at_store' ? (
@@ -436,7 +437,7 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
             <Pressable
               accessibilityRole="link"
               style={styles.ghost}
-              onPress={() => (target ? navigateTo(target.latitude, target.longitude, target.address) : undefined)}
+              onPress={() => navigateToStop(target)}
             >
               <Navigation size={ms(15)} color={COCKPIT.brand} />
               <AppText style={styles.ghostLink}>Navigate to store</AppText>

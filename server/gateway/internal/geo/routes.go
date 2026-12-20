@@ -42,7 +42,7 @@ const (
 	routesTimeout       = 1500 * time.Millisecond
 )
 
-// RoutesIST is the fixed India Standard Time zone for billing month and day boundaries.
+// RoutesIST is the fixed India Standard Time zone for daily usage-trail day boundaries.
 var RoutesIST = time.FixedZone("IST", 5*3600+1800)
 
 // RouteResult is the resolved road distance for one origin → destination pair.
@@ -54,9 +54,10 @@ type RouteResult struct {
 	QuoteHash       string  `json:"quoteHash"`
 }
 
-// BillingMonth returns the IST billing month (YYYY-MM) for a time.
+// BillingMonth returns the Google billing month (YYYY-MM, America/Los_Angeles) for a time, so the
+// 68,000 hard stop resets on the same instant as Google's 70,000 free-tier reset.
 func BillingMonth(at time.Time) string {
-	return at.In(RoutesIST).Format("2006-01")
+	return mapsbilling.BillingMonth(at)
 }
 
 // RouteQuoteHash binds the rounded origin (store pin) + rounded destination (customer fix) to

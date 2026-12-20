@@ -466,7 +466,7 @@ func (h *Handler) beacon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := auth.UserID(r.Context())
-	accepted := 0
+	prepared := make([]Event, 0, len(req.Events))
 	for _, ev := range req.Events {
 		sku := strings.TrimSpace(ev.SKUKey)
 		if !clientSKUs[sku] {
@@ -515,16 +515,20 @@ func (h *Handler) beacon(w http.ResponseWriter, r *http.Request) {
 			outcome = OutcomeFailedUnbilled
 			units = 0
 		}
-		if h.tracker != nil {
-			h.tracker.Record(r.Context(), Event{
-				SKUKey: sku, EventType: eventType, AppSurface: surface,
-				OrderID: orderID, BillableUnits: int64(units), Outcome: outcome,
-				HTTPStatus: ev.RouteStatus, LatencyMS: ev.LatencyMS,
-			})
-		}
-		accepted++
+		prepared = append(prepared, Event{
+			SKUKey: sku, EventType: eventType, AppSurface: surface,
+			OrderID: orderID, BillableUnits: int64(units), Outcome: outcome,
+			HTTPStatus: ev.RouteStatus, LatencyMS: ev.LatencyMS,
+		})
 	}
-	httpx.JSON(w, http.StatusAccepted, map[string]any{"accepted": accepted})
+	// All events are validated (including ownership) before any is recorded, so a rejected batch
+	// records nothing.
+	if h.tracker != nil {
+		for _, event := range prepared {
+			h.tracker.Record(r.Context(), event)
+		}
+	}
+	httpx.JSON(w, http.StatusAccepted, map[string]any{"accepted": len(prepared)})
 }
 
 // clientOrderOwned validates order ownership server-side: customer_app beacons must own the

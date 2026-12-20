@@ -8,8 +8,6 @@ const env = {
   /** Public legal pages shown on the sign-in screen. */
   termsUrl: process.env["NEXT_PUBLIC_TERMS_URL"]?.trim() ?? "",
   privacyUrl: process.env["NEXT_PUBLIC_PRIVACY_URL"]?.trim() ?? "",
-  /** Cloudflare R2 byte-range vector tiles for the India base map (`.pmtiles`). */
-  indiaPmtilesUrl: process.env["NEXT_PUBLIC_INDIA_PMTILES_URL"]?.trim() ?? "",
   /** Optional official India national/state boundary GeoJSON overlay. */
   indiaBoundaryGeojsonUrl:
     process.env["NEXT_PUBLIC_INDIA_BOUNDARY_GEOJSON_URL"]?.trim() ?? "",
@@ -46,8 +44,6 @@ export const config = {
   termsUrl: env.termsUrl || DEFAULT_TERMS_URL,
   /** Privacy Policy URL, defaulting to the landing page when unset. */
   privacyUrl: env.privacyUrl || DEFAULT_PRIVACY_URL,
-  /** Cloudflare R2 byte-range vector tiles for the India base map (`.pmtiles`). Empty = grid fallback. */
-  indiaPmtilesUrl: env.indiaPmtilesUrl,
   /** Optional India national/state boundary GeoJSON overlay. Empty = no overlay. */
   indiaBoundaryGeojsonUrl: env.indiaBoundaryGeojsonUrl,
   /** Firebase Web project (phone OTP + web push). */

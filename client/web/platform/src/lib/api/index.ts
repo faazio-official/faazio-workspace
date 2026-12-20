@@ -118,13 +118,17 @@ function pushWrite(
   path: string,
   body: unknown,
   rollback: () => void,
-): void {
-  void writeAwaited(method, path, body).catch((err: unknown) => {
-    rollback();
-    const description =
-      err instanceof Error && err.message ? err.message : "The server rejected the change.";
-    toast.error(`${label} failed`, { description });
-  });
+): Promise<boolean> {
+  return writeAwaited(method, path, body).then(
+    () => true,
+    (err: unknown) => {
+      rollback();
+      const description =
+        err instanceof Error && err.message ? err.message : "The server rejected the change.";
+      toast.error(`${label} failed`, { description });
+      return false;
+    },
+  );
 }
 
 /** Restore a product row to its pre-mutation snapshot after a rejected gateway write. */
@@ -2007,7 +2011,7 @@ export function updateStock(
   inStock: boolean,
   etaMinutes: number,
   lot: { batchNo?: string | undefined; expiryDate?: string | undefined } = {},
-): void {
+): Promise<boolean> {
   const before = state().stock.find((r) => r.productId === productId);
   // The gateway clamps ETA to 0..600 minutes; clamp here so the optimistic row matches what persists.
   const eta = Math.max(0, Math.min(600, Math.round(etaMinutes)));
@@ -2028,7 +2032,7 @@ export function updateStock(
     ),
   }));
   // The seller inventory endpoint writes inventory.stock (qty + ETA + lot) in one scoped call.
-  pushWrite(
+  const pending = pushWrite(
     "Stock update",
     "put",
     `/seller/inventory/${encodeURIComponent(productId)}`,
@@ -2046,6 +2050,7 @@ export function updateStock(
     },
   );
   audit({ action: "STOCK_UPDATE", entity: "inventory.stock", entityId: productId, after: { inStock, etaMinutes: eta, ...lot } });
+  return pending;
 }
 
 /**

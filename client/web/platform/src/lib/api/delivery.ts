@@ -527,6 +527,8 @@ export interface SellerRiderETA {
   status: "EN_ROUTE" | "STALE" | "NO_LOCATION" | "UNASSIGNED";
   riderName?: string;
   target?: "SHOP" | "CUSTOMER";
+  /** Coarse seller-facing state: "Waiting at shop", "Arriving now" or "Rider N min away". */
+  label?: string;
   etaMinutes?: number;
   distanceMeters?: number;
   locationUpdatedAt?: string;

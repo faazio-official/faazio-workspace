@@ -102,7 +102,21 @@ function RiderETAPill({ orderId }: { orderId: string }) {
   if (loading) {
     return <span className="h-5 w-20 animate-pulse rounded-full bg-muted" aria-label="Loading rider ETA" />;
   }
-  if (!eta || eta.status !== "EN_ROUTE" || eta.etaMinutes === undefined) {
+  if (!eta) {
+    return (
+      <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+        Rider ETA —
+      </span>
+    );
+  }
+  if (eta.label) {
+    return (
+      <span className="rounded-full bg-foreground px-2 py-0.5 text-[10px] font-semibold tabular-nums text-background">
+        {eta.label}
+      </span>
+    );
+  }
+  if (eta.status !== "EN_ROUTE" || eta.etaMinutes === undefined) {
     return (
       <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
         Rider ETA —
@@ -111,7 +125,7 @@ function RiderETAPill({ orderId }: { orderId: string }) {
   }
   return (
     <span className="rounded-full bg-foreground px-2 py-0.5 text-[10px] font-semibold tabular-nums text-background">
-      Rider ETA {eta.etaMinutes} min
+      Rider {eta.etaMinutes} min away
     </span>
   );
 }
@@ -201,12 +215,16 @@ function OrderCard({
                   {id ? (
                     <button
                       type="button"
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         const nextInStock = out;
                         setOos((m) => ({ ...m, [id]: !nextInStock }));
-                        updateStock(id, nextInStock, RESTOCK_ETA_MINUTES);
+                        const ok = await updateStock(id, nextInStock, RESTOCK_ETA_MINUTES);
+                        if (!ok) {
+                          setOos((m) => ({ ...m, [id]: nextInStock }));
+                          return;
+                        }
                         toast.success(
                           nextInStock
                             ? `${line.name} is back in stock`
