@@ -64,7 +64,7 @@ func TestNavPricingTierTwoMarginalCost(t *testing.T) {
 	if math.Abs(cost.CostUSD-39944.002) > 0.0001 {
 		t.Fatalf("CostUSD = %.4f, want 39944.002", cost.CostUSD)
 	}
-	if math.Abs(cost.Tier1Units-4993000) > 0 || cost.Tier2Units != 1 {
+	if cost.Tier1Units != 4993000 || cost.Tier2Units != 1 {
 		t.Fatalf("tier units = (%d, %d), want (4993000, 1)", cost.Tier1Units, cost.Tier2Units)
 	}
 }
