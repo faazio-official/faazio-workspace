@@ -367,7 +367,7 @@ export function ZoneLeafletFallback({
             poly.on("click", () => {
               if (paintModeRef.current) return;
               // Blur the SVG path so the browser never leaves a focus outline box over it.
-              poly.getElement()?.blur();
+              (poly.getElement() as SVGElement | undefined)?.blur();
               onSelectRef.current(zone.zoneId);
             });
             poly.bindTooltip(

@@ -1190,7 +1190,7 @@ func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 	// never writes a row per ping while shift-start/pickup/drop milestones still persist.
 	h.cache.SetJSON(r.Context(), cache.DeliveryRiderLocation(rider.RiderID), hb, cache.TTLDeliveryRiderLocation)
 	if err := h.cache.GeoAdd(r.Context(), cache.DeliveryRiderGeo(rider.HubZone),
-		*hb.Latitude, *hb.Longitude, rider.RiderID); err != nil {
+		hb.Latitude, hb.Longitude, rider.RiderID); err != nil {
 		slog.Debug("delivery: geo add failed", "rider", rider.RiderID, "err", err)
 	}
 	if err := h.cache.AcquireLock(r.Context(), cache.DeliveryRiderMirror(rider.RiderID), cache.TTLDeliveryRiderMirror); err == nil {

@@ -154,13 +154,6 @@ func (h *Handler) sellerRiderETA(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, out)
 }
 
-// haversineMeters is the great-circle distance between two lat/lng points in metres.
-func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
-	const earthRadiusMeters = 6371000.0
-	rad := func(deg float64) float64 { return deg * math.Pi / 180 }
-	dLat := rad(lat2 - lat1)
-	dLng := rad(lng2 - lng1)
-	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
-		math.Cos(rad(lat1))*math.Cos(rad(lat2))*math.Sin(dLng/2)*math.Sin(dLng/2)
-	return 2 * earthRadiusMeters * math.Asin(math.Sqrt(a))
-}
+// haversineMeters lives in dispatch.go — the seller ETA reuses the same great-circle helper so the
+// two distance readings on the rider cockpit never disagree.
+
