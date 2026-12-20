@@ -2233,13 +2233,17 @@ export async function advanceOrder(orderId: string, status: OrderStatus): Promis
 /** Seller NEW → ACCEPTED. Packing is a separate step (`packOrder`), so auto-dispatch only runs
  *  once the store says the order is actually ready. Optimistic with rollback; awaited so the
  *  caller only reports success once Postgres has the new status. */
-export async function acceptOrder(orderId: string): Promise<void> {
+export async function acceptOrder(orderId: string, prepTimeMinutes?: number): Promise<void> {
   const before = getOrder(orderId);
   state().set((s) => ({
     orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: "ACCEPTED" } : o)),
   }));
   try {
-    await writeAwaited("put", `/seller/orders/${encodeURIComponent(orderId)}/accept`);
+    await writeAwaited(
+      "put",
+      `/seller/orders/${encodeURIComponent(orderId)}/accept`,
+      prepTimeMinutes && prepTimeMinutes > 0 ? { prepTimeMinutes } : undefined,
+    );
   } catch (err) {
     if (before) {
       state().set((s) => ({
@@ -2279,6 +2283,25 @@ export async function packOrder(orderId: string): Promise<void> {
     entityId: orderId,
     before: before && { status: before.status },
     after: { status: "PACKED" },
+  });
+}
+
+/**
+ * +5 min prep-time bump for an accepted/packed order. The gateway only moves dispatch_after_at
+ * while no rider is assigned yet (0258) and answers 409 when a rider already has the job.
+ */
+export async function bumpOrderPrepTime(
+  orderId: string,
+  deltaMinutes = 5,
+): Promise<void> {
+  await writeAwaited("put", `/seller/orders/${encodeURIComponent(orderId)}/prep-time`, {
+    deltaMinutes,
+  });
+  audit({
+    action: "ORDER_PREP_TIME_BUMPED",
+    entity: "checkout.orders",
+    entityId: orderId,
+    after: { deltaMinutes },
   });
 }
 

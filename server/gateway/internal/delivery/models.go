@@ -379,6 +379,11 @@ type Order struct {
 	// estimate plus any active Food rush buffer. The rider's ETA already carries it, so nobody is
 	// asked to reach a shop before the food can exist.
 	EstimatedPrepMins int `json:"estimatedPrepMins,omitempty"`
+	// SurgeAmountPaisa is the zone's manual surge frozen at offer/accept time (0258), so a later
+	// admin edit never rewrites this job's payout.
+	SurgeAmountPaisa int64 `json:"surgeAmountPaisa,omitempty"`
+	// DropPhotoKey is the private R2 object key of the optional contactless drop photo proof.
+	DropPhotoKey string `json:"dropPhotoKey,omitempty"`
 }
 
 // AdminOrder is the district-scoped allocation-board projection. OrderID is the delivery job id

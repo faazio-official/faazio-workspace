@@ -232,6 +232,8 @@ func (h *Handler) Register(r chi.Router) {
 		// returns the same pickup-OTP payload (0194).
 		g.Get("/seller/orders/{orderID}/pickup-qr", h.sellerPickupOtp)
 		g.Put("/seller/orders/{orderID}/accept", h.acceptSellerOrder)
+		// JIT prep time bump (+5 min quick preset) while no rider is assigned yet (0258).
+		g.Put("/seller/orders/{orderID}/prep-time", h.updateSellerPrepTime)
 		g.Put("/seller/orders/{orderID}/pack", h.packSellerOrder)
 		g.Put("/seller/orders/{orderID}/reject", h.rejectSellerOrder)
 		g.Put("/orders/{orderID}/status", h.setOrderStatus)
@@ -1485,8 +1487,54 @@ func (h *Handler) sellerPickupOtp(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, handover)
 }
 
-// acceptSellerOrder is the seller's explicit NEW → PACKED decision. Only an unfulfilled NEW order
-// can be accepted; anything else is a conflict rather than a silent status overwrite.
+// updateSellerPrepTime bumps an accepted order's prep time by delta minutes (+5 min quick
+// preset) and pushes dispatch_after_at out by the same amount, but only while no rider has been
+// assigned. It never touches the order status.
+func (h *Handler) updateSellerPrepTime(w http.ResponseWriter, r *http.Request) {
+	scope := sellerScope(r)
+	orderID := chi.URLParam(r, "orderID")
+	var body struct {
+		DeltaMinutes int `json:"deltaMinutes"`
+	}
+	if err := httpx.Decode(r, &body); err != nil || body.DeltaMinutes < 1 || body.DeltaMinutes > 60 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "deltaMinutes must be between 1 and 60")
+		return
+	}
+	order, ok, err := h.repo.SellerOrderByID(r.Context(), orderID, scope)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+		return
+	}
+	if !ok {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "order not found")
+		return
+	}
+	if portalStatus(order.Status) != "ACCEPTED" && portalStatus(order.Status) != "PACKED" {
+		httpx.Fail(w, http.StatusConflict, "order_not_preparing", "only an accepted or packed order can change prep time")
+		return
+	}
+	updated, err := h.repo.BumpOrderPrepTime(r.Context(), orderID, body.DeltaMinutes)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update prep time")
+		return
+	}
+	if !updated {
+		httpx.Fail(w, http.StatusConflict, "rider_assigned", "a rider is already assigned to this order")
+		return
+	}
+	fresh, ok, err := h.repo.OrderByID(r.Context(), orderID)
+	if err != nil || !ok {
+		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+		return
+	}
+	h.purgeOrderBoards(r.Context(), fresh.UserID)
+	h.log(r, "ORDER_PREP_TIME_BUMPED", orderID)
+	fresh.Status = portalStatus(fresh.Status)
+	httpx.JSON(w, http.StatusOK, fresh)
+}
+
+// acceptSellerOrder is the seller's explicit NEW → ACCEPTED decision. Only an unfulfilled NEW
+// order can be accepted; anything else is a conflict rather than a silent status overwrite.
 func (h *Handler) acceptSellerOrder(w http.ResponseWriter, r *http.Request) {
 	scope := sellerScope(r)
 	orderID := chi.URLParam(r, "orderID")
@@ -1509,6 +1557,23 @@ func (h *Handler) acceptSellerOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "payment_pending", "UPI payment has not been confirmed yet")
 		return
 	}
+	// JIT dispatch hold (0258): an optional prepTimeMinutes chosen on the accept sheet is
+	// persisted with dispatch_after_at = accepted_at + prep − rider approach buffer (clamped
+	// to now). Without it the order dispatches exactly as before at pack time.
+	var prepBody struct {
+		PrepTimeMinutes *int `json:"prepTimeMinutes"`
+	}
+	_ = httpx.Decode(r, &prepBody)
+	prepMins := -1
+	if prepBody.PrepTimeMinutes != nil {
+		prepMins = *prepBody.PrepTimeMinutes
+		if prepMins < 1 || prepMins > MaxPrepTimeMinutes {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "prepTimeMinutes must be between 1 and 180")
+			return
+		}
+	} else if order.EstimatedPrepMins > 0 {
+		prepMins = order.EstimatedPrepMins
+	}
 	changed, err := h.repo.TransitionSellerOrder(r.Context(), orderID, scope, order.Status, "ACCEPTED", "")
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
@@ -1517,6 +1582,14 @@ func (h *Handler) acceptSellerOrder(w http.ResponseWriter, r *http.Request) {
 	if !changed {
 		httpx.Fail(w, http.StatusConflict, "order_not_pending", "order has already been decided")
 		return
+	}
+	if prepMins >= 0 {
+		now := time.Now()
+		hold := ComputeDispatchAfter(now, prepMins, RiderApproachBufferSeconds, now)
+		if err := h.repo.SetOrderDispatchHold(r.Context(), orderID, prepMins, hold); err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not save the prep time")
+			return
+		}
 	}
 	updated, ok, err := h.repo.OrderByID(r.Context(), orderID)
 	if err != nil || !ok {

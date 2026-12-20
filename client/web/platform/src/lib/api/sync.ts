@@ -783,6 +783,7 @@ export function mapSellerOrderRow(
     lineItems: lineItems.map((line) => {
       const item = line as Raw;
       return {
+        productId: str(item["productId"]) || undefined,
         name: str(item["name"]),
         variant: str(item["variant"]) || undefined,
         qty: num(item["qty"], 1),

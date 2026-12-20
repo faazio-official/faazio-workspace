@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
  */
 class DeliveryTrackingService : Service() {
   private var scheduler: ScheduledExecutorService? = null
+  private var lastWakeAt = 0L
 
   override fun onCreate() {
     super.onCreate()
@@ -85,12 +86,23 @@ class DeliveryTrackingService : Service() {
     if (scheduler != null) return
     val executor = Executors.newSingleThreadScheduledExecutor()
     scheduler = executor
+    // A cheap 5 s tick decides whether the heartbeat is due: 7 s while carrying an active order,
+    // 120 s while online & idle (0258). Offline stops the service entirely.
     executor.scheduleWithFixedDelay(
-      { wakeHeartbeatTask() },
+      { if (dueNow()) wakeHeartbeatTask() },
       INITIAL_DELAY_SECONDS,
-      HEARTBEAT_INTERVAL_SECONDS,
+      TICK_SECONDS,
       TimeUnit.SECONDS,
     )
+  }
+
+  private fun dueNow(): Boolean {
+    val now = System.currentTimeMillis()
+    val intervalMs =
+      (if (activeOrder) ACTIVE_INTERVAL_SECONDS else IDLE_INTERVAL_SECONDS) * 1000L
+    if (lastWakeAt != 0L && now - lastWakeAt < intervalMs) return false
+    lastWakeAt = now
+    return true
   }
 
   private fun wakeHeartbeatTask() {
@@ -121,7 +133,17 @@ class DeliveryTrackingService : Service() {
     const val ACTION_STOP = "com.faazio.delivery.STOP"
     private const val CHANNEL_ID = "faazio_delivery_tracking"
     private const val NOTIFICATION_ID = 4210
-    private const val INITIAL_DELAY_SECONDS = 30L
-    private const val HEARTBEAT_INTERVAL_SECONDS = 120L
+    private const val INITIAL_DELAY_SECONDS = 7L
+    private const val TICK_SECONDS = 5L
+    private const val ACTIVE_INTERVAL_SECONDS = 7L
+    private const val IDLE_INTERVAL_SECONDS = 120L
+
+    /** Set by JS whenever the rider's active order appears or completes (0258). */
+    @Volatile
+    var activeOrder: Boolean = false
+
+    fun setActiveOrder(active: Boolean) {
+      activeOrder = active
+    }
   }
 }

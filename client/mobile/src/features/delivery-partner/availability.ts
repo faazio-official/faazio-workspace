@@ -8,16 +8,30 @@ import {
   startIOSBackgroundLocation,
   stopIOSBackgroundLocation,
 } from '@/services/deliveryBackgroundLocation';
-import { startDeliveryTracking, stopDeliveryTracking } from '@/services/deliveryTracking';
+import {
+  setDeliveryTrackingActiveOrder,
+  startDeliveryTracking,
+  stopDeliveryTracking,
+} from '@/services/deliveryTracking';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 
-const HEARTBEAT_MS = 120_000;
+/** Active-leg cadence: 5–10 s (7 s balanced) while carrying an order. */
+export const ACTIVE_HEARTBEAT_MS = 7_000;
+/** Online & idle cadence: 2 minutes. */
+export const IDLE_HEARTBEAT_MS = 120_000;
 
-let heartbeat: ReturnType<typeof setInterval> | null = null;
+/** Dynamic GPS interval: 7 s while an order is active, 2 minutes online & idle (0258). */
+export function heartbeatIntervalMs(hasActiveOrder: boolean): number {
+  return hasActiveOrder ? ACTIVE_HEARTBEAT_MS : IDLE_HEARTBEAT_MS;
+}
+
+let heartbeat: ReturnType<typeof setTimeout> | null = null;
+let heartbeatRunning = false;
 
 function stopHeartbeat() {
+  heartbeatRunning = false;
   if (heartbeat) {
-    clearInterval(heartbeat);
+    clearTimeout(heartbeat);
     heartbeat = null;
   }
 }
@@ -32,10 +46,19 @@ async function sendHeartbeat() {
   }
 }
 
+function scheduleHeartbeat() {
+  if (!heartbeatRunning) return;
+  const active = Boolean(useDeliveryPartnerStore.getState().activeOrder);
+  heartbeat = setTimeout(() => {
+    void sendHeartbeat().finally(() => scheduleHeartbeat());
+  }, heartbeatIntervalMs(active));
+}
+
 function startHeartbeat() {
   stopHeartbeat();
+  heartbeatRunning = true;
   void sendHeartbeat();
-  heartbeat = setInterval(() => void sendHeartbeat(), HEARTBEAT_MS);
+  scheduleHeartbeat();
 }
 
 function confirmIOSBackground(): Promise<boolean> {
@@ -93,7 +116,13 @@ export async function refreshDeliveryHeartbeat(): Promise<void> {
  */
 export function useDeliveryShiftLifecycle() {
   const online = useDeliveryPartnerStore((s) => s.online);
+  const activeOrder = useDeliveryPartnerStore((s) => s.activeOrder);
   const iosBackgroundAllowed = useDeliveryPartnerStore((s) => s.iosBackgroundAllowed);
+
+  // Push the active-order cadence to the Android foreground service (7 s active, 120 s idle).
+  useEffect(() => {
+    void setDeliveryTrackingActiveOrder(online && Boolean(activeOrder));
+  }, [activeOrder, online]);
 
   // Resume a previously-granted background consent after a cold start (no OS prompt).
   useEffect(() => {

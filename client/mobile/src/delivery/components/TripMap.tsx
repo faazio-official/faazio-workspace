@@ -3,15 +3,18 @@ import { Linking, Platform, Pressable, StyleSheet, View, type StyleProp, type Vi
 import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
 import { Crosshair, Navigation, Store, User } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import type { DeliveryStop } from '@/services/api/GatewayClient';
+import { gateway, type DeliveryStop } from '@/services/api/GatewayClient';
 import { COCKPIT, CT_RADIUS, CT_TYPE } from '../theme/tokens';
 import { decodePolyline, type LatLng } from '@/features/delivery-partner/routeGeometry';
 import { ms } from '@/utils/responsive';
+import { useSmoothedCoordinate } from './useSmoothedCoordinate';
 
 interface Props {
   rider: LatLng | null;
   pickup?: DeliveryStop;
   drop?: DeliveryStop;
+  /** The stop the Navigate action should open: the shop before pickup, the customer after. */
+  target?: DeliveryStop;
   polyline?: string;
   interactive?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -20,18 +23,27 @@ interface Props {
 export function navigateTo(lat: number | undefined, lng: number | undefined, label?: string): void {
   if (typeof lat !== 'number' || typeof lng !== 'number') {
     if (!label) return;
+    void gateway.reportMapsUsage([
+      { eventType: 'external_nav_click', skuKey: 'external_deeplink_nav', appSurface: 'rider_app', billableUnits: 0 },
+    ]);
     const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(label)}&travelmode=driving`;
     void Linking.openURL(url).catch(() => undefined);
     return;
   }
-  const url =
-    Platform.OS === 'android'
-      ? `google.navigation:q=${lat},${lng}&mode=d`
-      : `http://maps.apple.com/?daddr=${lat},${lng}&dirflg=d`;
-  void Linking.openURL(url).catch(() => {
-    const fallback = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
-    void Linking.openURL(fallback).catch(() => undefined);
-  });
+  // 0257 beacon: an external deep-link tap is a ₹0 Google Maps SKU (`external_deeplink_nav`).
+  void gateway.reportMapsUsage([
+    { eventType: 'external_nav_click', skuKey: 'external_deeplink_nav', appSurface: 'rider_app', billableUnits: 0 },
+  ]);
+  const fallback = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+  // Android: the Google Maps app's own turn-by-turn intent with `mode=l` (two-wheeler). If Maps is
+  // not installed the intent rejects and the universal deep-link opens the browser; iOS has no Maps
+  // intent, so the same free web deep-link is used there.
+  if (Platform.OS === 'android') {
+    const intentUrl = `google.navigation:q=${lat},${lng}&mode=l`;
+    void Linking.openURL(intentUrl).catch(() => Linking.openURL(fallback).catch(() => undefined));
+    return;
+  }
+  void Linking.openURL(fallback).catch(() => undefined);
 }
 
 function hasFix(stop?: DeliveryStop): stop is DeliveryStop & { latitude: number; longitude: number } {
@@ -39,9 +51,12 @@ function hasFix(stop?: DeliveryStop): stop is DeliveryStop & { latitude: number;
 }
 
 /** Interactive route map for the active cockpit: rider puck, store, drop, road polyline. */
-export function TripMap({ rider, pickup, drop, polyline, interactive = true, style }: Props) {
+export function TripMap({ rider, pickup, drop, target, polyline, interactive = true, style }: Props) {
   const mapRef = useRef<MapView | null>(null);
   const [ready, setReady] = useState(false);
+  // The bike marker glides to each new fix across the ~7 s ping window instead of snapping, and a
+  // missing fix leaves it where it was (never a jump to 0,0).
+  const riderAt = useSmoothedCoordinate(rider);
 
   const points: LatLng[] = useMemo(() => {
     const decoded = decodePolyline(polyline);
@@ -97,6 +112,9 @@ export function TripMap({ rider, pickup, drop, polyline, interactive = true, sty
 
   const first = geometry[0] ?? { latitude: 10.8765, longitude: 78.8185 };
   const dropTarget = hasFix(drop) ? drop : undefined;
+  // The Navigate action follows the current leg: the shop before the pickup is collected, the
+  // customer only after it — never a straight line to the door while the parcel is still at the shop.
+  const navTarget = target && hasFix(target) ? target : dropTarget;
 
   return (
     <View style={[styles.wrap, style]}>
@@ -117,11 +135,11 @@ export function TripMap({ rider, pickup, drop, polyline, interactive = true, sty
             <Polyline coordinates={points} strokeWidth={10} strokeColor="rgba(22,39,233,0.14)" />
           </>
         ) : null}
-        {rider ? (
-          <Circle center={rider} radius={28} fillColor="rgba(22,39,233,0.16)" strokeColor="transparent" />
+        {riderAt ? (
+          <Circle center={riderAt} radius={28} fillColor="rgba(22,39,233,0.16)" strokeColor="transparent" />
         ) : null}
-        {rider ? (
-          <Marker coordinate={rider} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
+        {riderAt ? (
+          <Marker coordinate={riderAt} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false}>
             <View style={styles.puck}>
               <View style={styles.puckDot} />
             </View>
@@ -163,9 +181,9 @@ export function TripMap({ rider, pickup, drop, polyline, interactive = true, sty
         <Pressable
           onPress={() =>
             navigateTo(
-              dropTarget?.latitude,
-              dropTarget?.longitude,
-              dropTarget?.address || drop?.address || drop?.label,
+              navTarget?.latitude,
+              navTarget?.longitude,
+              navTarget?.address || drop?.address || drop?.label || pickup?.address,
             )
           }
           style={[styles.fab, styles.navigateFab]}

@@ -17,6 +17,7 @@ import (
 	"github.com/faazio/server/gateway/internal/contracts"
 	"github.com/faazio/server/gateway/internal/geo"
 	"github.com/faazio/server/gateway/internal/platform/auth"
+	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -234,6 +235,18 @@ func (h *Handler) auditZoneEvent(ctx context.Context, action, zoneID string, bef
 	})
 }
 
+// invalidateZoneCache drops every cached H3-cell -> zone lookup and zone snapshot after any
+// zone write (create, boundary, split, merge, status, controls, auto-generate), so the next GPS
+// fix or serviceability check re-reads the edited boundary instead of serving the old one.
+func (h *Handler) invalidateZoneCache(ctx context.Context) {
+	if h == nil || h.cache == nil || !h.cache.Enabled() {
+		return
+	}
+	h.cache.DelPrefix(ctx, cache.DeliveryZoneLookupPrefix())
+	h.cache.DelPrefix(ctx, cache.DeliveryZoneSnapshotPrefix())
+	h.cache.DelPrefix(ctx, cache.DeliveryZonePricingPrefix())
+}
+
 func (h *Handler) expireManualSurge(zone *AdminZone) {
 	if zone.ManualSurgeExpiresAt == "" {
 		if zone.ManualSurgeAmountPaisa > 0 {
@@ -298,6 +311,7 @@ func (h *Handler) adminCreateZone(w http.ResponseWriter, r *http.Request) {
 	}
 	h.auditZoneEvent(r.Context(), "DELIVERY_ZONE_CREATE", zone.ZoneID, nil,
 		map[string]any{"zoneCode": zone.ZoneCode, "districtCode": zone.DistrictCode, "cells": len(zone.H3Cells)})
+	h.invalidateZoneCache(r.Context())
 	httpx.JSON(w, http.StatusCreated, zone)
 }
 
@@ -361,6 +375,7 @@ func (h *Handler) adminUpdateZoneBoundary(w http.ResponseWriter, r *http.Request
 	}
 	h.auditZoneEvent(r.Context(), "DELIVERY_ZONE_BOUNDARY", zone.ZoneID,
 		map[string]any{"version": zone.BoundaryVersion}, map[string]any{"version": updated.BoundaryVersion, "cells": len(updated.H3Cells)})
+	h.invalidateZoneCache(r.Context())
 	httpx.JSON(w, http.StatusOK, updated)
 }
 
@@ -407,6 +422,7 @@ func (h *Handler) adminSplitZone(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	h.invalidateZoneCache(r.Context())
 	httpx.JSON(w, http.StatusOK, map[string]any{"source": source, "zone": created})
 }
 
@@ -460,6 +476,7 @@ func (h *Handler) adminMergeZones(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	h.invalidateZoneCache(r.Context())
 	httpx.JSON(w, http.StatusOK, merged)
 }
 
@@ -578,6 +595,7 @@ func (h *Handler) adminZonesStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.auditZoneEvent(r.Context(), "DELIVERY_ZONE_STATUS", zone.ZoneID, map[string]any{"status": zone.Status}, map[string]any{"status": req.Status})
+	h.invalidateZoneCache(r.Context())
 	httpx.JSON(w, http.StatusOK, updated)
 }
 
@@ -615,6 +633,10 @@ func (h *Handler) adminZoneControls(w http.ResponseWriter, r *http.Request) {
 	}
 	if !auth.CanActForDistrict(r.Context(), zone.DistrictCode, zone.StateCode) {
 		httpx.Fail(w, http.StatusForbidden, "forbidden", "zone is outside your district")
+		return
+	}
+	if req.ManualSurgeAmountPaisa != nil && (*req.ManualSurgeAmountPaisa < 0 || *req.ManualSurgeAmountPaisa > 50000) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "manualSurgeAmountPaisa must be between 0 and 50000 (₹0–₹500)")
 		return
 	}
 	if req.ManualSurgeAmountPaisa != nil && *req.ManualSurgeAmountPaisa > 0 {
@@ -656,6 +678,7 @@ func (h *Handler) adminZoneControls(w http.ResponseWriter, r *http.Request) {
 			"spilloverEnabled":       updated.SpilloverEnabled,
 		})
 	h.expireManualSurge(&updated)
+	h.invalidateZoneCache(r.Context())
 	httpx.JSON(w, http.StatusOK, updated)
 }
 

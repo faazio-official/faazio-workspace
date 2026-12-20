@@ -21,6 +21,7 @@ import {
   LayoutGrid,
   LayoutTemplate,
   Layers,
+  Map as MapIcon,
   KeyRound,
   LifeBuoy,
   Megaphone,
@@ -93,6 +94,7 @@ export const SUPER_HUBS = {
     { label: "Speed", to: "/admin/super/velocity", icon: TrendingUp, capability: "analytics.read" },
     { label: "Views", to: "/admin/super/product-views", icon: Eye, capability: "productViews.read" },
     { label: "Data Map", to: "/admin/super/coverage", icon: Grid2x2, capability: "coverage.read" },
+    { label: "Maps & API Costs", to: "/admin/costs/maps", icon: MapIcon, capability: "mapsCosts.read" },
   ],
   orders: [
     { label: "All Orders", to: "/admin/super/orders", icon: Activity, capability: "orders.read" },

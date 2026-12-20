@@ -10,12 +10,15 @@ import { EmptyState, PillTabs, RadioRow, SectorBadge, Sheet } from "@/components
 import {
   acceptOrder,
   advanceOrder,
+  bumpOrderPrepTime,
   fetchSellerPickupOtp,
   packOrder,
   rejectOrder,
+  updateStock,
   type SellerPickupOtp,
 } from "@/lib/api";
 import { useOrders, useSellerScope } from "@/lib/api/hooks";
+import { getSellerRiderETA, type SellerRiderETA } from "@/lib/api/delivery";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { formatDateTime, formatINR } from "@/lib/format";
 import { orderStatusLabel } from "@/lib/sector";
@@ -23,6 +26,9 @@ import { cn } from "@/lib/utils";
 import type { OrderRecord, OrderStatus } from "@/data/types";
 
 type TabKey = "NEW" | "PACKED" | "SHIPPED" | "DELIVERED";
+
+/** Default restock ETA (minutes) when a line is flipped back in stock from an order card. */
+const RESTOCK_ETA_MINUTES = 120;
 
 const TAB_KEYS: TabKey[] = ["NEW", "PACKED", "SHIPPED", "DELIVERED"];
 
@@ -65,20 +71,69 @@ function slaLeft(iso: string): string {
   return h > 0 ? `${h.toFixed(1)}h left` : "SLA overdue";
 }
 
+/**
+ * Compact rider ETA pill for an active order card (0257): one ₹0 projection from the rider's
+ * Valkey heartbeat, polled every 30 s. A muted pill means no live fix (stale/unassigned) and a
+ * skeleton means the first read is still in flight — an ETA is never invented.
+ */
+function RiderETAPill({ orderId }: { orderId: string }) {
+  const [eta, setEta] = useState<SellerRiderETA | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      getSellerRiderETA(orderId)
+        .then((next) => {
+          if (!alive) return;
+          setEta(next);
+          setLoading(false);
+        })
+        .catch(() => {
+          if (alive) setLoading(false);
+        });
+    };
+    load();
+    const id = window.setInterval(load, 30_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [orderId]);
+  if (loading) {
+    return <span className="h-5 w-20 animate-pulse rounded-full bg-muted" aria-label="Loading rider ETA" />;
+  }
+  if (!eta || eta.status !== "EN_ROUTE" || eta.etaMinutes === undefined) {
+    return (
+      <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+        Rider ETA —
+      </span>
+    );
+  }
+  return (
+    <span className="rounded-full bg-foreground px-2 py-0.5 text-[10px] font-semibold tabular-nums text-background">
+      Rider ETA {eta.etaMinutes} min
+    </span>
+  );
+}
+
 function OrderCard({
   o,
   busy,
   onReject,
   onAdvance,
+  onBump,
   onShowOtp,
 }: {
   o: OrderRecord;
   busy: boolean;
   onReject: () => void;
-  onAdvance: () => void;
+  onAdvance: (prepMinutes?: number) => void;
+  onBump: () => void;
   onShowOtp: () => void;
 }) {
   const next = NEXT[o.status];
+  const [prep, setPrep] = useState(15);
+  const [oos, setOos] = useState<Record<string, boolean>>({});
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-card">
       <Link href={`/seller/orders/${encodeURIComponent(o.orderId)}`} className="block p-4">
@@ -122,7 +177,55 @@ function OrderCard({
               <span className="num">{o.splitCount}</span>
             </div>
           ) : null}
+          {o.status === "ACCEPTED" || o.status === "PACKED" || o.status === "SHIPPED" ? (
+            <div className="flex justify-between">
+              <span className="flex items-center gap-2">
+                <Clock className="h-3.5 w-3.5" />
+                Rider
+              </span>
+              <RiderETAPill orderId={o.orderId} />
+            </div>
+          ) : null}
         </div>
+        {o.lineItems && o.lineItems.length > 0 ? (
+          <div className="mt-2 space-y-1.5 border-t border-dashed border-border pt-2 text-xs">
+            {o.lineItems.map((line, i) => {
+              const id = line.productId;
+              const out = id ? (oos[id] ?? false) : false;
+              return (
+                <div key={id ?? `${i}`} className="flex items-center justify-between gap-2">
+                  <span className={cn("min-w-0 truncate", out && "text-muted-foreground line-through")}>
+                    <span className="tabular-nums">{line.qty}×</span> {line.name}
+                    {line.variant ? ` · ${line.variant}` : ""}
+                  </span>
+                  {id ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const nextInStock = out;
+                        setOos((m) => ({ ...m, [id]: !nextInStock }));
+                        updateStock(id, nextInStock, RESTOCK_ETA_MINUTES);
+                        toast.success(
+                          nextInStock
+                            ? `${line.name} is back in stock`
+                            : `${line.name} marked out of stock`,
+                        );
+                      }}
+                      className={cn(
+                        "shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold",
+                        out ? "border-border bg-card text-foreground" : "border-border bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {out ? "Back in stock" : "Mark out"}
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </Link>
       {o.status === "NEW" || next ? (
         <div className="flex items-center gap-2 border-t border-border bg-muted/50 px-4 py-2.5">
@@ -131,24 +234,53 @@ function OrderCard({
             {o.status === "NEW" ? slaLeft(o.slaDueAt) : `SLA ${slaLeft(o.slaDueAt)}`}
           </span>
           {o.status === "NEW" ? (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={onReject}
-                disabled={busy}
-                className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
-              >
-                Reject
-              </button>
-              <button
-                onClick={onAdvance}
-                disabled={busy}
-                className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40"
-              >
-                {busy ? "Saving…" : "Accept"}
-              </button>
+            <div className="flex flex-col items-end gap-1.5">
+              <div className="flex items-center gap-1" role="group" aria-label="Cooking time">
+                {[10, 15, 20].map((minutes) => (
+                  <button
+                    key={minutes}
+                    type="button"
+                    onClick={() => setPrep(minutes)}
+                    aria-pressed={prep === minutes}
+                    className={cn(
+                      "rounded-md border px-2 py-1 text-[11px] font-semibold",
+                      prep === minutes
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border bg-card",
+                    )}
+                  >
+                    {minutes}m
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={onReject}
+                  disabled={busy}
+                  className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+                >
+                  Reject
+                </button>
+                <button
+                  onClick={() => onAdvance(prep)}
+                  disabled={busy}
+                  className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40"
+                >
+                  {busy ? "Saving…" : `Accept · ${prep}m`}
+                </button>
+              </div>
             </div>
           ) : next ? (
             <div className="flex items-center gap-2">
+              {o.status === "ACCEPTED" ? (
+                <button
+                  onClick={onBump}
+                  disabled={busy}
+                  className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+                >
+                  +5 min
+                </button>
+              ) : null}
               {o.status === "PACKED" ? (
                 <button
                   onClick={onShowOtp}
@@ -158,11 +290,11 @@ function OrderCard({
                 </button>
               ) : null}
               <button
-                onClick={onAdvance}
+                onClick={() => onAdvance()}
                 disabled={busy}
                 className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40"
               >
-                {busy ? "Saving…" : next.label}
+                {busy ? "Saving…" : o.status === "ACCEPTED" ? "Ready · Mark packed" : next.label}
               </button>
             </div>
           ) : null}
@@ -218,14 +350,21 @@ function SellerOrders() {
   // Every status write is awaited: the toast (and the card's new status) only appear once the
   // gateway has committed the row, so a failed write rolls the optimistic card back and says so.
   const advance = useSellerMutation(
-    (order: OrderRecord) => {
-      if (order.status === "NEW") return acceptOrder(order.orderId);
+    (order: OrderRecord, prepMinutes?: number) => {
+      if (order.status === "NEW") return acceptOrder(order.orderId, prepMinutes);
       if (order.status === "ACCEPTED") return packOrder(order.orderId);
       const target = NEXT[order.status];
       if (!target) return Promise.resolve();
       return advanceOrder(order.orderId, target.to);
     },
     { success: "Order updated", errorTitle: "Could not update the order" },
+  );
+  const bumpPrep = useSellerMutation(
+    (order: OrderRecord) => bumpOrderPrepTime(order.orderId, 5),
+    {
+      success: "Dispatch pushed back 5 minutes",
+      errorTitle: "Could not bump the cooking time",
+    },
   );
   const reject = useSellerMutation(
     (order: OrderRecord, why: string) => rejectOrder(order.orderId, why),
@@ -317,7 +456,8 @@ function SellerOrders() {
                 o={o}
                 busy={advance.pending}
                 onReject={() => setRejecting(o)}
-                onAdvance={() => void advance.run(o)}
+                onAdvance={(prepMinutes) => void advance.run(o, prepMinutes)}
+                onBump={() => void bumpPrep.run(o)}
                 onShowOtp={() => void openPickupOtp(o)}
               />
             ))}

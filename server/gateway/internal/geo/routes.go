@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/mapsbilling"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/db"
 )
@@ -141,6 +142,15 @@ type RoutesProvider struct {
 	client *http.Client
 	logger *slog.Logger
 	now    func() time.Time
+	// mapsUsage records every checkout Routes call (and cache hit / fallback) for the India
+	// SKU cost dashboard. Nil is a no-op (unit tests).
+	mapsUsage *mapsbilling.Tracker
+}
+
+// WithMapsUsage attaches the Google Maps usage tracker to the checkout Routes provider.
+func (p *RoutesProvider) WithMapsUsage(t *mapsbilling.Tracker) *RoutesProvider {
+	p.mapsUsage = t
+	return p
 }
 
 // NewRoutesProvider builds the checkout Routes client. An empty key keeps every call on the H3
@@ -177,27 +187,46 @@ func (p *RoutesProvider) ResolveShortestDriveDistance(ctx context.Context, origi
 		if p.cache.GetJSON(ctx, cache.CheckoutRouteQuote(hash), &locked) && locked.DistanceKm > 0 {
 			locked.Provider = RouteGoogle
 			locked.QuoteHash = hash
+			p.mapsUsage.RecordCacheHit(ctx, mapsbilling.SkuValkeyRouteCacheHit,
+				"checkout_route", mapsbilling.SurfaceGateway, "", "")
 			p.record(ctx, at, month, 0, 0, 1)
 			return locked, nil
 		}
 	}
 
-	if p.apiKey != "" && p.cache != nil && p.cache.Enabled() {
+	// Optional hard cap guard: when the monthly spend has reached the configured cap, one
+	// more Google call is skipped and the ₹0 H3 road estimate answers the quote instead.
+	if p.apiKey != "" && p.cache != nil && p.cache.Enabled() && p.mapsUsage.Allowed(ctx) {
 		used, err := p.cache.Incr(ctx, cache.RoutesCalls(month), cache.TTLRoutesCalls)
 		if err == nil && withinRoutesCap(used) {
+			start := time.Now()
 			result, callErr := p.callRoutes(ctx, originLat, originLng, destLat, destLng)
+			elapsed := time.Since(start)
+			sku := mapsbilling.ClassifyRoutesSKU(mapsbilling.RouteFlags{
+				TravelMode:   "DRIVE",
+				TrafficAware: false,
+			})
 			if callErr == nil {
 				result.Provider = RouteGoogle
 				result.QuoteHash = hash
+				p.mapsUsage.RecordCall(ctx, mapsbilling.Event{
+					SKUKey: sku, EventType: "checkout_route", AppSurface: mapsbilling.SurfaceGateway,
+					BillableUnits: 1,
+				}, true, "200", elapsed)
 				p.record(ctx, at, month, 1, 0, 0)
 				p.cache.SetJSON(ctx, cache.CheckoutRouteQuote(hash), result, cache.TTLCheckoutRouteQuote)
 				return result, nil
 			}
+			p.mapsUsage.RecordCall(ctx, mapsbilling.Event{
+				SKUKey: sku, EventType: "checkout_route", AppSurface: mapsbilling.SurfaceGateway,
+				BillableUnits: 1,
+			}, false, callErr.Error(), elapsed)
 			p.logger.Warn("google_routes_unavailable",
 				"source", "checkout", "provider", RouteGoogle, "detail", callErr.Error())
 		}
 	}
 
+	p.mapsUsage.RecordFallback(ctx, "checkout_route", mapsbilling.SurfaceGateway, "", "")
 	p.record(ctx, at, month, 0, 1, 0)
 	return RouteResult{
 		DistanceKm: roundKm(RoadEstimateKm(originLat, originLng, destLat, destLng)),

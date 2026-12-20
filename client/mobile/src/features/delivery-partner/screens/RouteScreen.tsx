@@ -13,6 +13,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RotateCcw } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppText from '@/components/AppText';
+import DocumentCapture from '@/components/shared/DocumentCapture';
 import {
   DPBackLink,
   DPButton,
@@ -98,6 +99,11 @@ export function RouteScreen({ navigation }: Props) {
   const [qrUrl, setQrUrl] = useState('');
   const [scanStop, setScanStop] = useState<DeliveryStop | null>(null);
   const [pickupError, setPickupError] = useState<string | null>(null);
+  // Optional contactless drop proof (0258): one photo per DROP, never part of the OTP/COD gate.
+  const [photoFor, setPhotoFor] = useState<DeliveryStop | null>(null);
+  const [photoState, setPhotoState] = useState<
+    Record<string, 'uploading' | 'saved' | 'failed'>
+  >({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -120,6 +126,18 @@ export function RouteScreen({ navigation }: Props) {
       void load();
     }, [load]),
   );
+
+  // Optional contactless drop proof: the photo uploads on its own and attaches its private key to the
+  // job. A failure only shows "retry" — the drop OTP and COD cash lock keep their own path.
+  const saveDropPhoto = useCallback(async (stop: DeliveryStop, uri: string) => {
+    setPhotoState((prev) => ({ ...prev, [stop.stopId]: 'uploading' }));
+    try {
+      await gateway.uploadDeliveryDropPhoto(stop.deliveryOrderId, uri);
+      setPhotoState((prev) => ({ ...prev, [stop.stopId]: 'saved' }));
+    } catch {
+      setPhotoState((prev) => ({ ...prev, [stop.stopId]: 'failed' }));
+    }
+  }, []);
 
   const stops = useMemo(() => mergeRoute(orders), [orders]);
   const rtoOrder = useMemo(() => orders.find((o) => o.status === 'RTO'), [orders]);
@@ -549,6 +567,31 @@ export function RouteScreen({ navigation }: Props) {
                 </View>
               </View>
 
+              {stop.stopType === 'DROP' && stop.status === 'AT_CUSTOMER' && !done ? (
+                <TouchableOpacity
+                  onPress={() => setPhotoFor(stop)}
+                  disabled={photoState[stop.stopId] === 'uploading'}
+                  style={styles.photoAction}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add delivery photo"
+                >
+                  <AppText
+                    style={[
+                      styles.photoText,
+                      photoState[stop.stopId] === 'failed' && styles.photoTextFailed,
+                    ]}
+                  >
+                    {photoState[stop.stopId] === 'uploading'
+                      ? 'Uploading photo…'
+                      : photoState[stop.stopId] === 'saved'
+                        ? 'Delivery photo added'
+                        : photoState[stop.stopId] === 'failed'
+                          ? 'Photo failed · retry'
+                          : 'Add delivery photo'}
+                  </AppText>
+                </TouchableOpacity>
+              ) : null}
+
               {awaitingPayment ? (
                 <>
                   {qrUrl ? (
@@ -687,6 +730,18 @@ export function RouteScreen({ navigation }: Props) {
           if (scanStop) void verifyPickup(scanStop, code);
         }}
       />
+
+      <DocumentCapture
+        visible={!!photoFor}
+        title="Delivery photo"
+        hint="Optional: photograph the parcel where you left it at the door."
+        onClose={() => setPhotoFor(null)}
+        onCaptured={(uri) => {
+          const stop = photoFor;
+          setPhotoFor(null);
+          if (stop) void saveDropPhoto(stop, uri);
+        }}
+      />
     </View>
   );
 }
@@ -760,6 +815,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   actionGap: { marginTop: vs(12) },
+  photoAction: {
+    alignSelf: 'flex-start',
+    minHeight: DELIVERY.touch.min,
+    justifyContent: 'center',
+    marginTop: vs(8),
+  },
+  photoText: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.brand },
+  photoTextFailed: { color: DELIVERY.danger },
   resendRow: { alignSelf: 'center', minHeight: DELIVERY.touch.min, justifyContent: 'center' },
   resendText: { ...DP_TYPE.caption, color: DELIVERY.brand, fontWeight: '600' },
   otpNotice: { ...DP_TYPE.caption, color: DELIVERY.success, textAlign: 'center', marginBottom: vs(8) },

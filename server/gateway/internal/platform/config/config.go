@@ -148,7 +148,7 @@ func Load() Config {
 		PortalInviteEmailURL:        env("PORTAL_INVITE_EMAIL_URL", ""),
 		PortalInviteEmailSecret:     env("PORTAL_INVITE_EMAIL_SECRET", ""),
 		FirebaseProjectID:           env("FIREBASE_PROJECT_ID", ""),
-		GoogleRoutesAPIKey:          env("GOOGLE_ROUTES_API_KEY", ""),
+		GoogleRoutesAPIKey:          envFirst("GOOGLE_ROUTES_API_KEY", "GOOGLE_MAPS_API_KEY"),
 		DeliveryMaxDispatchAttempts: envInt("DELIVERY_MAX_DISPATCH_ATTEMPTS", 5),
 		DeliveryOfferTTLSeconds:     envClampedInt("DELIVERY_OFFER_TTL_SECONDS", 30, 15, 120),
 		DeliveryGeofenceMaxMeters:   envOptionalInt("DELIVERY_GEOFENCE_MAX_METERS", 250),

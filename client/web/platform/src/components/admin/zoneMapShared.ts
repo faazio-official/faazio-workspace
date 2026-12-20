@@ -404,7 +404,12 @@ export interface HoverInfo {
 export interface MapLabel {
   kind: "state" | "district" | "zone";
   el: HTMLElement;
-  marker: { remove: () => void };
+  marker: {
+    remove: () => void;
+    getLatLng?: () => { lat: number; lng: number };
+  };
+  /** The label's text, used for duplicate-name culling on the live map. */
+  text?: string;
 }
 
 /** Centroid of a closed [lat, lng] ring; falls back to its vertex average when degenerate. */

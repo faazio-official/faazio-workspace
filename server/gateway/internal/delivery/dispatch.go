@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/mapsbilling"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 )
 
@@ -56,6 +57,19 @@ type GoogleRoutesMatrix struct {
 	cache  *cache.Cache
 	client *http.Client
 	logger *slog.Logger
+	// usage records every Routes matrix call (and each Valkey cache hit) for the India SKU
+	// cost dashboard. Nil is a no-op (unit tests, cache-only setups).
+	usage *mapsbilling.Tracker
+}
+
+// WithMapsUsage attaches the Google Maps usage tracker to the production Routes matrix so every
+// Compute Route Matrix call is billed to the right India SKU. A nil tracker or a non-Google
+// matrix is returned unchanged.
+func WithMapsUsage(m RoadMatrix, t *mapsbilling.Tracker) RoadMatrix {
+	if g, ok := m.(*GoogleRoutesMatrix); ok && g != nil {
+		g.usage = t
+	}
+	return m
 }
 
 // NewRoutesMatrix builds the production Routes client. The optional logger receives a detailed line
@@ -121,6 +135,8 @@ func (m *GoogleRoutesMatrix) Travel(fromLat, fromLng, toLat, toLng float64) (int
 	key := cache.DeliveryRouteLeg(fromLat, fromLng, toLat, toLng)
 	var cached TravelLeg
 	if m.cache != nil && m.cache.GetJSON(ctx, key, &cached) && cached.Seconds > 0 {
+		m.usage.RecordCacheHit(ctx, mapsbilling.SkuValkeyRouteCacheHit, "dispatch_matrix",
+			mapsbilling.SurfaceGateway, "", "")
 		return cached.Seconds, cached.Meters, nil
 	}
 	body, _ := json.Marshal(map[string]any{
@@ -137,18 +153,33 @@ func (m *GoogleRoutesMatrix) Travel(fromLat, fromLng, toLat, toLng float64) (int
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Goog-Api-Key", m.apiKey)
 	req.Header.Set("X-Goog-FieldMask", "originIndex,destinationIndex,duration,distanceMeters,condition")
+	sku := mapsbilling.ClassifyMatrixSKU(mapsbilling.RouteFlags{
+		TravelMode:   "DRIVE",
+		TrafficAware: false,
+	})
 	start := time.Now()
 	res, err := m.client.Do(req)
-	elapsed := time.Since(start).Round(time.Millisecond)
+	elapsed := time.Since(start)
 	if err != nil {
-		return 0, 0, m.providerFailure(fmt.Sprintf("call failed after %s: %s", elapsed, err.Error()))
+		m.usage.RecordCall(ctx, mapsbilling.Event{
+			SKUKey: sku, EventType: "dispatch_matrix", AppSurface: mapsbilling.SurfaceGateway,
+		}, false, "network_error", elapsed)
+		return 0, 0, m.providerFailure(fmt.Sprintf("call failed after %s: %s", elapsed.Round(time.Millisecond), err.Error()))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return 0, 0, m.providerFailure(fmt.Sprintf("HTTP %d after %s", res.StatusCode, elapsed))
+		m.usage.RecordCall(ctx, mapsbilling.Event{
+			SKUKey: sku, EventType: "dispatch_matrix", AppSurface: mapsbilling.SurfaceGateway,
+			BillableUnits: 1,
+		}, false, fmt.Sprintf("HTTP %d", res.StatusCode), elapsed)
+		return 0, 0, m.providerFailure(fmt.Sprintf("HTTP %d after %s", res.StatusCode, elapsed.Round(time.Millisecond)))
 	}
 	var rows []routesMatrixResponse
 	if err := json.NewDecoder(res.Body).Decode(&rows); err != nil {
+		m.usage.RecordCall(ctx, mapsbilling.Event{
+			SKUKey: sku, EventType: "dispatch_matrix", AppSurface: mapsbilling.SurfaceGateway,
+			BillableUnits: 1,
+		}, false, "decode_error", elapsed)
 		return 0, 0, m.providerFailure("decode: " + err.Error())
 	}
 	for _, row := range rows {
@@ -162,8 +193,16 @@ func (m *GoogleRoutesMatrix) Travel(fromLat, fromLng, toLat, toLng float64) (int
 		if m.cache != nil {
 			m.cache.SetJSON(ctx, key, leg, cache.TTLDeliveryRoute)
 		}
+		m.usage.RecordCall(ctx, mapsbilling.Event{
+			SKUKey: sku, EventType: "dispatch_matrix", AppSurface: mapsbilling.SurfaceGateway,
+			BillableUnits: 1,
+		}, true, "200", elapsed)
 		return leg.Seconds, leg.Meters, nil
 	}
+	m.usage.RecordCall(ctx, mapsbilling.Event{
+		SKUKey: sku, EventType: "dispatch_matrix", AppSurface: mapsbilling.SurfaceGateway,
+		BillableUnits: 1,
+	}, false, "no_route", elapsed)
 	return 0, 0, m.providerFailure("no usable leg in the matrix response")
 }
 

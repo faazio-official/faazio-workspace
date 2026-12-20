@@ -3882,6 +3882,74 @@ export class GatewayClient {
       }),
     });
   }
+
+  /**
+   * Fire-and-forget Maps usage beacon (0257). Client-side Maps events only: external
+   * deep-link taps, embedded map loads and on-device ML Kit/navigation callbacks. The
+   * server owns the SKU price list and the order-ownership check — the client never
+   * sends a price. Best-effort: a telemetry miss must never break a navigation tap.
+   */
+  async reportMapsUsage(events: MapsUsageBeaconEvent[]): Promise<void> {
+    if (!REMOTE_ENABLED || events.length === 0) return;
+    if (!useAuthStore.getState().isAuthenticated) return;
+    try {
+      await this.http('/api/v1/telemetry/maps-usage', {
+        method: 'POST',
+        body: JSON.stringify({ events }),
+      });
+    } catch {
+      // Best-effort: telemetry never surfaces an error to the rider.
+    }
+  }
+
+  /**
+   * Mint a short-lived presigned PUT for the optional contactless drop proof (0258) on the rider's
+   * own active job. The photo streams straight to the private bucket; only the key comes back.
+   */
+  async createDeliveryDropPhotoUpload(
+    orderId: string,
+  ): Promise<{ key: string; uploadUrl: string; expiresIn: number }> {
+    return this.http(`/delivery/${encodeURIComponent(orderId)}/drop-photo/url`, { method: 'POST' });
+  }
+
+  /**
+   * Upload one compressed drop proof photo to the private bucket and attach its key to the job, then
+   * return the updated job. The caller keeps the OTP/COD handover independent: a failure here only
+   * leaves the optional photo unattached and never blocks the delivery.
+   */
+  async uploadDeliveryDropPhoto(orderId: string, uri: string): Promise<DeliveryOrder> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    const ticket = await this.createDeliveryDropPhotoUpload(orderId);
+    const blob = await (await fetch(uri)).blob();
+    const res = await fetch(ticket.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: blob,
+    });
+    if (!res.ok) {
+      throw new GatewayHttpError(
+        res.status,
+        'drop_photo_upload_failed',
+        'could not upload the delivery photo',
+      );
+    }
+    return this.http<DeliveryOrder>(`/delivery/${encodeURIComponent(orderId)}/drop-photo`, {
+      method: 'PUT',
+      body: JSON.stringify({ key: ticket.key }),
+    });
+  }
+}
+
+/** One client-side Maps usage event for `POST /api/v1/telemetry/maps-usage`. */
+export interface MapsUsageBeaconEvent {
+  eventType: string;
+  skuKey: 'external_deeplink_nav' | 'dynamic_maps_india' | 'nav_request_india' | 'geocoding_india' | 'autocomplete_requests_india';
+  appSurface: 'customer_app' | 'rider_app';
+  orderId?: string;
+  billableUnits?: number;
+  destinations?: number;
+  routeStatus?: string;
+  latencyMs?: number;
 }
 
 /** App-wide singleton gateway client. */
@@ -4218,6 +4286,8 @@ export interface DeliveryOrder {
   tipPaisa?: number;
   /** Promised service level, when the order booked one. */
   serviceLevel?: 'STANDARD' | 'EXPRESS';
+  /** Private R2 key of the optional contactless drop proof the rider attached (0258). */
+  dropPhotoKey?: string;
 }
 
 /** Server-decided call transport. The app never chooses; it renders what the gateway returns. */

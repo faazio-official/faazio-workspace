@@ -126,14 +126,16 @@ func CalculatePayoutDetails(order Order, settings PayoutSettings, storedMeters, 
 			total = *order.ManualFarePaisa
 		}
 		calculated := preview.TotalPaisa
-		return RiderPayout{
+		out := applyZoneSurge(RiderPayout{
 			OrderID: order.OrderID, RiderID: order.RiderID, DistanceKm: preview.DistanceKm,
 			BaseRatePaisa: preview.BaseRatePaisa, ExtraKmChargePaisa: preview.ExtraKmChargePaisa,
 			SurgePaisa: preview.SurgePaisa, SurgeReason: preview.SurgeReason,
 			TotalPaisa: total, PayoutMode: PayoutManual, ManualDistanceKm: order.ManualDistanceKm,
 			ManualFarePaisa: order.ManualFarePaisa, CalculatedFarePaisa: &calculated,
 			FareOverrideReason: order.FareOverrideReason, Status: "PENDING",
-		}
+		}, order.SurgeAmountPaisa)
+		out.CalculatedFarePaisa = &calculated
+		return out
 	}
 
 	var p RiderPayout
@@ -151,6 +153,9 @@ func CalculatePayoutDetails(order Order, settings PayoutSettings, storedMeters, 
 	if order.CalculatedFarePaisa != nil {
 		p.CalculatedFarePaisa = order.CalculatedFarePaisa
 	}
+	// Manual zone surge frozen at assignment (0258): paid on top of the rate-card payout,
+	// independent of the customer-billed pass-through surge above.
+	p = applyZoneSurge(p, order.SurgeAmountPaisa)
 	return p
 }
 

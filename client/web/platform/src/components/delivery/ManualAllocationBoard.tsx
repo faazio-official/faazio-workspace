@@ -36,6 +36,7 @@ import { useSession } from "@/lib/hooks/useSession";
 import {
   allocateDeliveryOrder,
   getAdminDeliveryOrder,
+  getAdminDeliveryOrderDropPhoto,
   listAdminDeliveryOrders,
   listAdminOrderRiders,
   type AdminDeliveryOrder,
@@ -546,6 +547,8 @@ export function ManualAllocationBoard({
                 </div>
               </div>
 
+              {selected.dropPhotoKey ? <DropPhotoTile orderId={orderKey(selected)} /> : null}
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="inline-flex items-center gap-1.5 text-[13px] font-semibold">
@@ -717,4 +720,50 @@ function WaitPill({
     }
   }
   return null;
+}
+
+
+
+/**
+ * Optional contactless drop proof (0258). The photo lives in the private R2 bucket and is read
+ * through a short-lived signed URL fetched only when the operator asks for it, so opening the
+ * drawer never presigns anything and a job with no photo shows nothing.
+ */
+function DropPhotoTile({ orderId }: { orderId: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function open() {
+    setBusy(true);
+    setError(null);
+    try {
+      setUrl((await getAdminDeliveryOrderDropPhoto(orderId)).url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load the drop photo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] text-muted-foreground">Drop photo</p>
+        {url ? null : (
+          <Button size="sm" variant="outline" onClick={() => void open()} disabled={busy}>
+            {busy ? "Loading…" : "View photo"}
+          </Button>
+        )}
+      </div>
+      {error ? <p className="mt-1 text-[11px] text-destructive">{error}</p> : null}
+      {url ? (
+        <img
+          src={url}
+          alt="Drop proof photo"
+          className="mt-2 max-h-56 w-full rounded-md object-contain"
+        />
+      ) : null}
+    </div>
+  );
 }

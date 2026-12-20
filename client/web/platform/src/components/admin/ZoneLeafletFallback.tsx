@@ -177,6 +177,20 @@ const FALLBACK_CSS = `
 .zone-leaflet-tooltip.leaflet-tooltip-bottom::before { border-bottom-color: #475569; }
 .zone-leaflet-tooltip.leaflet-tooltip-left::before { border-left-color: #475569; }
 .zone-leaflet-tooltip.leaflet-tooltip-right::before { border-right-color: #475569; }
+/* Leaflet focuses an interactive SVG path on click (tabindex=0) and browsers then draw the
+   default focus outline as a stray rectangle over the polygon (the "white box around Lalgudi").
+   Drop the outline and any default divIcon box so only the zone fill and boundary remain. */
+.leaflet-container .leaflet-interactive:focus,
+.leaflet-container .leaflet-interactive:focus-visible,
+.leaflet-container .zone-polygon:focus,
+.leaflet-container .zone-polygon:focus-visible { outline: none; }
+.leaflet-container .leaflet-div-icon,
+.leaflet-container .zone-leaflet-label {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.leaflet-container .leaflet-tooltip.zone-leaflet-tooltip { background: rgba(15, 23, 42, 0.95); }
 `;
 
 export function ZoneLeafletFallback({
@@ -348,9 +362,13 @@ export function ZoneLeafletFallback({
               fillColor,
               fillOpacity: baseFill,
               className: "zone-polygon",
+              bubblingMouseEvents: false,
             });
             poly.on("click", () => {
-              if (!paintModeRef.current) onSelectRef.current(zone.zoneId);
+              if (paintModeRef.current) return;
+              // Blur the SVG path so the browser never leaves a focus outline box over it.
+              poly.getElement()?.blur();
+              onSelectRef.current(zone.zoneId);
             });
             poly.bindTooltip(
               zoneTooltipHtml({
@@ -636,9 +654,52 @@ export function ZoneLeafletFallback({
           if (!current) return;
           const z = current.getZoom();
           const painting = paintModeRef.current;
-          for (const label of labelsRef.current) {
+          // Zoom-tiered collision culling: the same town name is never drawn twice and two
+          // labels never overlap (Lalgudi / Thanjavur / Tiruchirappalli at z8–10). Higher
+          // priority labels (state > district > zone) keep their slot; the lower one hides
+          // until the operator zooms in enough to separate them.
+          const priority = { state: 0, district: 1, zone: 2 } as const;
+          const placed: { l: number; t: number; r: number; b: number; text: string }[] = [];
+          const ordered = [...labelsRef.current].sort((a, b) => {
+            const pa = priority[a.kind] - priority[b.kind];
+            return pa !== 0 ? pa : (a.text ?? "").localeCompare(b.text ?? "");
+          });
+          for (const label of ordered) {
             const show = labelVisible(label.kind, z, painting);
-            label.el.style.display = show ? "block" : "none";
+            if (!show) {
+              label.el.style.display = "none";
+              continue;
+            }
+            const latlng = label.marker.getLatLng?.();
+            if (!latlng) {
+              label.el.style.display = "block";
+              continue;
+            }
+            const point = current.latLngToContainerPoint([latlng.lat, latlng.lng]);
+            const text = (label.text ?? label.el.textContent ?? "").trim();
+            const width = Math.max(36, text.length * 6.2 + 8);
+            const height = label.kind === "district" ? 24 : 14;
+            const rect = {
+              l: point.x - width / 2,
+              t: point.y - height / 2,
+              r: point.x + width / 2,
+              b: point.y + height / 2,
+              text,
+            };
+            const collides = placed.some((p) => {
+              const overlaps =
+                rect.l < p.r && rect.r > p.l && rect.t < p.b && rect.b > p.t;
+              if (!overlaps) return false;
+              // Exact duplicate town names are culled even slightly farther apart; two
+              // different names only yield when their label boxes overlap.
+              return p.text === rect.text || overlaps;
+            });
+            if (collides) {
+              label.el.style.display = "none";
+              continue;
+            }
+            label.el.style.display = "block";
+            placed.push(rect);
           }
         };
 
@@ -676,7 +737,7 @@ export function ZoneLeafletFallback({
               }).addTo(group);
               const el = marker.getElement() ?? document.createElement("div");
               if (!marker.getElement()) el.style.display = "none";
-              labelsRef.current.push({ kind, el, marker });
+              labelsRef.current.push({ kind, el, marker, text: item.text });
             }
           }
           applyLabelVisibility();

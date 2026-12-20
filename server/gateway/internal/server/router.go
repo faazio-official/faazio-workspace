@@ -31,6 +31,7 @@ import (
 	routegeo "github.com/faazio/server/gateway/internal/geo"
 	"github.com/faazio/server/gateway/internal/hierarchy"
 	"github.com/faazio/server/gateway/internal/legal"
+	"github.com/faazio/server/gateway/internal/mapsbilling"
 	"github.com/faazio/server/gateway/internal/media"
 	"github.com/faazio/server/gateway/internal/notifications"
 	"github.com/faazio/server/gateway/internal/payouts"
@@ -166,7 +167,13 @@ func NewRouter(d Deps) http.Handler {
 	portalRepo := portal.New(d.Pool)
 	// Delivery partner (0042/0043): rider onboarding/KYC, availability, dispatch fallback and multi-stop execution.
 	deliveryRepo := delivery.New(d.Pool).WithDeliveredHook(rewards.CreditReferralOnDelivery)
-	deliveryMatrix := delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache)
+	// Google Maps Platform India-SKU usage/cost tracking (0257): every Routes matrix and
+	// checkout Routes call, plus client beacons, flows through this one tracker (async buffered
+	// write, Valkey cap guard, never slowing dispatch).
+	mapsBillingRepo := mapsbilling.NewRepo(d.Pool)
+	mapsTracker := mapsbilling.NewTracker(d.Cache, mapsBillingRepo).WithClock(time.Now)
+	deliveryMatrix := delivery.WithMapsUsage(
+		delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache), mapsTracker)
 	deliveryHandler := delivery.NewHandler(deliveryRepo, d.Cache, adminsRepo, notificationsRepo, deliveryMatrix, checkoutRepo,
 		d.Config.DeliveryMaxDispatchAttempts).
 		WithOfferTTL(time.Duration(d.Config.DeliveryOfferTTLSeconds) * time.Second).
@@ -190,7 +197,8 @@ func NewRouter(d Deps) http.Handler {
 			HMSRole:              d.Config.HMSRole,
 			HMSEndpoint:          d.Config.HMSEndpoint,
 			RingingAckSeconds:    d.Config.HMSRingingAckSeconds,
-		}).WithPushNudger(d.PushNudger)
+		}).WithPushNudger(d.PushNudger).WithSellerMapsUsage(mapsTracker).
+		WithDropPhotoSigner(d.Signer)
 	// The expiry/offer/call sweeper and the packed-order retry sweeper are started after
 	// checkout wires its retrier below, so the worker never reads a half-wired handler.
 
@@ -248,7 +256,13 @@ func NewRouter(d Deps) http.Handler {
 	// Checkout road distance: Google Routes Essentials (DRIVE + TRAFFIC_UNAWARE +
 	// SHORTER_DISTANCE) behind a 15-minute Valkey quote lock and a 68,000/month hard cap,
 	// falling back to the H3 road estimate (ops.routes_api_usage is the durable trail).
-	routesProvider := routegeo.NewRoutesProvider(d.Config.GoogleRoutesAPIKey, d.Cache, routegeo.NewUsageRepo(d.Pool))
+	routesProvider := routegeo.NewRoutesProvider(d.Config.GoogleRoutesAPIKey, d.Cache, routegeo.NewUsageRepo(d.Pool)).
+		WithMapsUsage(mapsTracker)
+	// Super Admin Maps Usage & Cost dashboard + client telemetry beacon (0257).
+	mapsbilling.NewHandler(mapsBillingRepo, d.Cache, mapsTracker, checkoutRepo).Register(r)
+	if d.WorkersCtx != nil {
+		go mapsTracker.Run(d.WorkersCtx)
+	}
 	checkoutService := checkout.NewService(checkoutRepo, cartRepo, d.Cache, rewardsRepo, promoRepo, promoRepo, adsRepo,
 		deliveryHandler, weatherChecker, festivalRepo).WithRouteProvider(routesProvider)
 	reviewsService := reviews.NewService(reviewsRepo, checkoutRepo, checkoutRepo, d.Cache)

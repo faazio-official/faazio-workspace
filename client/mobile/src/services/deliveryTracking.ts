@@ -9,6 +9,7 @@ import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 interface DeliveryTrackingNative {
   start(): Promise<boolean>;
   stop(): Promise<boolean>;
+  setActiveOrder?(active: boolean): Promise<boolean>;
 }
 
 const native = (NativeModules as { FaazioDeliveryTracking?: DeliveryTrackingNative })
@@ -35,6 +36,16 @@ export async function startDeliveryTracking(): Promise<boolean> {
     return await native!.start();
   } catch {
     return false;
+  }
+}
+
+/** Tell the native service whether the rider is carrying an active order (7 s vs 120 s cadence). */
+export async function setDeliveryTrackingActiveOrder(active: boolean): Promise<void> {
+  if (!isBackgroundTrackingAvailable() || !native?.setActiveOrder) return;
+  try {
+    await native.setActiveOrder(active);
+  } catch {
+    // Cadence stays on the previous value; the next toggle retries.
   }
 }
 

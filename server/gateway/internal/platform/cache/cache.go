@@ -307,6 +307,88 @@ func DeliveryRouteLeg(fromLat, fromLng, toLat, toLng float64) string {
 	return fmt.Sprintf("delivery:route:%.4f,%.4f:%.4f,%.4f", fromLat, fromLng, toLat, toLng)
 }
 
+// DeliveryZoneLookup / DeliveryZoneLookupPrefix cache the H3 cell -> Zone resolution and the
+// active zone snapshot read on every GPS fix / serviceability check. A zone edit, status change
+// or boundary publish purges the whole subtree (DelPrefix) so the next fix sees the change.
+func DeliveryZoneLookup(cell string) string {
+	return "delivery:zone:cell:" + cell
+}
+func DeliveryZoneLookupPrefix() string { return "delivery:zone:cell:" }
+
+// DeliveryZoneSnapshot caches one zone's dispatch-relevant snapshot (status, spillover, manual
+// surge expiry, neighbour ids). Purged alongside the cell lookup on any zone write.
+func DeliveryZoneSnapshot(zoneID string) string {
+	return "delivery:zone:snapshot:" + zoneID
+}
+func DeliveryZoneSnapshotPrefix() string { return "delivery:zone:snapshot:" }
+
+// DeliveryZoneUnserved buffers missed-demand hits per H3 cell before they are flushed to
+// delivery.unserved_h3_demand, so an outside-polygon checkout never writes Postgres inline.
+func DeliveryZoneUnserved(cell string) string {
+	return "delivery:zone:unserved:" + cell
+}
+func DeliveryZoneUnservedPrefix() string { return "delivery:zone:unserved:" }
+
+// DeliveryZonePricing caches one zone's validated pricing_override_json by H3 cell for checkout
+// fee calculation (short TTL, purged with the zone lookup on any zone edit/status change).
+func DeliveryZonePricing(cell string) string {
+	return "delivery:zone:pricing:" + cell
+}
+func DeliveryZonePricingPrefix() string { return "delivery:zone:pricing:" }
+
+// MapsBillingSettings / MapsBillingPricing cache the small config tables so the per-call cap
+// guard reads Valkey, not Postgres, on the hot dispatch path. A settings save purges both.
+func MapsBillingSettings() string { return "faazio:v1:maps:billing:settings" }
+func MapsBillingPricing() string  { return "faazio:v1:maps:billing:pricing" }
+func MapsBillingSummary(month string) string {
+	return "faazio:v1:maps:billing:summary:" + month
+}
+
+// MapsUsageMonthCounter tracks one month's billed billable units per SKU so the cap guard and
+// cache-stats stay in Valkey. TTL maps through the billing month plus 45 days.
+func MapsUsageMonthCounter(month, skuKey, outcome string) string {
+	return fmt.Sprintf("faazio:v1:maps:usage:%s:%s:%s", month, skuKey, outcome)
+}
+func MapsUsageSpendMicros(month string) string {
+	return "faazio:v1:maps:usage:spend_micros:" + month
+}
+func MapsUsageSavedMicros(month string) string {
+	return "faazio:v1:maps:usage:saved_micros:" + month
+}
+
+// DeliveryRiderMirror marks the rider whose last GPS ping was already mirrored to Postgres
+// (TTL 2 minutes), so 5–10 s active-leg pings never write Postgres more than once per 2 min.
+func DeliveryRiderMirror(riderID string) string {
+	return "delivery:rider:" + riderID + ":mirrored"
+}
+
+// DeliveryRiderGeo is the per-zone rider position set for spatial lookup (GEOADD / GEOSEARCH).
+func DeliveryRiderGeo(zoneID string) string {
+	if zoneID == "" {
+		zoneID = "all"
+	}
+	return "delivery:rider:geo:" + zoneID
+}
+
+// DeliverySellerETA caches one seller's rider-ETA projection for a short window so the seller
+// order card poll never fans out to Postgres; the coordinate itself is read from Valkey and
+// the ETA is a ₹0 haversine projection (no Routes API call).
+func DeliverySellerETA(orderID string) string {
+	return "delivery:seller:eta:" + orderID
+}
+
+// DeliverySellerETALock throttles the seller_eta maps-usage beacon to one event per window per
+// (seller, order), so a poll every few seconds never floods ops.maps_usage_events.
+func DeliverySellerETALock(sellerID, orderID string) string {
+	return "delivery:seller:eta:lock:" + sellerID + ":" + orderID
+}
+
+// DeliveryRiderRejectStreak tracks consecutive explicit rider offer declines for the gentle
+// 3-skip / 5-minute cooldown (Valkey transient state, mirrored to Postgres for audit).
+func DeliveryRiderRejectStreak(riderID string) string {
+	return "delivery:rider:" + riderID + ":reject_streak"
+}
+
 // RoutesCalls is the monthly hard counter for the checkout Google Routes Essentials client
 // (India Essentials SKU, 70,000 free calls/month). RoutesFallbacks counts the H3 road
 // estimates served when the key is missing, the cap is reached or the provider fails.
@@ -564,12 +646,28 @@ const (
 	// the same window to cap Google API spend.
 	TTLDeliveryRiderLocation = 300 * time.Second
 	TTLDeliveryRoute         = 300 * time.Second
+	// TTLDeliveryZone bounds the H3 cell -> zone lookup and the zone snapshot. A zone edit purges
+	// the subtree, so the ceiling only covers a missed purge (a crashed process).
+	TTLDeliveryZone = 120 * time.Second
+	// TTLMapsBilling bounds the cached billing settings/pricing rows; a save purges them.
+	TTLMapsBilling = 300 * time.Second
+	// TTLMapsUsageCounter outlives a billing month (45 days) so the admin reconciliation can
+	// still read the previous month after Google resets the free caps on the 1st (PT).
+	TTLMapsUsageCounter = 45 * 24 * time.Hour
+	// TTLDeliveryRiderMirror throttles the low-frequency Postgres location mirror to one write
+	// per 2 minutes even while active-leg pings arrive every 5–10 seconds.
+	TTLDeliveryRiderMirror = 2 * time.Minute
 	// Checkout route quote lock: 15 minutes. A shopper's checkout quote is stable for the
 	// session, and order placement inside the window reuses the locked road distance with no
 	// second Google call. The monthly Routes counters outlive their billing month (45 days).
 	TTLCheckoutRouteQuote = 15 * time.Minute
 	TTLRoutesCalls        = 45 * 24 * time.Hour
 	TTLRoutesFallbacks    = 45 * 24 * time.Hour
+
+	// Seller board rider ETA: a short projection cache (the rider heartbeat read is a Valkey
+	// GET, ₹0) and a throttle for the once-per-25s seller_eta usage beacon.
+	TTLDeliverySellerETA     = 20 * time.Second
+	TTLDeliverySellerETALock = 25 * time.Second
 
 	// Shift worked-time markers. `since` only needs to outlive a long shift (>26 h guards a stale
 	// marker that spans midnight); the per-day counter outlives its own day by ~2 days so the IST
@@ -825,6 +923,26 @@ func (c *Cache) Set(ctx context.Context, key, value string, ttl time.Duration) {
 		return
 	}
 	_ = c.rdb.Set(ctx, key, value, ttl).Err()
+}
+
+// GeoAdd stores one rider's live coordinate in the zone's spatial set (GEOADD), so dispatch
+// can find nearby riders without scanning every key. Valkey only; Postgres never sees a 5–10 s
+// active-leg ping.
+func (c *Cache) GeoAdd(ctx context.Context, key string, lat, lng float64, member string) error {
+	if !c.Enabled() || key == "" || member == "" {
+		return nil
+	}
+	return c.rdb.GeoAdd(ctx, key, &redis.GeoLocation{
+		Name: member, Longitude: lng, Latitude: lat,
+	}).Err()
+}
+
+// GeoRemove drops a rider from the zone spatial set (going offline).
+func (c *Cache) GeoRemove(ctx context.Context, key, member string) {
+	if !c.Enabled() || key == "" || member == "" {
+		return
+	}
+	_ = c.rdb.ZRem(ctx, key, member).Err()
 }
 
 // Exists reports whether key is present. A disabled cache always reports false (the documented

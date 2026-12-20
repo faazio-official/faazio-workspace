@@ -1121,16 +1121,17 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 		   total_distance_meters, estimated_duration_seconds, payout_amount_paisa, require_otp,
 		   district_code, payout_mode, calculated_fare_paisa, manual_distance_km, manual_fare_paisa,
 		   fare_override_reason, assigned_at, accepted_at, expires_at,
-		   payment_method, payment_status, payment_required, split_id, tip_paisa, zone_id)
+		   payment_method, payment_status, payment_required, split_id, tip_paisa, zone_id,
+		   surge_amount_paisa)
 		values ($1,$2,$3,$4,$20,$5,$6,$7,$8,$9,nullif($10,''),$11::delivery_payout_mode,
 		        $12,$13,$14,nullif($15,''),now(),$21,$16,coalesce(nullif($17,''),''),coalesce(nullif($18,''),'PAID'),$19,
-		        nullif($22,''),$23,nullif($24,''))`,
+		        nullif($22,''),$23,nullif($24,''),$25)`,
 		o.OrderID, o.CustomerOrderID, o.StoreID, o.RiderID, o.RouteSequence,
 		o.TotalDistanceMeters, o.EstimatedDurationSecs, o.PayoutAmountPaisa, o.RequireOTP,
 		o.DistrictCode, payoutModeOrDefault(o.PayoutMode), o.CalculatedFarePaisa,
 		o.ManualDistanceKm, o.ManualFarePaisa, o.FareOverrideReason, expires,
 		o.PaymentMethod, o.PaymentStatus, o.PaymentRequired, status, acceptedAt, o.SplitID, o.TipPaisa,
-		o.ZoneID)
+		o.ZoneID, o.SurgeAmountPaisa)
 	if err != nil {
 		// 0255: two concurrent dispatches for the same customer order + store split both pass
 		// the HasCustomerOrder read check, and the partial unique index rejects the loser's
@@ -1671,6 +1672,7 @@ func (r *Repo) PackedOrdersAwaitingDispatch(ctx context.Context, after time.Dura
 		   and coalesce(o.payment_status, '') = 'PAID'
 		   and coalesce(o.fulfillment::text, '') in ('', 'DELIVERY')
 		   and coalesce(o.status_date, o.placed_at) <= now() - make_interval(secs => $1)
+		   and (o.dispatch_after_at is null or o.dispatch_after_at <= now())
 		   and exists (
 		     select 1
 		       from unnest(o.vendor_store_ids) as sid(store_id)
@@ -1721,7 +1723,8 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 		       dispatch_attempts, excluded_rider_ids,
 		       coalesce(payment_method,''), coalesce(payment_status,''), payment_required,
 		       payment_received, payment_received_at, rto_at, coalesce(rto_reason,''), tip_paisa,
-		       coalesce(split_id,''), coalesce(collected_mode,''), collected_amount_paisa
+		       coalesce(split_id,''), coalesce(collected_mode,''), collected_amount_paisa,
+		       coalesce(drop_photo_key,''), surge_amount_paisa
 		  from delivery.delivery_orders
 		 where order_id=$1 and ($2 = '' or rider_id=$2)`, orderID, riderID).
 		Scan(&o.OrderID, &o.CustomerOrderID, &o.StoreID, &o.RiderID, &o.Status, &o.RouteSequence,
@@ -1731,7 +1734,8 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 			&assigned, &accepted, &expires, &completed, &created,
 			&o.DispatchAttempts, &excluded,
 			&o.PaymentMethod, &o.PaymentStatus, &o.PaymentRequired, &o.PaymentReceived, &payReceived,
-			&rtoAt, &o.RTOReason, &o.TipPaisa, &o.SplitID, &o.CollectedMode, &o.CollectedAmountPaisa)
+			&rtoAt, &o.RTOReason, &o.TipPaisa, &o.SplitID, &o.CollectedMode, &o.CollectedAmountPaisa,
+			&o.DropPhotoKey, &o.SurgeAmountPaisa)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Order{}, ErrNotFound
 	}
@@ -2629,6 +2633,7 @@ func (r *Repo) AwaitingDispatch(ctx context.Context, minAge time.Duration, limit
 		   and (o.fulfillment is null or o.fulfillment = 'DELIVERY')
 		   and o.payment_status = 'PAID'
 		   and coalesce(o.accepted_at, o.status_date, o.placed_at) <= now() - $1::interval
+		   and (o.dispatch_after_at is null or o.dispatch_after_at <= now())
 		   and o.delivery_latitude is not null and o.delivery_longitude is not null
 		   and st.latitude is not null and st.longitude is not null
 		   and not exists (

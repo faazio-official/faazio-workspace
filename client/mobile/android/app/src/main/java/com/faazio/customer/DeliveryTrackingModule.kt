@@ -34,6 +34,16 @@ class DeliveryTrackingModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun setActiveOrder(active: Boolean, promise: Promise) {
+    try {
+      DeliveryTrackingService.setActiveOrder(active)
+      promise.resolve(true)
+    } catch (error: Exception) {
+      promise.reject("tracking_cadence_failed", error)
+    }
+  }
+
+  @ReactMethod
   fun stop(promise: Promise) {
     try {
       reactApplicationContext.stopService(

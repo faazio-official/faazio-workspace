@@ -224,7 +224,14 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
   return (
     <View style={styles.root}>
       <View style={styles.mapWrap}>
-        <TripMap pickup={pickup} drop={drop} polyline={order.polyline} rider={null} style={styles.map} />
+        <TripMap
+          pickup={pickup}
+          drop={drop}
+          target={target}
+          polyline={order.polyline}
+          rider={null}
+          style={styles.map}
+        />
         <View style={[styles.mapTools, { top: insets.top + vs(10) }]}>
           <Pressable
             accessibilityRole="button"

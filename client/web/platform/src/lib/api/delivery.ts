@@ -244,6 +244,8 @@ export interface AdminDeliveryOrder {
   expiresAt?: string;
   completedAt?: string;
   createdAt?: string;
+  /** Private R2 key of the optional contactless drop proof (0258); presigned on demand. */
+  dropPhotoKey?: string;
 }
 
 export interface DeliveryRiderCandidate extends DeliveryRider {
@@ -296,6 +298,16 @@ export async function listAdminDeliveryOrders(
 export function getAdminDeliveryOrder(id: string) {
   return remote.get<AdminDeliveryOrder>(
     `/admin/delivery/orders/${encodeURIComponent(id)}`,
+  );
+}
+
+/**
+ * Short-lived presigned GET of the optional contactless drop proof photo (0258). The gateway only
+ * signs a key under the drop-proof prefix, so the drawer never builds a public bucket URL.
+ */
+export function getAdminDeliveryOrderDropPhoto(id: string) {
+  return remote.get<{ url: string; expiresIn: number }>(
+    `/admin/delivery/orders/${encodeURIComponent(id)}/drop-photo`,
   );
 }
 
@@ -505,4 +517,21 @@ export function unblacklistDeliveryPartner(id: string, reason: string) {
 /** 0241: applies a staged vehicle upgrade after the admin reviewed the new documents. */
 export function approveDeliveryVehicleUpgrade(id: string) {
   return remote.put<DeliveryDetail>(`/admin/delivery/boys/${encodeURIComponent(id)}/approve-vehicle`);
+}
+
+
+/** Live rider ETA pill for the seller's active order card (0257). ₹0 projection from the
+ * rider's Valkey heartbeat; `etaMinutes` is absent for STALE/NO_LOCATION/UNASSIGNED. */
+export interface SellerRiderETA {
+  orderId: string;
+  status: "EN_ROUTE" | "STALE" | "NO_LOCATION" | "UNASSIGNED";
+  riderName?: string;
+  target?: "SHOP" | "CUSTOMER";
+  etaMinutes?: number;
+  distanceMeters?: number;
+  locationUpdatedAt?: string;
+}
+
+export function getSellerRiderETA(orderId: string) {
+  return remote.get<SellerRiderETA>(`/delivery/seller/orders/${encodeURIComponent(orderId)}/rider-eta`);
 }

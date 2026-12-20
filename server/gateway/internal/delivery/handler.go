@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/mapsbilling"
 	"github.com/faazio/server/gateway/internal/platform/auth"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
+	"github.com/faazio/server/gateway/internal/platform/r2"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -46,6 +48,19 @@ type Handler struct {
 	// readyRetry re-runs checkout's order-ready dispatch for a PACKED order the retry sweeper
 	// picked back up (0255). nil disables the sweeper (the STALE_NO_RIDER bell still fires).
 	readyRetry contracts.DeliveryReadyRetry
+	// mapsUsage records the zero-cost seller_eta usage events through the shared Maps tracker.
+	// nil disables the beacon (the ETA read still works).
+	mapsUsage *mapsbilling.Tracker
+	// photoSigner presigns the optional contactless drop proof (0258) against the private bucket.
+	// nil disables the upload/read endpoints (a skip never blocks a delivery).
+	photoSigner *r2.Signer
+}
+
+// WithDropPhotoSigner attaches the shared R2 presigner so the rider app can upload an optional
+// drop proof photo and the Super Admin drawer can read it through a short-lived signed URL.
+func (h *Handler) WithDropPhotoSigner(signer *r2.Signer) *Handler {
+	h.photoSigner = signer
+	return h
 }
 
 // WithAutoDispatchRetrier attaches checkout's order-ready dispatch so the 30 s retry sweeper can
@@ -135,6 +150,9 @@ func (h *Handler) Register(r chi.Router) {
 		// customer's secret: the rider triggers it, the customer receives it).
 		g.Post("/delivery/{orderId}/otp/resend", h.resendHandoverOTP)
 		g.Post("/delivery/{orderId}/stop/{stopId}/payment-received", h.markPaymentReceived)
+		// Optional contactless drop photo proof (0258): store the private R2 key on the job.
+		g.Post("/delivery/{orderId}/drop-photo/url", h.dropPhotoUploadURL)
+		g.Put("/delivery/{orderId}/drop-photo", h.setDropPhoto)
 		g.Get("/delivery/route/{deliveryId}", h.getRoute)
 		g.Post("/delivery/otp/verify", h.verifyOTP)
 		g.Get("/delivery/payouts", h.riderPayouts)
@@ -165,6 +183,13 @@ func (h *Handler) Register(r chi.Router) {
 
 	// Customer post-delivery rating (any authenticated shopper).
 	r.With(auth.Require).Post("/delivery/{orderId}/rate", h.rate)
+
+	// Seller live rider ETA (0257): one seller-scoped read of the assigned rider's ETA to the
+	// next stop, projected from the rider's Valkey heartbeat at ₹0 (no Routes API call).
+	r.Group(func(g chi.Router) {
+		g.Use(auth.RequireRole(auth.RoleSeller))
+		g.Get("/delivery/seller/orders/{orderID}/rider-eta", h.sellerRiderETA)
+	})
 
 	// Customer-initiated masked calling (any authenticated shopper). Ownership of the order is the
 	// authorisation; these live outside the rider group because the caller is the shopper, not a rider.
@@ -213,6 +238,8 @@ func (h *Handler) Register(r chi.Router) {
 		// District-wise manual allocation + dual-mode payout settlement.
 		g.Get("/admin/delivery/orders", h.adminOrders)
 		g.Get("/admin/delivery/orders/{orderId}", h.adminOrder)
+		// 0258 optional drop proof: a short-lived presigned GET of the private photo.
+		g.Get("/admin/delivery/orders/{orderId}/drop-photo", h.adminDropPhoto)
 		g.Get("/admin/delivery/orders/{orderId}/riders", h.adminOrderRiders)
 		g.Post("/admin/delivery/orders/{orderId}/allocate", h.allocateOrder)
 		g.Put("/admin/delivery/orders/{orderId}/payout-mode", h.updatePayoutMode)
@@ -1157,9 +1184,18 @@ func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	hb := Heartbeat{RiderID: rider.RiderID, Latitude: *req.Latitude, Longitude: *req.Longitude, UpdatedAt: now}
+	// High-frequency active-leg GPS lives exclusively in Valkey (0258): the location JSON is
+	// the dispatch source of truth and the zone geo set backs spatial lookup. Postgres is
+	// mirrored at most once per 2 minutes (TTLDeliveryRiderMirror), so a 5–10 s ping cadence
+	// never writes a row per ping while shift-start/pickup/drop milestones still persist.
 	h.cache.SetJSON(r.Context(), cache.DeliveryRiderLocation(rider.RiderID), hb, cache.TTLDeliveryRiderLocation)
-	// The mirror is best-effort; the cache write above is the dispatch source of truth.
-	_ = h.repo.Heartbeat(r.Context(), rider.RiderID, *req.Latitude, *req.Longitude)
+	if err := h.cache.GeoAdd(r.Context(), cache.DeliveryRiderGeo(rider.HubZone),
+		*hb.Latitude, *hb.Longitude, rider.RiderID); err != nil {
+		slog.Debug("delivery: geo add failed", "rider", rider.RiderID, "err", err)
+	}
+	if err := h.cache.AcquireLock(r.Context(), cache.DeliveryRiderMirror(rider.RiderID), cache.TTLDeliveryRiderMirror); err == nil {
+		_ = h.repo.Heartbeat(r.Context(), rider.RiderID, hb.Latitude, hb.Longitude)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1483,7 +1519,35 @@ func (h *Handler) DispatchOrder(ctx context.Context, req contracts.DeliveryDispa
 // dispatch picks the best candidate and creates the job + stops. It is shared by the admin assign
 // endpoint and checkout auto-dispatch; stateCode scopes candidate riders.
 func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode string) (Order, string, bool, error) {
-	candidates, err := h.candidateRiders(ctx, stateCode, nil)
+	// Zone-first dispatch (0258): resolve the store's home zone, then the spillover neighbour
+	// ring. When the store sits inside a zone, riders are only matched inside that ring (home
+	// zone first; paused neighbouring zones stay eligible); only a store outside every zone
+	// keeps the legacy state-wide pool.
+	zonePlanIDs := []string{}
+	homeZone := DispatchZone{}
+	haveZone := false
+	if req.StoreLatitude != nil && req.StoreLongitude != nil {
+		ids, home, ok, zerr := h.dispatchZonePlan(ctx, *req.StoreLatitude, *req.StoreLongitude)
+		if zerr != nil {
+			return Order{}, "", false, zerr
+		}
+		zonePlanIDs, homeZone, haveZone = ids, home, ok
+	}
+	var candidates []RiderLocation
+	var err error
+	if haveZone {
+		zoneCodes := map[string]bool{
+			strings.ToLower(strings.TrimSpace(homeZone.ZoneCode)): true,
+			strings.ToLower(strings.TrimSpace(homeZone.ZoneID)):   true,
+		}
+		// Home zone first: only when no rider is free there does the spillover ring open.
+		candidates, err = h.candidateRidersForZones(ctx, stateCode, nil, zonePlanIDs[:1], zoneCodes)
+		if err == nil && len(candidates) == 0 && len(zonePlanIDs) > 1 {
+			candidates, err = h.candidateRidersForZones(ctx, stateCode, nil, zonePlanIDs, zoneCodes)
+		}
+	} else {
+		candidates, err = h.candidateRiders(ctx, stateCode, nil)
+	}
 	if err != nil {
 		return Order{}, "", false, err
 	}
@@ -1525,6 +1589,14 @@ func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode s
 		TotalDistanceMeters: totalMeters, EstimatedDurationSecs: etaSeconds,
 		PayoutAmountPaisa: req.PayoutAmountPaisa, RequireOTP: req.RequireOTP,
 		DistrictCode: district, EstimatedPrepMins: prepMins,
+	}
+	// Stamp the home zone exactly like the manual assign path so zone dashboards count every
+	// auto-dispatched order, and freeze the zone's manual surge at offer time.
+	if haveZone && strings.TrimSpace(homeZone.ZoneID) != "" {
+		order.ZoneID = homeZone.ZoneID
+		if surgePaisa, _ := zoneFeeSnapshot(ctx, h.repo, homeZone.ZoneID); surgePaisa > 0 {
+			order.SurgeAmountPaisa = surgePaisa
+		}
 	}
 	pickup := Stop{StopID: pickupID, Sequence: 1, StopType: "PICKUP", Label: req.StoreLabel, Address: req.StoreAddress,
 		Latitude: req.StoreLatitude, Longitude: req.StoreLongitude}
@@ -1838,6 +1910,8 @@ func (h *Handler) acceptOrder(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	// Accepting ends a run of explicit declines: the gentle cooldown resets (0258).
+	_ = h.repo.ResetExplicitRejectStreak(r.Context(), rider.RiderID)
 	h.auditEvent(r.Context(), "DELIVERY_BOY_ACCEPT", order.OrderID, nil, map[string]any{"riderId": rider.RiderID})
 	httpx.JSON(w, http.StatusOK, order)
 }
@@ -1878,9 +1952,15 @@ func (h *Handler) rejectOrder(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	// Gentle cooldown (0258): three consecutive EXPLICIT declines pause new offers for 5
+	// minutes — no rupee deduction. A lone free rider is auto-lifted so work never stalls.
+	streak, pauseUntil, streakErr := h.repo.IncrementExplicitRejectStreak(r.Context(), rider.RiderID)
+	if streakErr == nil && streak >= RejectPauseAfterCount {
+		_ = h.repo.LiftOfferPauseIfNoOtherFree(r.Context(), rider.RiderID)
+	}
 	h.auditEvent(r.Context(), "DELIVERY_BOY_REJECT_ORDER", id, nil, map[string]any{
 		"riderId": rider.RiderID, "attempt": order.DispatchAttempts,
-		"dailyRejectCount": rejectCount,
+		"dailyRejectCount": rejectCount, "explicitRejectStreak": streak,
 	})
 
 	reassigned, err := h.retryReleasedOrder(r.Context(), order, rider.StateCode)
@@ -1895,6 +1975,13 @@ func (h *Handler) rejectOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if blockedUntil != nil {
 		resp["orderBlockedUntil"] = blockedUntil.UTC().Format(time.RFC3339)
+	}
+	if pauseUntil != nil {
+		// Calm cooldown banner: no fine, offers resume at this time.
+		resp["offerPauseUntil"] = pauseUntil.UTC().Format(time.RFC3339)
+		resp["offerPauseSeconds"] = int(RejectPauseWindow.Seconds())
+		resp["offerPauseReason"] = "three active skips in a row — offers resume shortly"
+		resp["finePaisa"] = 0
 	}
 	httpx.JSON(w, http.StatusOK, resp)
 }

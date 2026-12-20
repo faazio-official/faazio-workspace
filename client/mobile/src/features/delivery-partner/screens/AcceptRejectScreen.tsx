@@ -21,7 +21,7 @@ import type { DeliveryPartnerStackParamList } from '../navigation';
 import { resetToTab } from '../navigationRoutes';
 import { DeliveryHeader } from '../components/DeliveryHeader';
 import { DeliveryMap, type MapStop } from '../components/DeliveryMap';
-import { formatEta, formatKm } from '../routeGeometry';
+import { formatEta, formatKm, offerLegSplit } from '../routeGeometry';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'AcceptReject'>;
 
@@ -148,6 +148,12 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
   const live = order?.status === 'ASSIGNED';
   const expired = live && seconds === 0;
 
+  // Pedestrian-style leg split for the offer card (0258), shared with the in-cockpit offer
+  // sheet: one helper so the two surfaces can never disagree.
+  const totalMeters = order?.totalDistanceMeters ?? 0;
+  const totalSecs = order?.estimatedDurationSeconds ?? 0;
+  const legs = offerLegSplit(order?.stops, totalMeters, totalSecs);
+
   const previewPins: MapStop[] = order
     ? [pickup, drop].flatMap((stop, index) =>
         stop && typeof stop.latitude === 'number' && typeof stop.longitude === 'number'
@@ -179,8 +185,7 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
           </AppText>
           {order ? (
             <AppText style={styles.headMeta}>
-              {formatKm(order.totalDistanceMeters)} · {formatEta(order.estimatedDurationSeconds)}
-              {order.paymentRequired ? ' · Cash at door' : ' · Prepaid'}
+              {order.paymentRequired ? 'Cash at door' : 'Prepaid'}
             </AppText>
           ) : null}
         </View>
@@ -212,22 +217,41 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
 
           <DPSectionCard style={styles.card}>
             <View style={styles.stopHead}>
-              <AppText style={styles.section}>Pickup</AppText>
+              <AppText style={styles.section}>
+                {legs.totalOnly ? 'To shop · pickup store' : 'To shop · pickup store'}
+              </AppText>
               <DPStatusPill status="ASSIGNED" label="Collect" />
             </View>
             <AppText style={styles.name}>{pickup?.label || 'Store'}</AppText>
-            <AppText style={styles.meta}>{pickup?.address || 'Store address'}</AppText>
+            <AppText style={styles.legMeta}>
+              {legs.totalOnly
+                ? `${formatKm(totalMeters)} · ${formatEta(totalSecs)}`
+                : `${formatKm(legs.toShopMeters)} · ${formatEta(legs.toShopSeconds)}`}
+            </AppText>
             <DPSeparator />
             <View style={styles.stopHead}>
-              <AppText style={styles.section}>Drop</AppText>
+              <AppText style={styles.section}>To customer · drop area</AppText>
               <DPStatusPill status="PENDING" label="Deliver" />
             </View>
-            <AppText style={styles.name}>{drop?.label || drop?.customerName || 'Customer'}</AppText>
-            <AppText style={styles.meta}>{drop?.address || 'Customer address'}</AppText>
+            <AppText style={styles.name}>
+              {drop?.label || drop?.customerName || 'Customer'}
+            </AppText>
+            {drop?.customerName && drop.label && drop.customerName !== drop.label ? (
+              <AppText style={styles.meta}>{drop.customerName}</AppText>
+            ) : null}
+            {!legs.totalOnly ? (
+              <AppText style={styles.legMeta}>
+                {formatKm(legs.toCustomerMeters)} · {formatEta(legs.toCustomerSeconds)}
+              </AppText>
+            ) : null}
           </DPSectionCard>
 
           <DPSectionCard style={styles.card}>
-            <DPKeyValueRow label="Payout" value={headlineRupees(order.payoutAmountPaisa)} valueTone="success" />
+            <DPKeyValueRow
+              label="Locked payout"
+              value={headlineRupees(order.payoutAmountPaisa)}
+              valueTone="success"
+            />
             <DPKeyValueRow
               label="Payment"
               value={
@@ -238,10 +262,23 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
                   : `${order.paymentMethod || 'Prepaid'} · prepaid`
               }
             />
-            <DPKeyValueRow
-              label="Route"
-              value={`${Math.round(order.totalDistanceMeters / 1000)} km · ${Math.round(order.estimatedDurationSeconds / 60)} min`}
-            />
+            {legs.totalOnly ? (
+              <DPKeyValueRow
+                label="Route"
+                value={`${formatKm(totalMeters)} · ${formatEta(totalSecs)}`}
+              />
+            ) : (
+              <>
+                <DPKeyValueRow
+                  label="To shop"
+                  value={`${formatKm(legs.toShopMeters)} · ${formatEta(legs.toShopSeconds)}`}
+                />
+                <DPKeyValueRow
+                  label="To customer"
+                  value={`${formatKm(legs.toCustomerMeters)} · ${formatEta(legs.toCustomerSeconds)}`}
+                />
+              </>
+            )}
             <DPKeyValueRow
               label="Your route"
               value={
@@ -336,6 +373,7 @@ const styles = StyleSheet.create({
   section: { ...DP_TYPE.micro, color: DELIVERY.inkMuted },
   name: { ...DP_TYPE.title, color: DELIVERY.ink, fontWeight: '600', marginTop: vs(3) },
   meta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
+  legMeta: { ...DP_TYPE.body, color: DELIVERY.ink, fontWeight: '600', marginTop: vs(3) },
   otpNote: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.warning, marginTop: vs(8) },
   rejectWrap: { marginTop: vs(8) },
   error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },

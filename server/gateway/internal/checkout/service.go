@@ -611,6 +611,9 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	deliveryPrice := pricing.PriceBreakdown{}
 	routeProvider := geo.RouteH3Fallback
 	quoteHash := ""
+	// The furthest store's zone pricing override (0258) applies to the delivery bill; a missing
+	// override keeps the district/global rate card.
+	effectiveSettings := deliverySettings
 	if req.Fulfillment != "PICKUP" {
 		distanceKm := 0.0
 		cellID := ""
@@ -637,10 +640,11 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 					distanceKm = legKm
 					routeProvider = legProvider
 					quoteHash = geo.QuoteHashForStore(storeID, c.Latitude, c.Longitude, lat, lng)
+					effectiveSettings = s.zonePricingFor(ctx, deliverySettings, geo.GeoCell(c.Latitude, c.Longitude))
 				}
 			}
 		}
-		deliveryPrice, err = s.priceDelivery(ctx, distanceKm, deliverySettings, time.Now(), cellID)
+		deliveryPrice, err = s.priceDelivery(ctx, distanceKm, effectiveSettings, time.Now(), cellID)
 		if err != nil {
 			return Order{}, err
 		}
@@ -1037,7 +1041,7 @@ func (s *Service) deliveryFeeForStore(ctx context.Context, storeID string, lat, 
 		}
 		quoteHash = geo.QuoteHashForStore(storeID, c.Latitude, c.Longitude, lat, lng)
 	}
-	b, err := s.priceDelivery(ctx, distanceKm, settings, time.Now(), geo.GeoCell(lat, lng))
+	b, err := s.priceDelivery(ctx, distanceKm, s.zonePricingForSettings(ctx, settings, coords, storeID), time.Now(), geo.GeoCell(lat, lng))
 	if err != nil {
 		return DeliveryFeeQuoteView{}, err
 	}

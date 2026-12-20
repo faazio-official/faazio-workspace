@@ -192,6 +192,11 @@ func build() map[string]string {
 	add("weather.read", "GET /admin/weather/usage")
 	add("weather.manage", "PUT /admin/weather/override")
 
+	// 0257 Google Maps Platform India-SKU usage & cost console. Reading the spend board and its
+	// CSV reconciliation is a read; editing the USD→INR/GST/cap settings or a SKU id is a manage.
+	add("mapsCosts.read", "GET /admin/costs/maps", "GET /admin/costs/maps/events.csv")
+	add("mapsCosts.manage", "PUT /admin/costs/maps/settings", "PATCH /admin/costs/maps/sku/{skuKey}")
+
 	add("notifications.read", "GET /admin/notifications")
 	add("notifications.manage", "POST /notifications/drain")
 	add("productViews.read", "GET /admin/product-views")
@@ -287,6 +292,9 @@ func build() map[string]string {
 	add("payouts.read", "GET /settlements")
 	add("deliveryPayouts.markPaid", "POST /delivery/payouts/{orderId}/settle")
 	add("riders.manage", "PUT /delivery/register/{id}/activate", "PUT /delivery/boys/{id}/suspend")
+	// 0258 optional contactless drop proof: the admin order drawer reads it on the delivery board it
+	// already opens, so it carries the same delivery read the drawer does.
+	add("delivery.read", "GET /admin/delivery/orders/{orderId}/drop-photo")
 
 	return m
 }

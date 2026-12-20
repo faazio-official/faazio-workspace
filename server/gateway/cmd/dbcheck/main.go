@@ -137,6 +137,16 @@ func main() {
 		// back into resolution (it stays inactive with its cells stripped).
 		{"0256 zones placeholder + pincodes columns", `select (count(*)=2)::text from information_schema.columns where table_schema='delivery' and table_name='zones' and column_name in ('is_legacy_placeholder','pincodes')`, "true"},
 		{"0256 legacy placeholders inactive and empty", `select (count(*)=0)::text from delivery.zones where is_legacy_placeholder and (is_active or cardinality(h3_cells) > 0 or exists (select 1 from delivery.zone_h3_cells c where c.zone_id = delivery.zones.zone_id))`, "true"},
+		// 0257: the maps billing tables live in ops (no client grants). The pricing seed must cover
+		// every India SKU plus the two zero-cost buckets the tracker records instead of skipping.
+		{"0257 ops maps billing tables", `select (count(*)=4)::text from information_schema.tables where table_schema='ops' and table_name in ('maps_billing_settings','maps_sku_pricing','maps_usage_monthly_agg','maps_usage_events')`, "true"},
+		{"0257 maps billing settings singleton", `select (count(*)=1)::text from ops.maps_billing_settings where id = 1`, "true"},
+		{"0257 maps India SKU seed", `select (count(*)=13)::text from ops.maps_sku_pricing where sku_key in ('nav_request_india','compute_routes_essentials_india','compute_route_matrix_essentials_india','compute_routes_pro_india','compute_route_matrix_pro_india','compute_routes_enterprise_india','compute_route_matrix_enterprise_india','dynamic_maps_india','geocoding_india','autocomplete_requests_india','external_deeplink_nav','valkey_route_cache_hit','haversine_fallback')`, "true"},
+		// 0258: JIT dispatch hold, explicit-reject cooldown and drop photo proof on the delivery job.
+		{"0258 checkout.orders JIT columns", `select (count(*)=2)::text from information_schema.columns where table_schema='checkout' and table_name='orders' and column_name in ('prep_time_minutes','dispatch_after_at')`, "true"},
+		{"0258 delivery_boys reject cooldown columns", `select (count(*)=2)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_boys' and column_name in ('explicit_reject_streak','offer_pause_until')`, "true"},
+		{"0258 delivery_orders proof + surge columns", `select (count(*)=3)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_orders' and column_name in ('drop_photo_key','surge_amount_paisa','surge_expires_at')`, "true"},
+		{"0258 dispatch_after partial index", `select (count(*)=1)::text from pg_indexes where schemaname='checkout' and indexname='orders_dispatch_after_idx'`, "true"},
 	}
 	for _, p := range probes {
 		var got string

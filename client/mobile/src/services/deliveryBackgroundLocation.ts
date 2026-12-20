@@ -19,12 +19,21 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Geolocation from '@react-native-community/geolocation';
 import { previewBridge } from '@/lib/previewBridge';
 import { gateway } from './api/GatewayClient';
+import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 
-const HEARTBEAT_MS = 120_000;
+/** Active-leg cadence (7 s) vs online idle (120 s) — matches the foreground heartbeat (0258). */
+const ACTIVE_HEARTBEAT_MS = 7_000;
+const IDLE_HEARTBEAT_MS = 120_000;
 const CONSENT_KEY = 'faazio.delivery.iosBackgroundConsent';
 
 let watchId: number | null = null;
 let lastSentAt = 0;
+
+function heartbeatIntervalMs(): number {
+  return useDeliveryPartnerStore.getState().activeOrder
+    ? ACTIVE_HEARTBEAT_MS
+    : IDLE_HEARTBEAT_MS;
+}
 
 /**
  * Whether this device already accepted the in-app background-location explanation. Persisting it
@@ -70,7 +79,7 @@ export function startIOSBackgroundLocation(options: { prompt?: boolean } = {}): 
       (position) => {
         if (AppState.currentState === 'active') return;
         const now = Date.now();
-        if (now - lastSentAt < HEARTBEAT_MS) return;
+        if (now - lastSentAt < heartbeatIntervalMs()) return;
         lastSentAt = now;
         void gateway
           .sendDeliveryHeartbeat(position.coords.latitude, position.coords.longitude)
@@ -78,13 +87,12 @@ export function startIOSBackgroundLocation(options: { prompt?: boolean } = {}): 
       },
       () => undefined,
       {
-        // 0 = no distance filter: keep receiving coarse fixes while stationary so the throttled
-        // heartbeat never lets the 300 s Valkey location key lapse.
+        // Active leg: ~8 m movement filter and 7 s interval; idle throttles to 120 s below.
         enableHighAccuracy: false,
-        distanceFilter: 0,
-        interval: HEARTBEAT_MS,
-        fastestInterval: HEARTBEAT_MS,
-        maximumAge: HEARTBEAT_MS,
+        distanceFilter: 8,
+        interval: ACTIVE_HEARTBEAT_MS,
+        fastestInterval: ACTIVE_HEARTBEAT_MS,
+        maximumAge: ACTIVE_HEARTBEAT_MS,
         timeout: 20_000,
       },
     );

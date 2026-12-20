@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, ChevronRight, Layers, Plus, RefreshCw, Truck } from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
+import { InfoHint } from "@/components/patterns/InfoHint";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
 import {
   ZoneBaseMap,
@@ -1207,11 +1208,25 @@ export default function ZonesPage() {
                     {selected.areaSqKm ? `${selected.areaSqKm.toFixed(1)} km²` : "area —"} · H3 Res{" "}
                     {selected.resolution}
                   </p>
-                  <div className="space-y-2 rounded-lg border border-border p-3">
-                    <p className="text-[12px] font-medium">Apps</p>
+                  <div
+                    className={
+                      selected.status === "PAUSED"
+                        ? "space-y-2 rounded-lg border border-border p-3 opacity-60"
+                        : "space-y-2 rounded-lg border border-border p-3"
+                    }
+                  >
+                    <p className="flex items-center justify-between text-[12px] font-medium">
+                      <span>Apps</span>
+                      {selected.status === "PAUSED" ? (
+                        <span className="text-[10px] font-normal text-muted-foreground">
+                          Zone paused — switches locked
+                        </span>
+                      ) : null}
+                    </p>
                     <SwitchRow
                       label="Food"
                       checked={selected.verticalFoodLive}
+                      disabled={selected.status === "PAUSED"}
                       onCheckedChange={(v) =>
                         void run(
                           () => updateZoneControls(selected.zoneId, { verticalFoodLive: v }),
@@ -1222,6 +1237,7 @@ export default function ZonesPage() {
                     <SwitchRow
                       label="Mart"
                       checked={selected.verticalMartLive}
+                      disabled={selected.status === "PAUSED"}
                       onCheckedChange={(v) =>
                         void run(
                           () => updateZoneControls(selected.zoneId, { verticalMartLive: v }),
@@ -1232,6 +1248,7 @@ export default function ZonesPage() {
                     <SwitchRow
                       label="Pharmacy"
                       checked={selected.verticalPharmaLive}
+                      disabled={selected.status === "PAUSED"}
                       onCheckedChange={(v) =>
                         void run(
                           () => updateZoneControls(selected.zoneId, { verticalPharmaLive: v }),
@@ -2051,11 +2068,15 @@ function StageBreakdown({
   ];
   return (
     <div className="rounded-lg border border-border p-3">
-      <p className="text-[12px] font-medium">
+      <p className="flex items-center gap-1 text-[12px] font-medium">
         Stage breakdown
         <span className="num ml-1 font-normal text-muted-foreground">
           (last {health?.windowMinutes ?? 120} min · minutes)
         </span>
+        <InfoHint title="KPT is approximate" label="About KPT" side="top">
+          KPT is approximate: checkout.orders keeps one status_date that every transition
+          rewrites, so it only measures the pack time while the order is still PACKED.
+        </InfoHint>
       </p>
       {error ? (
         <p className="mt-1 text-[11px] text-muted-foreground">{error}</p>
@@ -2078,12 +2099,6 @@ function StageBreakdown({
           ))}
         </div>
       )}
-      {health?.kptApproximate ? (
-        <p className="mt-2 text-[10px] text-muted-foreground">
-          KPT is approximate: checkout.orders keeps one status_date that every transition rewrites,
-          so it only measures the pack time while the order is still PACKED.
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -2130,16 +2145,23 @@ function auditActionLabel(action: string): string {
 function SwitchRow({
   label,
   checked,
+  disabled = false,
   onCheckedChange,
 }: {
   label: string;
   checked: boolean;
+  disabled?: boolean;
   onCheckedChange: (value: boolean) => void;
 }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-[12px]">{label}</span>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} aria-label={`${label} switch`} />
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onCheckedChange}
+        aria-label={`${label} switch`}
+      />
     </div>
   );
 }

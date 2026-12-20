@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/faazio/server/gateway/internal/geo"
+	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 )
 
@@ -199,13 +200,32 @@ func (h *Handler) resolveZoneAt(ctx context.Context, lat, lng float64) (ZoneReso
 	if cell == "" {
 		return ZoneResolution{NearestZones: []NearestZone{}}, nil
 	}
+	// Hot path cache (0258): a live GPS fix resolves from Valkey in one GET instead of
+	// hitting delivery.zone_h3_cells and the H3 polygon builder on every ping. Any zone edit,
+	// status change or boundary publish purges the subtree, so the next fix sees the change.
+	var cached ZoneResolution
+	if h.cache != nil && h.cache.GetJSON(ctx, cache.DeliveryZoneLookup(cell), &cached) && cached.Matched {
+		return cached, nil
+	}
 	zone, ok, err := h.repo.ZoneByCell(ctx, cell)
 	if err != nil {
 		return ZoneResolution{}, err
 	}
 	if ok {
-		return zoneMatch(zone), nil
+		res := zoneMatch(zone)
+		if h.cache != nil {
+			h.cache.SetJSON(ctx, cache.DeliveryZoneLookup(cell), res, cache.TTLDeliveryZone)
+		}
+		// A fix inside a PAUSED zone is still waiting demand: record the ping without
+		// blocking the response so operators see which towns to open next.
+		if res.Status == "PAUSED" {
+			h.recordUnservedDemand(ctx, lat, lng, zone.ZoneCode)
+		}
+		return res, nil
 	}
+	// Missed demand (0258): a fix outside every zone polygon records a lightweight async
+	// demand ping before the nearest-zones fallback answers the rider.
+	h.recordUnservedDemand(ctx, lat, lng, "")
 	candidates, err := h.repo.NearestZoneCandidates(ctx, lat, lng, zoneCandidateLimit)
 	if err != nil {
 		return ZoneResolution{}, err

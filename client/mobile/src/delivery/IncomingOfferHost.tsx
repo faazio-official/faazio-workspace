@@ -10,7 +10,7 @@ import {
 } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { deliveryNavigationRef } from '@/features/delivery-partner/navigationRef';
-import { formatKm, formatEta } from '@/features/delivery-partner/routeGeometry';
+import { formatKm, formatEta, offerLegSplit } from '@/features/delivery-partner/routeGeometry';
 import { useCockpitStore } from '@/state/deliveryCockpitStore';
 import { isActiveOrder, isCod } from './stage';
 import { resolveFaceGateMode } from './face/faceGate';
@@ -215,6 +215,9 @@ export function IncomingOfferHost() {
   const distanceKm = offer ? Math.max(0.1, offer.totalDistanceMeters / 1000) : 1;
   const perKm = offer ? Math.round(offer.payoutAmountPaisa / 100 / distanceKm) : 0;
   const locked = remaining <= 1 || busy;
+  // Same leg split as AcceptRejectScreen (shared helper): "To shop" / "To customer" with the
+  // >2-stop guard falling back to the single total, and no street address / phone pre-accept.
+  const legs = offerLegSplit(offer?.stops, offer?.totalDistanceMeters ?? 0, offer?.estimatedDurationSeconds ?? 0);
 
   return (
     <>
@@ -256,13 +259,38 @@ export function IncomingOfferHost() {
                 <View style={styles.tripBar}>
                   <View style={styles.tripItem}>
                     <Clock size={ms(14)} color={COCKPIT.brand} strokeWidth={2} />
-                    <AppText style={styles.tripText}>{formatEta(offer.estimatedDurationSeconds)}</AppText>
+                    <AppText style={styles.tripText}>
+                      {legs.totalOnly
+                        ? formatEta(offer.estimatedDurationSeconds)
+                        : formatEta(legs.toShopSeconds)}
+                    </AppText>
                   </View>
                   <View style={styles.tripItem}>
                     <MapPin size={ms(14)} color={COCKPIT.brand} strokeWidth={2} />
-                    <AppText style={styles.tripText}>{formatKm(offer.totalDistanceMeters)}</AppText>
+                    <AppText style={styles.tripText}>
+                      {legs.totalOnly
+                        ? formatKm(offer.totalDistanceMeters)
+                        : formatKm(legs.toShopMeters)}
+                    </AppText>
                   </View>
                 </View>
+
+                {!legs.totalOnly ? (
+                  <View style={styles.legRows}>
+                    <View style={styles.legRow}>
+                      <AppText style={styles.legLabel}>To shop</AppText>
+                      <AppText style={styles.legValue}>
+                        {formatKm(legs.toShopMeters)} · {formatEta(legs.toShopSeconds)}
+                      </AppText>
+                    </View>
+                    <View style={styles.legRow}>
+                      <AppText style={styles.legLabel}>To customer</AppText>
+                      <AppText style={styles.legValue}>
+                        {formatKm(legs.toCustomerMeters)} · {formatEta(legs.toCustomerSeconds)}
+                      </AppText>
+                    </View>
+                  </View>
+                ) : null}
 
                 <View style={styles.stops}>
                   <View style={styles.stopRow}>
@@ -270,7 +298,6 @@ export function IncomingOfferHost() {
                     <View style={styles.stopBody}>
                       <AppText style={styles.stopLabel}>PICKUP FROM</AppText>
                       <AppText style={styles.stopName} numberOfLines={1}>{store?.label || 'Store'}</AppText>
-                      <AppText style={styles.stopAddress} numberOfLines={2}>{store?.address || '—'}</AppText>
                     </View>
                   </View>
                   <View style={styles.divider} />
@@ -278,8 +305,10 @@ export function IncomingOfferHost() {
                     <View style={[styles.stopIcon, styles.dropIcon]}><MapPin size={ms(15)} color={COCKPIT.brand} strokeWidth={2} /></View>
                     <View style={styles.stopBody}>
                       <AppText style={styles.stopLabel}>DELIVER TO</AppText>
-                      <AppText style={styles.stopName} numberOfLines={1}>{drop?.customerName || drop?.label || 'Customer'}</AppText>
-                      <AppText style={styles.stopAddress} numberOfLines={2}>{drop?.address || drop?.label || '—'}</AppText>
+                      <AppText style={styles.stopName} numberOfLines={1}>{drop?.label || drop?.customerName || 'Customer'}</AppText>
+                      {drop?.customerName && drop.label && drop.customerName !== drop.label ? (
+                        <AppText style={styles.stopName} numberOfLines={1}>{drop.customerName}</AppText>
+                      ) : null}
                     </View>
                   </View>
                 </View>
@@ -357,6 +386,10 @@ const styles = StyleSheet.create({
   },
   tripItem: { flexDirection: 'row', alignItems: 'center', gap: hs(5) },
   tripText: { ...CT_TYPE.strong, color: COCKPIT.ink },
+  legRows: { marginTop: vs(8), gap: vs(4) },
+  legRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(10) },
+  legLabel: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle },
+  legValue: { ...CT_TYPE.strong, color: COCKPIT.ink, fontVariant: ['tabular-nums'] },
   stops: { marginTop: vs(12) },
   stopRow: { flexDirection: 'row', gap: hs(10) },
   stopIcon: {

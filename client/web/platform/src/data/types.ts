@@ -587,6 +587,8 @@ export interface OrderRecord {
 }
 
 export interface OrderLineSummary {
+  /** Catalog product id (checkout.order_items.product_id) for the order-card stock toggle. */
+  productId?: string | undefined;
   name: string;
   variant?: string | undefined;
   qty: number;
