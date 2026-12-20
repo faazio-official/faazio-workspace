@@ -19,9 +19,12 @@ const modulePrefix = "github.com/faazio/server/gateway/internal/"
 // special packages are importable by any context: the composition root, shared platform,
 // contracts, and the pure shared libraries (geo/pricing/voice/translit have no I/O or context
 // ownership; catalog and directory call translit.Tamil/Aliases for Tamil search terms).
+// mapsbilling is the one cost-tracking adapter every context reports its Google Maps Platform
+// calls to (0257): it owns no business logic of another context, only the ops.maps_* spend
+// tables, so a context that calls Google Routes/Places must be able to wrap that call.
 var special = map[string]bool{
 	"server": true, "platform": true, "contracts": true, "geo": true, "pricing": true, "voice": true,
-	"translit": true,
+	"translit": true, "mapsbilling": true,
 }
 
 func main() {
