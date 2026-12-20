@@ -36,7 +36,7 @@ func TestNavPricingEdgeCases(t *testing.T) {
 		{name: "7,000 destinations free", units: 7000, wantUSD: 0, wantTier1: 0, wantTier2: 0, wantBillab: 0},
 		{name: "20,000 destinations", units: 20000, wantUSD: 104.00, wantTier1: 13000, wantTier2: 0, wantBillab: 13000},
 		{name: "100,000 destinations", units: 100000, wantUSD: 744.00, wantTier1: 93000, wantTier2: 0, wantBillab: 93000},
-		{name: "5,000,001 hits tier 2 only on the marginal event", units: 5000001, wantTier1: 4993000, wantTier2: 1, wantBillab: 4993001},
+		{name: "5,000,001 hits tier 2 only on the marginal event", units: 5000001, wantUSD: 39944.002, wantTier1: 4993000, wantTier2: 1, wantBillab: 4993001},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,7 +112,7 @@ func TestTwoWheelerClassifiedEnterprise(t *testing.T) {
 		want  string
 	}{
 		{name: "two wheeler matrix", flags: RouteFlags{TravelMode: "TWO_WHEELER"}, want: SkuRouteMatrixEnterpriseIndia},
-		{name: "two wheeler routes", flags: RouteFlags{TravelMode: "two_wheeler"}, want: SkuRoutesEnterpriseIndia},
+		{name: "lowercase two wheeler matrix", flags: RouteFlags{TravelMode: "two_wheeler"}, want: SkuRouteMatrixEnterpriseIndia},
 		{name: "tolls enterprise", flags: RouteFlags{TravelMode: "DRIVE", TollsOrLargeVehicle: true}, want: SkuRouteMatrixEnterpriseIndia},
 		{name: "traffic aware pro", flags: RouteFlags{TravelMode: "DRIVE", TrafficAware: true}, want: SkuRouteMatrixProIndia},
 		{name: "optimize waypoints pro", flags: RouteFlags{TravelMode: "DRIVE", OptimizeWaypoints: true}, want: SkuRouteMatrixProIndia},
@@ -127,6 +127,10 @@ func TestTwoWheelerClassifiedEnterprise(t *testing.T) {
 	}
 	if got := ClassifyRoutesSKU(RouteFlags{TravelMode: "DRIVE", TrafficAware: true}); got != SkuRoutesProIndia {
 		t.Errorf("routes pro = %q, want %q", got, SkuRoutesProIndia)
+	}
+	// TWO_WHEELER on the routes classifier is Enterprise too (case-insensitive travel mode).
+	if got := ClassifyRoutesSKU(RouteFlags{TravelMode: "two_wheeler"}); got != SkuRoutesEnterpriseIndia {
+		t.Errorf("routes two wheeler = %q, want %q", got, SkuRoutesEnterpriseIndia)
 	}
 	if got := ClassifyRoutesSKU(RouteFlags{TravelMode: "DRIVE"}); got != SkuRoutesEssentialsIndia {
 		t.Errorf("routes essentials = %q, want %q", got, SkuRoutesEssentialsIndia)
