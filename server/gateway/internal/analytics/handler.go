@@ -37,6 +37,16 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/admin/analytics/velocity", h.velocity)
 		g.Get("/analytics/routing", h.routing)
 		g.Get("/admin/products/{id}/stats", h.productStats)
+		g.Get("/admin/accountings/basis", h.accountingBasis)
+		g.Get("/admin/accountings/consistency", h.accountingConsistency)
+		g.Get("/admin/accountings/export", h.exportAccounting)
+		g.With(auth.RequireCapability("accountings.basis.manage")).Post("/admin/accountings/basis", h.setAccountingBasis)
+		g.With(auth.RequireCapability("accountings.basis.manage")).Post("/admin/accountings/orders/{orderId}/reverse", h.reverseOrder)
+		g.With(auth.RequireCapability("accountings.basis.manage")).Post("/admin/accountings/orders/{orderId}/downgrade", h.downgradeOrder)
+		g.With(auth.RequireCapability("accountings.basis.manage")).Patch("/admin/accountings/orders/{orderId}/status", h.overrideOrderStatus)
+		g.With(auth.RequireCapability("accountings.basis.manage")).Post("/admin/accountings/orders/{orderId}/writeoff", h.writeOffOrder)
+		g.With(auth.RequireCapability("accountings.basis.manage")).Post("/admin/accountings/bulk-windows", h.createBulkWindow)
+		g.With(auth.RequireCapability("accountings.basis.manage")).Post("/admin/accountings/invoice-sequence/resequence", h.resequenceInvoices)
 	})
 }
 
@@ -133,7 +143,12 @@ func parseWindowDays(raw string) int {
 // financials serves GET /admin/analytics/financials?days= — the executive money board, with the
 // separated platform revenue breakdown. No `days` is the all-time slice.
 func (h *Handler) financials(w http.ResponseWriter, r *http.Request) {
-	out, err := h.repo.Financials(r.Context(), geoFilter(r), parseWindowDays(r.URL.Query().Get("days")))
+	basis, err := h.activeBasis(r)
+	if err != nil {
+		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
+		return
+	}
+	out, err := h.repo.FinancialsFor(r.Context(), geoFilter(r), parseWindowDays(r.URL.Query().Get("days")), basis)
 	if err != nil {
 		httpx.Fail(w, http.StatusServiceUnavailable, "analytics_unavailable", "analytics unavailable")
 		return

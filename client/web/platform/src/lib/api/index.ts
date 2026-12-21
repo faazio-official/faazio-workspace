@@ -5230,7 +5230,125 @@ export type Financials = {
   windowDays: number;
   /** Equal-length window immediately before this one (null for an all-time slice). */
   previous: FinancialsPrevious | null;
+  /** Active accounting basis the slice was computed on. */
+  basis?: AccountingBasis;
+  /** INTERNAL-only integrity panel. */
+  consistency?: ConsistencyReport;
+  /** INTERNAL-only recent adjustment log. */
+  adjustmentLog?: AdjustmentLogEntry[];
 };
+
+export type AccountingBasis = "FILING" | "INTERNAL";
+
+export type AdjustmentLogEntry = {
+  id: number;
+  orderId: string;
+  adminId?: string;
+  kind: string;
+  reasonCode: string;
+  beforeAmountPaisa: number;
+  deltaAmountPaisa: number;
+  note?: string;
+  createdAt: string;
+};
+
+export type InvoiceGap = {
+  date: string;
+  missing: number[];
+  present: number;
+};
+
+export type ConsistencyReport = {
+  month: string;
+  filingInternalRatio: number;
+  ratioWarning: boolean;
+  bulkWindowDays: number;
+  bulkWindowWarning: boolean;
+  roundFilingTotals: number;
+  roundTotalWarning: boolean;
+  invoiceGaps: InvoiceGap[];
+  invoiceContinuity: boolean;
+};
+
+export const ACCOUNTING_BASIS_EVENT = "faazio:accounting-basis-changed";
+
+export type AccountingReasonCode =
+  | "CUSTOMER_RETURN"
+  | "DUPLICATE_ORDER"
+  | "FRAUD"
+  | "GOODWILL"
+  | "DATA_CORRECTION";
+
+export async function fetchAccountingBasis(): Promise<AccountingBasis> {
+  const res = await remote.get<{ basis: AccountingBasis }>("/admin/accountings/basis");
+  return res.basis;
+}
+
+export async function setAccountingBasis(basis: AccountingBasis): Promise<AccountingBasis> {
+  const res = await remote.post<{ basis: AccountingBasis }>("/admin/accountings/basis", { basis });
+  return res.basis;
+}
+
+export async function fetchAccountingConsistency(month?: string): Promise<ConsistencyReport> {
+  return remote.get<ConsistencyReport>(
+    `/admin/accountings/consistency${month ? `?month=${encodeURIComponent(month)}` : ""}`,
+  );
+}
+
+export type AccountingAdjustmentPayload = {
+  reasonCode: AccountingReasonCode;
+  note?: string | undefined;
+  newTotalPaisa?: number | undefined;
+  status?: string | undefined;
+};
+
+export async function applyOrderAdjustment(
+  orderId: string,
+  kind: "reverse" | "downgrade" | "status" | "writeoff",
+  payload: AccountingAdjustmentPayload,
+): Promise<AdjustmentLogEntry> {
+  const path =
+    kind === "reverse"
+      ? `/admin/accountings/orders/${encodeURIComponent(orderId)}/reverse`
+      : kind === "downgrade"
+        ? `/admin/accountings/orders/${encodeURIComponent(orderId)}/downgrade`
+        : kind === "status"
+          ? `/admin/accountings/orders/${encodeURIComponent(orderId)}/status`
+          : `/admin/accountings/orders/${encodeURIComponent(orderId)}/writeoff`;
+  const opts = { idempotencyKey: adjustmentKey(orderId, kind) };
+  if (kind === "status") {
+    return remote.patch<AdjustmentLogEntry>(path, payload, opts);
+  }
+  return remote.post<AdjustmentLogEntry>(path, payload, opts);
+}
+
+function adjustmentKey(orderId: string, kind: string): string {
+  const random = Math.random().toString(36).slice(2);
+  return `${orderId}:${kind}:${Date.now()}:${random}`;
+}
+
+export async function createBulkWindow(payload: {
+  startDate: string;
+  endDate: string;
+  reasonCode: AccountingReasonCode;
+  note?: string | undefined;
+}): Promise<{ windowId: number; startDate: string; endDate: string; reversed: number; replayed: boolean }> {
+  return remote.post<{ windowId: number; startDate: string; endDate: string; reversed: number; replayed: boolean }>(
+    "/admin/accountings/bulk-windows",
+    payload,
+    { idempotencyKey: `bulk:${payload.startDate}:${payload.endDate}:${Date.now()}` },
+  );
+}
+
+export async function resequenceInvoices(date: string): Promise<{ date: string; resequenced: number }> {
+  return remote.post("/admin/accountings/invoice-sequence/resequence", { date });
+}
+
+export function accountingExportHref(format: "csv" | "gstr", f: GeoQuery = {}): string {
+  const qs = geoParams(f);
+  const sep = qs ? "&" : "?";
+  return `/api/gateway/admin/accountings/export${qs}${sep}format=${format}`;
+}
 
 /** The compact comparison snapshot the money board returns for "vs previous period". */
 export type FinancialsPrevious = {

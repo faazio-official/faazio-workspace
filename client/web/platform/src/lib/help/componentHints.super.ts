@@ -19,7 +19,7 @@ function pageHints(
 
 export const SUPER_COMPONENT_HINTS: Record<string, ComponentHint> = {
   // ── Command center ─────────────────────────────────────────────────────────
-  ...pageHints("/admin/super", {
+  ...pageHints("/admin/super/accountings", {
     "district-filter": {
       what: "Toggles the district matrix between every district and only those with no active admin.",
       workflow: "Global operations — spot districts that need an admin.",

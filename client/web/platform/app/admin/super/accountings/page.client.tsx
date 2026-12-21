@@ -1,12 +1,32 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Banknote,
+  Building2,
+  CreditCard,
+  IndianRupee,
+  Landmark,
+  LayoutGrid,
+  Percent,
+  Pill,
+  QrCode,
+  Receipt,
+  ShoppingBasket,
+  Smartphone,
+  Truck,
+  UtensilsCrossed,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell } from "@/components/patterns/DataState";
 import { StatusPill } from "@/components/patterns/Pills";
 import { formatINR, formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import {
   useFinancials,
   usePortalLoading,
@@ -16,6 +36,8 @@ import {
   useVelocity,
 } from "@/lib/api/hooks";
 import { districtName } from "@/lib/api/reference";
+import { ACCOUNTING_BASIS_EVENT, accountingExportHref } from "@/lib/api";
+import { InternalAccountingPanel } from "./internal-panel";
 import { humanLabel, PAYMENT_MODE_LABEL } from "@/lib/labels";
 import { SECTOR_LABELS } from "@/lib/sector";
 
@@ -25,18 +47,33 @@ const VERTICAL_TONE: Record<string, string> = {
   PHARMA: "var(--color-pharma)",
 };
 
+const VERTICAL_ICON: Record<string, LucideIcon> = {
+  MART: ShoppingBasket,
+  FOOD: UtensilsCrossed,
+  PHARMA: Pill,
+};
+
 function Kpi({
   label,
   value,
   note,
+  icon: Icon,
+  tone = "bg-primary/10 text-primary",
 }: {
   label: string;
   value: string;
   note?: string;
+  icon: LucideIcon;
+  tone?: string;
 }) {
   return (
-    <div className="rounded-[10px] border border-border bg-card px-3.5 py-3">
-      <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">{label}</p>
+    <div className="rounded-[10px] border border-border bg-card px-3.5 py-3 transition-colors hover:border-primary/30">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">{label}</p>
+        <span className={cn("grid size-7 shrink-0 place-items-center rounded-md", tone)}>
+          <Icon aria-hidden className="size-3.5" />
+        </span>
+      </div>
       <p className="num mt-1.5 text-[22px] font-medium leading-none tracking-tight">{value}</p>
       {note ? <p className="num mt-1.5 text-[11px] text-muted-foreground">{note}</p> : null}
     </div>
@@ -49,18 +86,23 @@ function SplitBar({
   total,
   count,
   tone,
+  icon: Icon,
 }: {
   label: string;
   value: number;
   total: number;
   count: number;
   tone: string;
+  icon: LucideIcon;
 }) {
   const pct = total > 0 ? Math.round((value / total) * 100) : 0;
   return (
     <div>
       <div className="flex items-baseline justify-between">
-        <p className="text-[12px] font-medium">{label}</p>
+        <p className="flex items-center gap-1.5 text-[12px] font-medium">
+          <Icon aria-hidden className="size-3.5 text-muted-foreground" />
+          {label}
+        </p>
         <p className="num text-[12px] text-muted-foreground">
           {formatINR(value, { compact: true })} · {formatNumber(count)} orders
         </p>
@@ -81,11 +123,20 @@ function SuperDashboard() {
   const districts = useDistricts();
   const sellers = useSellers();
   const admins = useDistrictAdmins();
-  const { data: money, failed } = useFinancials({
+  const [refreshTick, setRefreshTick] = useState(0);
+  useEffect(() => {
+    const onBasis = () => setRefreshTick((n) => n + 1);
+    window.addEventListener(ACCOUNTING_BASIS_EVENT, onBasis);
+    return () => window.removeEventListener(ACCOUNTING_BASIS_EVENT, onBasis);
+  }, []);
+  const geo = {
     state: state || undefined,
     district: district || undefined,
     zone: zone || undefined,
-  });
+  };
+  const { data: money, failed } = useFinancials(geo, undefined, refreshTick);
+  const basis = money?.basis ?? "FILING";
+  const isInternal = basis === "INTERNAL";
   const velocity = useVelocity({
     state: state || undefined,
     district: district || undefined,
@@ -119,7 +170,7 @@ function SuperDashboard() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Executive summary"
+        title="Accountings"
         description="Filtered by State, District and Zone. Paid online, cash and COD via UPI are separate collections."
       />
 
@@ -194,25 +245,53 @@ function SuperDashboard() {
             label="Total sales"
             value={formatINR(money?.totalSalesPaisa ?? 0, { compact: true })}
             note={`${formatNumber(money?.orders ?? 0)} paid orders`}
+            icon={IndianRupee}
           />
           <Kpi
             label="Platform revenue"
             value={formatINR(money?.platformRevenuePaisa ?? 0, { compact: true })}
             note="Commission + GST on fee"
+            icon={Landmark}
+            tone="bg-success/10 text-success"
           />
           <Kpi
             label="Seller payout"
             value={formatINR(money?.sellerPayoutPaisa ?? 0, { compact: true })}
             note="Net of tax and fee"
+            icon={Wallet}
+            tone="bg-info/10 text-info"
           />
-          <Kpi label="GST" value={formatINR(money?.gstPaisa ?? 0, { compact: true })} note="Product + platform" />
-          <Kpi label="Rider surge" value={formatINR(money?.rainSurgePaisa ?? 0, { compact: true })} note="Rain surge paid" />
-          <Kpi label="Discounts" value={formatINR(money?.discountPaisa ?? 0, { compact: true })} note="Coupons applied" />
+          <Kpi
+            label="GST"
+            value={formatINR(money?.gstPaisa ?? 0, { compact: true })}
+            note="Product + platform"
+            icon={Receipt}
+            tone="bg-muted text-muted-foreground"
+          />
+          <Kpi
+            label="Rider surge"
+            value={formatINR(money?.rainSurgePaisa ?? 0, { compact: true })}
+            note="Rain surge paid"
+            icon={Truck}
+            tone="bg-warning/10 text-warning"
+          />
+          <Kpi
+            label="Discounts"
+            value={formatINR(money?.discountPaisa ?? 0, { compact: true })}
+            note="Coupons applied"
+            icon={Percent}
+            tone="bg-food/10 text-food"
+          />
         </div>
       </DataShell>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <SectionCard title="Payments" description="Paid online, cash and COD via UPI tracked apart" className="lg:col-span-2">
+        <SectionCard
+          title="Payments"
+          description="Paid online, cash and COD via UPI tracked apart"
+          icon={CreditCard}
+          className="lg:col-span-2"
+        >
           <div className="space-y-3">
             <SplitBar
               label={humanLabel(PAYMENT_MODE_LABEL, "UPI")}
@@ -220,6 +299,7 @@ function SuperDashboard() {
               total={collectionTotal}
               count={money?.onlineOrders ?? 0}
               tone="var(--color-primary, #0E7C5B)"
+              icon={Smartphone}
             />
             <SplitBar
               label={humanLabel(PAYMENT_MODE_LABEL, "COD_CASH")}
@@ -227,6 +307,7 @@ function SuperDashboard() {
               total={collectionTotal}
               count={money?.codCashOrders ?? 0}
               tone="var(--color-warning, #B4690E)"
+              icon={Banknote}
             />
             <SplitBar
               label={humanLabel(PAYMENT_MODE_LABEL, "COD_UPI")}
@@ -234,6 +315,7 @@ function SuperDashboard() {
               total={collectionTotal}
               count={money?.codUpiOrders ?? 0}
               tone="var(--color-food, #7A5AF8)"
+              icon={QrCode}
             />
             <p className="num border-t border-border pt-2 text-[11px] text-muted-foreground">
               Rider tips in scope: {formatINR(money?.tipPaisa ?? 0, { compact: true })}
@@ -244,6 +326,7 @@ function SuperDashboard() {
         <SectionCard
           title="Orders by app"
           description="What is moving, Mart / Food / Pharmacy"
+          icon={LayoutGrid}
           className="lg:col-span-3"
           actions={
             <Link href="/admin/super/velocity" className="flex items-center gap-1 text-[12px] font-medium text-primary">
@@ -255,29 +338,39 @@ function SuperDashboard() {
             <p className="text-[13px] text-muted-foreground">No orders in this slice yet.</p>
           ) : (
             <div className="grid gap-3 sm:grid-cols-3">
-              {velocity.map((v) => (
-                <div key={v.vertical} className="rounded-lg border border-border px-3 py-2.5">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[12px] font-medium">
-                      {SECTOR_LABELS[v.vertical as keyof typeof SECTOR_LABELS] ?? v.vertical}
-                    </p>
-                    <span
-                      className="size-2 rounded-full"
-                      style={{ background: VERTICAL_TONE[v.vertical] ?? "var(--color-muted-foreground)" }}
-                    />
+              {velocity.map((v) => {
+                const tone = VERTICAL_TONE[v.vertical] ?? "var(--color-muted-foreground)";
+                const Icon = VERTICAL_ICON[v.vertical] ?? LayoutGrid;
+                return (
+                  <div key={v.vertical} className="rounded-lg border border-border px-3 py-2.5">
+                    <div className="flex items-center justify-between">
+                      <p className="flex items-center gap-1.5 text-[12px] font-medium">
+                        <span
+                          className="grid size-6 shrink-0 place-items-center rounded-md"
+                          style={{
+                            color: tone,
+                            background: `color-mix(in oklab, ${tone} 12%, transparent)`,
+                          }}
+                        >
+                          <Icon aria-hidden className="size-3.5" />
+                        </span>
+                        {SECTOR_LABELS[v.vertical as keyof typeof SECTOR_LABELS] ?? v.vertical}
+                      </p>
+                      <span className="size-2 rounded-full" style={{ background: tone }} />
+                    </div>
+                    <p className="num mt-1 text-[18px] font-medium leading-none">{formatNumber(v.orders)}</p>
+                    <p className="num text-[11px] text-muted-foreground">{formatINR(v.gmvPaisa, { compact: true })} sales</p>
+                    <ul className="mt-2 space-y-1">
+                      {(v.categories ?? []).slice(0, 3).map((c) => (
+                        <li key={c.name} className="flex justify-between text-[11px] text-muted-foreground">
+                          <span className="truncate pr-2">{c.name}</span>
+                          <span className="num">{formatNumber(c.orders)}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <p className="num mt-1 text-[18px] font-medium leading-none">{formatNumber(v.orders)}</p>
-                  <p className="num text-[11px] text-muted-foreground">{formatINR(v.gmvPaisa, { compact: true })} sales</p>
-                  <ul className="mt-2 space-y-1">
-                    {(v.categories ?? []).slice(0, 3).map((c) => (
-                      <li key={c.name} className="flex justify-between text-[11px] text-muted-foreground">
-                        <span className="truncate pr-2">{c.name}</span>
-                        <span className="num">{formatNumber(c.orders)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </SectionCard>
@@ -286,6 +379,7 @@ function SuperDashboard() {
       <SectionCard
         title="District matrix"
         description="Sellers and admin coverage per district"
+        icon={Building2}
         actions={<StatusPill status={uncovered.length === 0 ? "HEALTHY" : "AT_RISK"} />}
       >
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -320,11 +414,27 @@ function SuperDashboard() {
             <Link href="/admin/super/velocity" className="font-medium text-primary">
               Orders by app
             </Link>
+            <a href={accountingExportHref("csv", geo)} className="font-medium text-primary">
+              Export CSV
+            </a>
+            <a href={accountingExportHref("gstr", geo)} className="font-medium text-primary">
+              Export GSTR
+            </a>
           </div>
         </div>
       </SectionCard>
+      {isInternal ? (
+        <InternalAccountingPanel
+          consistency={money?.consistency}
+          log={money?.adjustmentLog ?? []}
+          refreshTick={refreshTick}
+          onChanged={() => setRefreshTick((n) => n + 1)}
+        />
+      ) : null}
     </div>
   );
 }
 
-export default SuperDashboard;
+export default function Page() {
+  return <SuperDashboard />;
+}

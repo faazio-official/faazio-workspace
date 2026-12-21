@@ -66,6 +66,11 @@ type Financials struct {
 	WindowDays int `json:"windowDays"`
 	// Previous is the equal-length window immediately before it: nil for an all-time slice.
 	Previous *PreviousFinancials `json:"previous"`
+	// Basis is the active accounting basis this slice was computed on (FILING or INTERNAL).
+	Basis string `json:"basis"`
+	// Consistency and AdjustmentLog are INTERNAL-only diagnostics; omitted in FILING.
+	Consistency   *ConsistencyReport   `json:"consistency,omitempty"`
+	AdjustmentLog []AdjustmentLogEntry `json:"adjustmentLog,omitempty"`
 }
 
 // PreviousFinancials is the compact comparison snapshot for "vs previous period".
@@ -123,6 +128,7 @@ func (f GeoFilter) where(args *[]any) string {
 type moneyWindow struct {
 	since time.Time
 	until time.Time
+	basis Basis
 }
 
 // where builds the WHERE predicate for an order aggregate: the order-time window (empty for
@@ -139,7 +145,11 @@ func (w moneyWindow) where(f GeoFilter) (string, []any) {
 			parts = append(parts, fmt.Sprintf("o.placed_at >= $%d and o.placed_at < $%d", len(args)-1, len(args)))
 		}
 	}
-	parts = append(parts, PaidOrderFilter+" and "+f.where(&args))
+	filter := PaidOrderFilter + " and " + f.where(&args)
+	if w.basis == BasisFiling {
+		filter += " and o.published_scope"
+	}
+	parts = append(parts, filter)
 	return strings.Join(parts, " and "), args
 }
 
@@ -192,14 +202,22 @@ func netPlatformRevenue(commissionPaisa, adsRevenuePaisa, deliveryCutPaisa int64
 // Discount is the coupon value the customer got (product gross + delivery fee − charged total),
 // floored at zero so a rounding oddity never shows a negative discount.
 func (r *Repo) Financials(ctx context.Context, f GeoFilter, days int) (Financials, error) {
+	return r.FinancialsFor(ctx, f, days, BasisFiling)
+}
+
+// FinancialsFor aggregates the money board on the given accounting basis. FILING counts only
+// orders in the published scope at their adjusted totals; INTERNAL counts every order at the raw
+// total and attaches the consistency report and recent adjustment log.
+func (r *Repo) FinancialsFor(ctx context.Context, f GeoFilter, days int, basis Basis) (Financials, error) {
 	if r.pool == nil {
 		return Financials{}, errDisabled
 	}
+	basis = normalizeBasis(basis)
 	if days < 0 {
 		days = 0
 	}
 	now := time.Now()
-	cur := moneyWindow{}
+	cur := moneyWindow{basis: basis}
 	if days > 0 {
 		days = clampDays(days)
 		cur.since = istDay(now, -days)
@@ -209,8 +227,9 @@ func (r *Repo) Financials(ctx context.Context, f GeoFilter, days int) (Financial
 		return Financials{}, err
 	}
 	out.WindowDays = days
+	out.Basis = string(basis)
 	if days > 0 {
-		prev, err := r.moneySlice(ctx, f, moneyWindow{since: istDay(now, -2*days), until: cur.since})
+		prev, err := r.moneySlice(ctx, f, moneyWindow{since: istDay(now, -2*days), until: cur.since, basis: basis})
 		if err != nil {
 			return Financials{}, err
 		}
@@ -222,6 +241,14 @@ func (r *Repo) Financials(ctx context.Context, f GeoFilter, days int) (Financial
 			DeliveryCutPaisa:         prev.DeliveryCutPaisa,
 		}
 	}
+	if basis == BasisInternal {
+		if report, err := r.Consistency(ctx, ""); err == nil {
+			out.Consistency = &report
+		}
+		if log, err := r.AdjustmentLog(ctx, 50); err == nil {
+			out.AdjustmentLog = log
+		}
+	}
 	return out, nil
 }
 
@@ -230,9 +257,13 @@ func (r *Repo) Financials(ctx context.Context, f GeoFilter, days int) (Financial
 // through it, so the two sides of a comparison are the same arithmetic by construction.
 func (r *Repo) moneySlice(ctx context.Context, f GeoFilter, w moneyWindow) (Financials, error) {
 	where, args := w.where(f)
+	total := "o.total_charged_paisa"
+	if w.basis == BasisFiling {
+		total = "coalesce(o.adjusted_total_paisa, o.total_charged_paisa)"
+	}
 	var out Financials
 	err := r.pool.QueryRow(ctx, `
-		select coalesce(sum(o.total_charged_paisa), 0),
+		select coalesce(sum(`+total+`), 0),
 		       coalesce(sum(o.platform_fee_paisa + o.platform_gst_paisa), 0),
 		       coalesce(sum(o.taxable_value_paisa - o.product_tax_paisa - o.platform_fee_paisa - o.platform_gst_paisa), 0),
 		       coalesce(sum(o.platform_fee_paisa), 0),
@@ -240,12 +271,12 @@ func (r *Repo) moneySlice(ctx context.Context, f GeoFilter, w moneyWindow) (Fina
 		       coalesce(sum(o.product_tax_paisa), 0),
 		       coalesce(sum(o.delivery_fee_paisa), 0),
 		       coalesce(sum(o.delivery_fee_paisa + o.delivery_surge_paisa), 0),
-		       coalesce(sum(greatest(o.total_paisa + o.delivery_fee_paisa - o.total_charged_paisa, 0)), 0),
+		       coalesce(sum(greatest(o.total_paisa + o.delivery_fee_paisa - `+total+`, 0)), 0),
 		       coalesce(sum(o.tip_paisa), 0),
 		       count(*),
-		       coalesce(sum(o.total_charged_paisa) filter (where o.payment_mode::text = 'UPI'), 0),
-		       coalesce(sum(o.total_charged_paisa) filter (where o.payment_mode::text = 'COD_CASH'), 0),
-		       coalesce(sum(o.total_charged_paisa) filter (where o.payment_mode::text = 'COD_UPI'), 0),
+		       coalesce(sum(`+total+`) filter (where o.payment_mode::text = 'UPI'), 0),
+		       coalesce(sum(`+total+`) filter (where o.payment_mode::text = 'COD_CASH'), 0),
+		       coalesce(sum(`+total+`) filter (where o.payment_mode::text = 'COD_UPI'), 0),
 		       count(*) filter (where o.payment_mode::text = 'UPI'),
 		       count(*) filter (where o.payment_mode::text = 'COD_CASH'),
 		       count(*) filter (where o.payment_mode::text = 'COD_UPI')

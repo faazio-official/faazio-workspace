@@ -1185,10 +1185,11 @@ export function useAnalyticsSeries(
 export function useFinancials(
   f: api.GeoQuery = {},
   days?: number,
+  refreshKey = 0,
 ): { data: api.Financials | null; failed: boolean } {
   const [data, setData] = useState<api.Financials | null>(null);
   const [failed, setFailed] = useState(false);
-  const key = [f.state, f.jilla, f.district, f.zone, f.sellerId, days ?? 0].join("|");
+  const key = [f.state, f.jilla, f.district, f.zone, f.sellerId, days ?? 0, refreshKey].join("|");
   useEffect(() => {
     if (!remoteConfigured()) return;
     let cancelled = false;

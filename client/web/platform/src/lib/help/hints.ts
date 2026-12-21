@@ -399,11 +399,11 @@ export const PAGE_HINTS: Record<string, PageHint> = {
     app: ["portal"],
   },
   // ── Super admin console ────────────────────────────────────────────────────
-  "/admin/super": {
-    what: "The global command center across all districts, sectors and sellers.",
-    how: "Scan district and sector health first; drill in where a number breaks the pattern.",
-    whyCreated: "So a super admin sees platform-wide health and the districts that need attention.",
-    boundedWorkflow: "Global operations: scan health → drill into a district or sector.",
+  "/admin/super/accountings": {
+    what: "Accountings: collections, platform revenue, GST, payouts and district coverage across all districts and sellers.",
+    how: "Filter by state, district and zone, then scan the sales KPIs and payments split; drill into a district tile where a number breaks the pattern.",
+    whyCreated: "So a super admin sees the platform's money and district coverage in one accounting view.",
+    boundedWorkflow: "Global accounting: filter scope → read collections and KPIs → drill into a district.",
     changesMade: "Read-only summary; each tile opens the control plane where you act.",
     app: ["consumer", "seller", "delivery", "portal"],
   },

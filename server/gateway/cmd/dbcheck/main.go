@@ -147,6 +147,13 @@ func main() {
 		{"0258 delivery_boys reject cooldown columns", `select (count(*)=2)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_boys' and column_name in ('explicit_reject_streak','offer_pause_until')`, "true"},
 		{"0258 delivery_orders proof + surge columns", `select (count(*)=3)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_orders' and column_name in ('drop_photo_key','surge_amount_paisa','surge_expires_at')`, "true"},
 		{"0258 dispatch_after partial index", `select (count(*)=1)::text from pg_indexes where schemaname='checkout' and indexname='orders_dispatch_after_idx'`, "true"},
+		// 0259: accounting basis + adjustment ledger.
+		{"0259 orders accounting columns", `select (count(*)=9)::text from information_schema.columns where table_schema='checkout' and table_name='orders' and column_name in ('published_scope','adjustment_kind','adjustment_amount_paisa','reason_code','adjusted_at','adjusted_by','original_total_paisa','adjusted_total_paisa','filing_invoice_no')`, "true"},
+		{"0259 order_items accounting columns", `select (count(*)=2)::text from information_schema.columns where table_schema='checkout' and table_name='order_items' and column_name in ('adjusted_unit_price_paisa','hsn')`, "true"},
+		{"0259 accounting tables", `select (count(*)=2)::text from information_schema.tables where table_schema='accounting' and table_name in ('adjustment_log','bulk_windows')`, "true"},
+		{"0259 portal_session_basis table", `select (count(*)=1)::text from information_schema.tables where table_schema='admins' and table_name='portal_session_basis'`, "true"},
+		{"0259 order_status NO_SHOW", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='order_status' and e.enumlabel='NO_SHOW'`, "true"},
+		{"0259 accounting indexes", `select (count(*)=5)::text from pg_indexes where indexname in ('orders_published_scope_idx','orders_adjustment_idx','orders_filing_invoice_idx','adjustment_log_order_idx','bulk_windows_created_idx')`, "true"},
 	}
 	for _, p := range probes {
 		var got string

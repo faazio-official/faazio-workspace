@@ -46,7 +46,14 @@ import {
 import { cn } from "@/lib/utils";
 import { useSession } from "@/lib/hooks/useSession";
 import { useConnectivityStore } from "@/lib/connectivityStore";
-import { signOutAll } from "@/lib/api";
+import {
+  ACCOUNTING_BASIS_EVENT,
+  fetchAccountingBasis,
+  setAccountingBasis,
+  signOutAll,
+  type AccountingBasis,
+} from "@/lib/api";
+import { toast } from "sonner";
 import { useDistricts, useNotifications } from "@/lib/api/hooks";
 import { districtName, stateForDistrict } from "@/lib/api/reference";
 import { RoleGate } from "@/components/layout/RoleGate";
@@ -89,6 +96,36 @@ export function AdminShell({
   const route = navGuard(pathname, fullNav);
   const deniedItem = route && !canEnter(session, route) ? route : null;
   const closeMobileNav = useCallback(() => setMobileNav(false), []);
+  const canManageBasis = scope === "SUPER" && session?.role === "SUPER_ADMIN";
+  const [accountingBasis, setAccountingBasisState] = useState<AccountingBasis | null>(null);
+
+  useEffect(() => {
+    if (!canManageBasis) return;
+    let cancelled = false;
+    fetchAccountingBasis()
+      .then((basis) => {
+        if (!cancelled) setAccountingBasisState(basis);
+      })
+      .catch(() => {
+        if (!cancelled) setAccountingBasisState("FILING");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canManageBasis]);
+
+  const toggleAccountingBasis = useCallback(async () => {
+    if (!canManageBasis) return;
+    const next: AccountingBasis = accountingBasis === "INTERNAL" ? "FILING" : "INTERNAL";
+    try {
+      await setAccountingBasis(next);
+      setAccountingBasisState(next);
+      toast.success("Basis updated.");
+      window.dispatchEvent(new CustomEvent(ACCOUNTING_BASIS_EVENT, { detail: next }));
+    } catch {
+      // Owner-only action: non-owners and offline writes show no toast.
+    }
+  }, [accountingBasis, canManageBasis]);
 
   useEffect(() => {
     if (session?.mustChange && session.role !== "SUPER_ADMIN" && pathname !== "/security") {
@@ -106,10 +143,14 @@ export function AdminShell({
         event.preventDefault();
         setPaletteOpen((open) => !open);
       }
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        void toggleAccountingBasis();
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [toggleAccountingBasis]);
 
   return (
     <RoleGate
@@ -155,14 +196,27 @@ export function AdminShell({
                 <SidebarNavGroupLabel collapsed={collapsed}>{group}</SidebarNavGroupLabel>
                 {nav
                   .filter((i) => i.group === group)
-                  .map((item) => (
-                    <SidebarNavLink
-                      key={item.to}
-                      item={item}
-                      active={normalizeNavPath(item.to) === current}
-                      collapsed={collapsed}
-                    />
-                  ))}
+                  .map((item) => {
+                    const isAccountings = item.to === "/admin/super/accountings";
+                    return (
+                      <SidebarNavLink
+                        key={item.to}
+                        item={item}
+                        active={normalizeNavPath(item.to) === current}
+                        collapsed={collapsed}
+                        indicator={
+                          isAccountings && scope === "SUPER"
+                            ? accountingBasis === "INTERNAL"
+                              ? "green"
+                              : "grey"
+                            : null
+                        }
+                        onLongPress={
+                          isAccountings && canManageBasis ? () => void toggleAccountingBasis() : undefined
+                        }
+                      />
+                    );
+                  })}
               </div>
             ))}
           </nav>

@@ -734,6 +734,20 @@ battery whitelisting remains an ops step. These are tracked in `client/mobile/PE
 
 The sections below are the **scaling-stage** target.
 
+### Accountings (`internal/analytics`, migration `0259`)
+
+`GET /admin/analytics/financials` resolves the active basis from
+`admins.portal_session_basis` (session family; default `FILING`) and returns `basis` plus
+INTERNAL-only `consistency` and `adjustmentLog`. Writes are owner-only via capability
+`accountings.basis.manage`: `POST /admin/accountings/basis`,
+`POST /admin/accountings/orders/{orderId}/reverse|downgrade|writeoff`,
+`PATCH /admin/accountings/orders/{orderId}/status`, `POST /admin/accountings/bulk-windows`,
+`POST /admin/accountings/invoice-sequence/resequence`. Reads (`analytics.read`):
+`GET /admin/accountings/basis`, `GET /admin/accountings/consistency?month=YYYY-MM`,
+`GET /admin/accountings/export?format=csv|gstr`. Mutations lock the order row, write order + one
+`accounting.adjustment_log` row in one transaction and replay on `Idempotency-Key` /
+`X-Idempotency-Key`.
+
 ## Service matrix
 
 | Service | Language | DB | Deploy spec | Why |

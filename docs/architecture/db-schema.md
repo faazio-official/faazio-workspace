@@ -4419,6 +4419,26 @@ the official India boundary. No Google Maps or Google Geocoding calls are made.
   and stripped of cells. Run `0256` before `-apply`; `cmd/dbcheck` asserts both columns and the
   placeholder invariant.
 
+## Accounting basis (`0259_accounting_basis.sql`)
+
+**Authority:** `server/supabase/migrations/0259_accounting_basis.sql`,
+`server/gateway/internal/analytics/accounting.go`, `finance.go`.
+
+- `order_status` gains `NO_SHOW`.
+- `checkout.orders` gains `published_scope boolean not null default true`, `adjustment_kind`
+  (`reversal`/`downgrade`/`status_override`/`writeoff`), `adjustment_amount_paisa`, `reason_code`
+  (`CUSTOMER_RETURN`/`DUPLICATE_ORDER`/`FRAUD`/`GOODWILL`/`DATA_CORRECTION`), `adjusted_at`,
+  `adjusted_by` (→ `admins.portal_users.user_id`), `original_total_paisa`, `adjusted_total_paisa`
+  (FILING-only effective total; `total_charged_paisa` stays immutable), `filing_invoice_no`.
+- `checkout.order_items` gains `adjusted_unit_price_paisa` and nullable `hsn` (blank until populated).
+- New `accounting.adjustment_log` (one row per adjustment, unique partial index on
+  `idempotency_key`), `accounting.bulk_windows` (`start_date <= end_date`, unique partial index on
+  `idempotency_key`) and `admins.portal_session_basis` (`session_id` PK, `active_basis` default
+  `FILING`, `user_id` → `admins.portal_users`).
+- Indexes: `orders_published_scope_idx` (`placed_at` where `published_scope`),
+  `orders_adjustment_idx` (`adjustment_kind, adjusted_at`), `orders_filing_invoice_idx`
+  (`filing_invoice_no` where not null), `adjustment_log_order_idx`, `bulk_windows_created_idx`.
+
 ## Analytics revenue indexes (`0253_analytics_revenue_indexes.sql`)
 
 **Authority:** `server/supabase/migrations/0253_analytics_revenue_indexes.sql`,

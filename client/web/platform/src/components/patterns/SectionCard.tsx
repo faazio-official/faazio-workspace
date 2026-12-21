@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Children, isValidElement } from "react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { InfoHint } from "@/components/patterns/InfoHint";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
@@ -17,6 +18,7 @@ export function SectionCard({
   title,
   description,
   info,
+  icon: Icon,
   actions,
   children,
   className,
@@ -26,6 +28,7 @@ export function SectionCard({
   description?: string | undefined;
   /** Overrides the shared help copy for this section title. */
   info?: string | undefined;
+  icon?: LucideIcon | undefined;
   actions?: ReactNode | undefined;
   children: ReactNode;
   className?: string | undefined;
@@ -43,6 +46,11 @@ export function SectionCard({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
+              {Icon ? (
+                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
+                  <Icon aria-hidden className="size-3.5" />
+                </span>
+              ) : null}
               <h2 className="text-[14px] font-medium text-foreground">{title}</h2>
               {showHelp ? (
                 <InfoHint title={title} label={`About ${title}`}>

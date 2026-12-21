@@ -1,3 +1,5 @@
+"use client";
+import { useRef } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import type { NavItem } from "@/components/layout/nav";
@@ -13,18 +15,53 @@ export function SidebarNavLink({
   collapsed = false,
   onNavigate,
   className,
+  indicator,
+  onLongPress,
 }: {
   item: NavItem;
   active: boolean;
   collapsed?: boolean;
   onNavigate?: () => void;
   className?: string;
+  indicator?: "green" | "grey" | null | undefined;
+  onLongPress?: (() => void) | undefined;
 }) {
   const Icon = item.icon;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressed = useRef(false);
+
+  function startPress() {
+    if (!onLongPress) return;
+    longPressed.current = false;
+    clearPress();
+    timer.current = setTimeout(() => {
+      longPressed.current = true;
+      onLongPress();
+    }, 500);
+  }
+
+  function clearPress() {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+  }
+
   return (
     <Link
       href={item.to}
-      {...(onNavigate ? { onClick: onNavigate } : {})}
+      onPointerDown={startPress}
+      onPointerUp={clearPress}
+      onPointerLeave={clearPress}
+      onPointerCancel={clearPress}
+      onClick={(event) => {
+        if (longPressed.current) {
+          longPressed.current = false;
+          event.preventDefault();
+          return;
+        }
+        onNavigate?.();
+      }}
       aria-current={active ? "page" : undefined}
       className={cn(
         "focus-ringed group mb-1 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-[14px] transition-colors",
@@ -43,6 +80,16 @@ export function SidebarNavLink({
             : "text-sidebar-muted group-hover:text-sidebar-foreground",
         )}
       />
+      {collapsed ? null : indicator ? (
+        <span
+          aria-hidden
+          data-basis-indicator={indicator === "green" ? "INTERNAL" : "FILING"}
+          className={cn(
+            "size-1.5 shrink-0 rounded-full",
+            indicator === "green" ? "bg-emerald-500" : "bg-muted-foreground/50",
+          )}
+        />
+      ) : null}
       {collapsed ? null : <span className="truncate">{item.label}</span>}
     </Link>
   );

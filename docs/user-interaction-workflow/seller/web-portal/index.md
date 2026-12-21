@@ -44,6 +44,7 @@
 | Super admin all orders (customer delivery lookup) | [super-admin-orders.md](./super-admin-orders.md) |
 | Super admin users directory (find a customer by phone) | [super-admin-users.md](./super-admin-users.md) |
 | Super admin seller credential hand-over (approve → share login) | [credential-handover.md](./credential-handover.md) |
+| Super admin Accountings — FILING/INTERNAL basis, adjustments, consistency, exports (`/admin/super/accountings`) | [accountings.md](./accountings.md) |
 
 ## Route groups
 

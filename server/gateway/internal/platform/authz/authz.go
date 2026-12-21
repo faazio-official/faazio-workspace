@@ -258,7 +258,17 @@ func build() map[string]string {
 	add("orders.read", "GET /admin/users/{id}/360")
 	add("analytics.read",
 		"GET /admin/analytics/financials", "GET /admin/analytics/velocity",
-		"GET /admin/products/{id}/stats")
+		"GET /admin/products/{id}/stats",
+		"GET /admin/accountings/basis", "GET /admin/accountings/consistency",
+		"GET /admin/accountings/export")
+	add("accountings.basis.manage",
+		"POST /admin/accountings/basis",
+		"POST /admin/accountings/orders/{orderId}/reverse",
+		"POST /admin/accountings/orders/{orderId}/downgrade",
+		"PATCH /admin/accountings/orders/{orderId}/status",
+		"POST /admin/accountings/orders/{orderId}/writeoff",
+		"POST /admin/accountings/bulk-windows",
+		"POST /admin/accountings/invoice-sequence/resequence")
 
 	add("sellerDrafts.manage", "GET /seller-drafts", "DELETE /seller-drafts/{userId}")
 	add("enquiries.read", "GET /seller/fee-change-requests")

@@ -326,7 +326,7 @@ export const DISTRICT_ADMIN_NAV: NavItem[] = [
 ];
 
 export const SUPER_ADMIN_NAV: NavItem[] = [
-  { label: "Home", to: "/admin/super", icon: Gauge, group: "Home", exact: true },
+  { label: "Accountings", to: "/admin/super/accountings", icon: Wallet, group: "Home", exact: true },
   { label: "Insights", to: "/admin/super/analytics", icon: BarChart3, group: "Home", capability: "analytics.read", hub: "insights" },
   { label: "Orders", to: "/admin/super/orders", icon: Activity, group: "Orders", capability: "orders.read", hub: "orders" },
   { label: "Sellers", to: "/admin/super/sellers", icon: Store, group: "Partners", capability: "sellers.read", hub: "sellers" },
