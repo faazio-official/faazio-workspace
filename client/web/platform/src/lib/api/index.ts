@@ -2480,6 +2480,16 @@ export async function fetchAdminOrders(filter: AdminOrdersFilter = {}): Promise<
   return (toCamel(rows) as Raw[]).map(mapAdminOrderRow);
 }
 
+/** DISTRICT_ADMIN: raise (or refresh) a real escalation alert on the Super Admin alert ledger. */
+export async function escalateDistrictOrder(orderId: string, note?: string): Promise<void> {
+  await remote.post(`/admin/district/orders/${encodeURIComponent(orderId)}/escalate`, note ? { note } : {});
+}
+
+/** DISTRICT_ADMIN: send a durable pricing-review notice to the store that owns the product. */
+export async function contactPricingSeller(productId: string, message?: string): Promise<void> {
+  await remote.post("/admin/district/pricing-audit/contact", message ? { productId, message } : { productId });
+}
+
 /** DISTRICT_ADMIN: orders scoped server-side to the caller's own district. */
 export async function fetchDistrictAdminOrders(filter: AdminOrdersFilter = {}): Promise<OrderRecord[]> {
   if (!remoteConfigured()) return [];

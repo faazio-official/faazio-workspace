@@ -47,7 +47,14 @@
 - Invoice PDF renderer may not have produced `pdf_key`; the screen shows the on-screen invoice and
   an unavailable message instead of a download. The invoice surface is My Orders → Order Details
   only (removed from the confirmation receipt/deep link).
-- Cancellation is a `mailto:` support hand-off, not an in-app cancel state or endpoint.
+- In-app cancellation is live for NEW/ACCEPTED orders (`POST /orders/{orderID}/cancel`,
+  owner-scoped, bottom-sheet confirm; PACKED/Shipped shows a locked notice). Captured UPI payments
+  enter the `checkout.payment_refunds` outbox (`REFUND_PENDING` → `REFUNDED` | `REFUND_FAILED` after
+  the Razorpay refund API confirms; `refund.processed`/`refund.failed` webhooks reconcile). COD
+  delivered overrides require a cash-collection note and write a `COD_REVERSAL` adjustment.
+  Seller-ignored NEW orders auto-cancel after `SELLER_ACCEPT_AUTO_CANCEL_MINUTES` (default 10;
+  0 disables), closing delivery, notifying customer + store, queuing the refund and resolving
+  `STALE_SELLER_ACCEPT`.
 - No screen reads `getOrderTracking`.
 - See [`../../KNOWN_GAPS.md`](../../KNOWN_GAPS.md).
 

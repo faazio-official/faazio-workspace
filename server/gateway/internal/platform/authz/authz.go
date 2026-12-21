@@ -150,7 +150,8 @@ func build() map[string]string {
 		"PUT /admin/delivery/boys/{id}/unsuspend",
 		"PUT /admin/delivery/boys/{id}/approve-vehicle")
 
-	add("orders.read", "GET /admin/orders", "GET /admin/orders/{orderID}", "GET /admin/district/orders")
+	add("orders.read", "GET /admin/orders", "GET /admin/orders/{orderID}", "GET /admin/district/orders",
+		"POST /admin/district/orders/{orderID}/escalate", "POST /admin/district/pricing-audit/contact")
 	add("orders.manage", "PUT /admin/orders/{orderID}/status")
 
 	add("delivery.read",

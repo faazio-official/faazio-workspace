@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -116,6 +117,76 @@ func (c *Client) CreateOrder(ctx context.Context, in OrderInput) (Order, error) 
 		return Order{}, errors.New("razorpaypay: order id missing")
 	}
 	return Order{ID: out.ID, AmountPaisa: out.Amount, Currency: fallback(out.Currency, "INR"), Status: out.Status}, nil
+}
+
+// RefundInput is one Razorpay refund request. IdempotencyKey binds a retry to the same logical
+// refund (stored in notes and sent as X-Razorpay-Idempotency-Key).
+type RefundInput struct {
+	PaymentID      string
+	AmountPaisa    int64
+	IdempotencyKey string
+	Reason         string
+}
+
+// Refund is the Razorpay refund entity returned by the refund API.
+type Refund struct {
+	ID          string `json:"id"`
+	PaymentID   string `json:"payment_id"`
+	Status      string `json:"status"`
+	AmountPaisa int64  `json:"amount"`
+}
+
+// Refunder is the refund half of the Razorpay seam. Kept separate from Gateway so fakes that only
+// implement order creation do not have to implement refunds; the real *Client implements both.
+type Refunder interface {
+	RefundPayment(ctx context.Context, in RefundInput) (Refund, error)
+}
+
+// RefundPayment calls Razorpay's full/partial refund API for a captured payment. The upstream body
+// is never surfaced in the error (it may echo payment data).
+func (c *Client) RefundPayment(ctx context.Context, in RefundInput) (Refund, error) {
+	if !c.Enabled() {
+		return Refund{}, ErrUnavailable
+	}
+	if strings.TrimSpace(in.PaymentID) == "" || in.AmountPaisa <= 0 {
+		return Refund{}, errors.New("razorpaypay: refund payment id and amount required")
+	}
+	body, err := json.Marshal(map[string]any{
+		"amount": in.AmountPaisa,
+		"notes": map[string]string{
+			"idempotency_key": in.IdempotencyKey,
+			"reason":          in.Reason,
+		},
+	})
+	if err != nil {
+		return Refund{}, err
+	}
+	path := "/payments/" + url.PathEscape(in.PaymentID) + "/refund"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return Refund{}, err
+	}
+	req.SetBasicAuth(c.keyID, c.keySecret)
+	req.Header.Set("Content-Type", "application/json")
+	if in.IdempotencyKey != "" {
+		req.Header.Set("X-Razorpay-Idempotency-Key", in.IdempotencyKey)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return Refund{}, fmt.Errorf("razorpaypay: %w", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return Refund{}, fmt.Errorf("razorpaypay: unexpected status %d", res.StatusCode)
+	}
+	var out Refund
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
+		return Refund{}, err
+	}
+	if out.ID == "" {
+		return Refund{}, errors.New("razorpaypay: refund id missing")
+	}
+	return out, nil
 }
 
 // VerifyWebhook checks the HMAC-SHA256 signature over the raw request body.

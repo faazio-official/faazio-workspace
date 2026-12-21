@@ -117,18 +117,23 @@ export function AdminAlertBell() {
   const ctx = useRef<AudioContext | null>(null);
   const loop = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Audio unlock: create the context on the first gesture so a later alarm can sound.
-  useEffect(() => {
-    const unlock = () => {
-      if (!ctx.current) {
-        const Ctor = window.AudioContext;
-        if (Ctor) ctx.current = new Ctor();
-      }
-      void ctx.current?.resume();
-    };
-    window.addEventListener("pointerdown", unlock, { once: true });
-    return () => window.removeEventListener("pointerdown", unlock);
+  const [soundReady, setSoundReady] = useState(false);
+  // Audio unlock: browsers keep an AudioContext suspended until a user gesture. Unlock on the
+  // first pointerdown AND expose an explicit button, so a blocked alarm is visible, not silent.
+  const unlockAudio = useCallback(() => {
+    if (!ctx.current) {
+      const Ctor = window.AudioContext;
+      if (Ctor) ctx.current = new Ctor();
+    }
+    const resume = ctx.current?.resume();
+    void Promise.resolve(resume).then(() => {
+      setSoundReady(ctx.current?.state === "running");
+    });
   }, []);
+  useEffect(() => {
+    window.addEventListener("pointerdown", unlockAudio, { once: true });
+    return () => window.removeEventListener("pointerdown", unlockAudio);
+  }, [unlockAudio]);
 
   const chime = useCallback(() => {
     const audio = ctx.current;
@@ -185,6 +190,15 @@ export function AdminAlertBell() {
       <div className="mb-2 flex items-center gap-2 font-medium">
         <BellRing className="h-4 w-4" aria-hidden />
         {headline}
+        {!soundReady ? (
+          <button
+            type="button"
+            onClick={unlockAudio}
+            className="ml-auto rounded bg-amber-200/70 px-2 py-0.5 text-xs font-medium"
+          >
+            Enable alert sound
+          </button>
+        ) : null}
       </div>
       <ul className="space-y-1">
         {items.slice(0, 5).map((item) => (

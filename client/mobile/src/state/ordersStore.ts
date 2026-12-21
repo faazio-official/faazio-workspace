@@ -87,6 +87,8 @@ interface OrdersState {
   recordServerOrder: (row: OrderRow) => void;
   /** Merge the durable history (server is authoritative for status). */
   hydrateServerOrders: (orders: PlacedOrder[]) => void;
+  /** Reflect a server-confirmed cancellation in both local and durable slices. */
+  markOrderCancelled: (orderId: string) => void;
   /** Refetch the caller's durable order history from the gateway. */
   refresh: () => Promise<void>;
   /** Drop per-user history on sign-out. */
@@ -119,6 +121,14 @@ export const useOrdersStore = create<OrdersState>()((set, get) => ({
   },
 
   hydrateServerOrders: (orders) => set({ serverOrders: orders, ordersHydrated: true }),
+
+  markOrderCancelled: (orderId) =>
+    set((state) => ({
+      orders: state.orders.map((o) => (o.orderId === orderId ? { ...o, status: 'Cancelled' } : o)),
+      serverOrders: state.serverOrders.map((o) =>
+        o.orderId === orderId ? { ...o, status: 'Cancelled' } : o,
+      ),
+    })),
 
   refresh: async () => {
     if (!gateway.remoteEnabled) {

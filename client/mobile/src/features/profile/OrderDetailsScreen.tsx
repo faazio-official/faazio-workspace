@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { neutral } from '@/theme/brandTokens';
 import { semanticTint } from '@/theme/brandTokens';
-import { Linking, StyleSheet, View, ScrollView, TouchableOpacity } from 'react-native';
+import { Linking, Modal, StyleSheet, View, ScrollView, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ChevronLeft,
@@ -108,6 +108,10 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
   const accountPhone = useAuthStore((s) => s.user?.phone);
   const placedOrder = useOrdersStore((s) => s.getOrderById(route.params.orderId));
+  const markOrderCancelled = useOrdersStore((s) => s.markOrderCancelled);
+  const [cancelSheetVisible, setCancelSheetVisible] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   // Prescription orders poll the durable Rx for the seller quote + READY reveal (remote mode only).
   const rxEnabled = Boolean(
     placedOrder?.kind === 'prescription' && gateway.remoteEnabled,
@@ -204,13 +208,24 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
       `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Help with order ${supportOrderId}`)}`,
     );
   }, [supportOrderId]);
-  const handleRequestCancellation = useCallback(() => {
-    void Linking.openURL(
-      `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Cancel order ${supportOrderId}`)}&body=${encodeURIComponent(
-        'Please cancel this order if it has not been packed yet.',
-      )}`,
-    );
-  }, [supportOrderId]);
+  const handleConfirmCancel = useCallback(async () => {
+    if (!order) return;
+    setCancelling(true);
+    setCancelError('');
+    try {
+      await gateway.cancelOrder(order.id, 'customer_cancelled');
+      markOrderCancelled(order.id);
+      setCancelSheetVisible(false);
+    } catch (err) {
+      setCancelError(
+        err instanceof Error
+          ? err.message
+          : 'Could not cancel this order. It may already be packed.',
+      );
+    } finally {
+      setCancelling(false);
+    }
+  }, [order, markOrderCancelled]);
 
   if (!order) {
     return (
@@ -564,14 +579,21 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           </TouchableOpacity>
           {order.status === 'Processing' && placedOrder?.kind !== 'prescription' ? (
             <TouchableOpacity
-              onPress={handleRequestCancellation}
+              onPress={() => {
+                setCancelError('');
+                setCancelSheetVisible(true);
+              }}
               style={styles.helpSecondaryBtn}
               activeOpacity={0.85}
               accessibilityRole="button"
-              accessibilityLabel="Request cancellation of this order"
+              accessibilityLabel="Cancel this order"
             >
-              <AppText style={styles.helpSecondaryText}>Request cancellation</AppText>
+              <AppText style={styles.helpSecondaryText}>Cancel order</AppText>
             </TouchableOpacity>
+          ) : order.status !== 'Delivered' && order.status !== 'Cancelled' ? (
+            <AppText style={styles.cancelLockedText}>
+              This order can no longer be cancelled — the seller has already packed or shipped it.
+            </AppText>
           ) : null}
         </View>
 
@@ -590,6 +612,48 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           onPaid={() => rxPayment.refresh()}
         />
       ) : null}
+
+      <Modal
+        visible={cancelSheetVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!cancelling) setCancelSheetVisible(false);
+        }}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={styles.sheet}>
+            <AppText style={styles.sheetTitle}>Cancel this order?</AppText>
+            <AppText style={styles.sheetBody}>
+              The seller has not packed it yet. Any UPI payment is refunded to your original payment
+              method.
+            </AppText>
+            {cancelError ? <AppText style={styles.sheetError}>{cancelError}</AppText> : null}
+            <TouchableOpacity
+              style={styles.sheetConfirm}
+              disabled={cancelling}
+              activeOpacity={0.85}
+              onPress={() => void handleConfirmCancel()}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm cancelling the order"
+            >
+              <AppText style={styles.sheetConfirmText}>
+                {cancelling ? 'Cancelling…' : 'Yes, cancel order'}
+              </AppText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.sheetKeep}
+              disabled={cancelling}
+              activeOpacity={0.85}
+              onPress={() => setCancelSheetVisible(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Keep the order"
+            >
+              <AppText style={styles.sheetKeepText}>Keep order</AppText>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -632,6 +696,43 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: neutral.ink,
   },
+  cancelLockedText: {
+    fontSize: ms(12),
+    color: neutral.inkMuted,
+    marginTop: vs(8),
+    lineHeight: ms(17),
+  },
+  sheetBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  sheet: {
+    backgroundColor: neutral.card,
+    borderTopLeftRadius: ms(18),
+    borderTopRightRadius: ms(18),
+    paddingHorizontal: hs(20),
+    paddingTop: vs(20),
+    paddingBottom: vs(28),
+  },
+  sheetTitle: { fontSize: ms(17), fontWeight: '700', color: neutral.ink },
+  sheetBody: {
+    fontSize: ms(13),
+    color: neutral.inkMuted,
+    lineHeight: ms(19),
+    marginTop: vs(8),
+    marginBottom: vs(16),
+  },
+  sheetError: { fontSize: ms(12), color: semantic.danger, marginBottom: vs(10) },
+  sheetConfirm: {
+    backgroundColor: semantic.danger,
+    borderRadius: ms(12),
+    paddingVertical: vs(12),
+    alignItems: 'center',
+  },
+  sheetConfirmText: { fontSize: ms(14), fontWeight: '700', color: '#FFFFFF' },
+  sheetKeep: { paddingVertical: vs(12), alignItems: 'center', marginTop: vs(4) },
+  sheetKeepText: { fontSize: ms(14), fontWeight: '600', color: neutral.ink },
 
   statusCard: {
     flexDirection: 'row',

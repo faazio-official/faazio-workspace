@@ -48,6 +48,8 @@ type Handler struct {
 	// readyRetry re-runs checkout's order-ready dispatch for a PACKED order the retry sweeper
 	// picked back up (0255). nil disables the sweeper (the STALE_NO_RIDER bell still fires).
 	readyRetry contracts.DeliveryReadyRetry
+	// autoCancel is checkout's seller-ignore watchdog, run on the 30 s retry ticker.
+	autoCancel func(context.Context) error
 	// mapsUsage records the zero-cost seller_eta usage events through the shared Maps tracker.
 	// nil disables the beacon (the ETA read still works).
 	mapsUsage *mapsbilling.Tracker
@@ -67,6 +69,12 @@ func (h *Handler) WithDropPhotoSigner(signer *r2.Signer) *Handler {
 // re-run a failed dispatch for a PACKED order (0255). nil disables the sweeper.
 func (h *Handler) WithAutoDispatchRetrier(retrier contracts.DeliveryReadyRetry) *Handler {
 	h.readyRetry = retrier
+	return h
+}
+
+// WithAutoCancel attaches checkout's seller-ignore watchdog so it runs on the 30 s retry ticker.
+func (h *Handler) WithAutoCancel(fn func(context.Context) error) *Handler {
+	h.autoCancel = fn
 	return h
 }
 
@@ -2166,6 +2174,11 @@ func (h *Handler) RunExpiry(ctx context.Context) {
 				slog.Warn("delivery: awaiting-dispatch retry failed", "err", err)
 			} else if retried > 0 {
 				slog.Info("delivery: awaiting orders re-dispatched", "count", retried)
+			}
+			if h.autoCancel != nil {
+				if err := h.autoCancel(ctx); err != nil {
+					slog.Warn("delivery: seller-ignore auto-cancel failed", "err", err)
+				}
 			}
 		}
 	}

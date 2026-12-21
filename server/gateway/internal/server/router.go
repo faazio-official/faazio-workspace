@@ -147,6 +147,10 @@ func NewRouter(d Deps) http.Handler {
 	// there is no mock/synthetic paid order. Razorpay Route/settlement was removed (0077); payouts
 	// are a recorded manual "Mark as Paid" ledger.
 	razorpayPay := razorpaypay.New(d.Config.RazorpayKeyID, d.Config.RazorpayKeySecret, d.Config.RazorpayWebhookSecret)
+	var razorpayRefunder razorpaypay.Refunder
+	if rf, ok := razorpayPay.(razorpaypay.Refunder); ok {
+		razorpayRefunder = rf
+	}
 
 	// Partner control plane (0015). adminsRepo also implements contracts.AuditWriter so every
 	// partner mutation is recorded.
@@ -302,13 +306,18 @@ func NewRouter(d Deps) http.Handler {
 	checkoutHandler := checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).
 		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithDeliveryCanceller(deliveryHandler).
-		WithSellerDeletionDrainer(sellersRepo).WithDispatchAlerts(alertsRepo)
+		WithSellerDeletionDrainer(sellersRepo).WithDispatchAlerts(alertsRepo).
+		WithRefunder(razorpayRefunder).
+		WithAutoCancelAfter(time.Duration(d.Config.SellerAcceptAutoCancelMinutes) * time.Minute)
 	// 0255: the delivery retry sweeper re-runs the order-ready auto-dispatch through this
 	// handler, wired before the sweeper starts so the worker never reads a nil retrier.
 	deliveryHandler.WithAutoDispatchRetrier(checkoutHandler)
+	// Seller-ignore watchdog runs on the delivery 30 s retry ticker (same pass as retries).
+	deliveryHandler.WithAutoCancel(checkoutHandler.AutoCancelStaleSellerOrders)
 	checkoutHandler.Register(r)
 	if d.WorkersCtx != nil && d.Pool != nil {
 		go deliveryHandler.RunExpiry(d.WorkersCtx)
+		go checkout.NewRefundWorker(checkoutRepo, razorpayRefunder, 15*time.Second, slog.Default()).Run(d.WorkersCtx)
 	}
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)

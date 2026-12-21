@@ -13,6 +13,7 @@ import { useConnectivityStore } from "@/lib/connectivityStore";
 import { activeAccountSlot } from "@/lib/portal/accountSlots";
 import { noteServerSlotCleared, onAccountScopedCacheReset } from "@/lib/portal/slotEvents";
 import { ApiError } from "./http";
+import { clearSessionExpired, markSessionExpired } from "./sessionExpired";
 
 /** Poll cadence while a read is still moving. */
 const LIVE_INTERVAL_MS = 8_000;
@@ -166,6 +167,7 @@ export function useLiveJson<T>(
     dedupingInterval: 2_000,
     keepPreviousData: true,
     onSuccess: (_next, url) => {
+      clearSessionExpired();
       const etag = url ? (held.get(heldKey(url))?.etag ?? "") : "";
       if (etag !== lastEtag.current) {
         // Data moved (or this is the first body): stay on the fast cadence.
@@ -178,6 +180,7 @@ export function useLiveJson<T>(
       if (unchanged.current >= IDLE_AFTER && cadence !== idleIntervalMs) setCadence(idleIntervalMs);
     },
     onError: (err) => {
+      if (err instanceof ApiError && err.status === 401) markSessionExpired();
       if (isTerminal(err)) setTerminal(true);
     },
     onErrorRetry: (err, _url, _config, revalidate, { retryCount }) => {

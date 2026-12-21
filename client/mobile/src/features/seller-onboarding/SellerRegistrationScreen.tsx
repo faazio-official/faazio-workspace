@@ -1504,17 +1504,24 @@ export function SellerRegistrationScreen({ navigation }: Props) {
             <TouchableOpacity
               style={styles.portalEditBtn}
               activeOpacity={0.9}
+              onPress={() => scrollRef.current?.scrollToEnd({ animated: true })}
+              accessibilityRole="button"
+              accessibilityLabel="Edit the fields below and resubmit this application"
+            >
+              <AppText style={styles.portalEditText}>Edit and resubmit in this app</AppText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.portalEditLink}
+              activeOpacity={0.8}
               onPress={handleOpenPortalEditor}
               accessibilityRole="button"
               accessibilityLabel="Fix these details in the seller portal"
             >
-              <AppText style={styles.portalEditText}>Fix in the seller portal</AppText>
-              <ExternalLink size={ms(15)} color={semantic.danger} strokeWidth={2.4} />
+              <AppText style={styles.portalEditNote}>
+                Already have a seller portal login? Fix these details in the portal
+              </AppText>
+              <ExternalLink size={ms(13)} color={neutral.inkMuted} strokeWidth={2.2} />
             </TouchableOpacity>
-            <AppText style={styles.portalEditNote}>
-              Needs your seller portal login (issued when a shop is approved). No login yet? Fix
-              the fields below and submit again from this app.
-            </AppText>
           </View>
         ) : applicationStatus === 'SUSPENDED' ? (
           <View style={styles.statusNoticeCard}>
@@ -2909,6 +2916,13 @@ const styles = StyleSheet.create({
     backgroundColor: neutral.card,
   },
   portalEditText: { fontSize: ms(13), fontWeight: '800', color: semantic.danger },
+  portalEditLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: hs(4),
+    marginTop: vs(8),
+  },
   portalEditNote: {
     fontSize: ms(11),
     color: neutral.inkSubtle,

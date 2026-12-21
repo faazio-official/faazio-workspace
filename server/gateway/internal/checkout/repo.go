@@ -1166,7 +1166,7 @@ func (r *Repo) SellerOrderByID(ctx context.Context, orderID string, scope Seller
 	if err := r.pool.QueryRow(ctx, `
 		select coalesce(sum(amount_paisa), 0)
 		  from checkout.payments
-		 where order_id = $1 and status = 'REFUNDED'`, orderID).Scan(&withItems[0].RefundedPaisa); err != nil {
+		 where order_id = $1 and status in ('REFUND_PENDING', 'REFUNDED')`, orderID).Scan(&withItems[0].RefundedPaisa); err != nil {
 		return Order{}, false, err
 	}
 	return withItems[0], true, nil
@@ -1225,13 +1225,10 @@ func (r *Repo) RejectSellerOrder(ctx context.Context, orderID string, scope Sell
 	if tag.RowsAffected() == 0 {
 		return 0, false, nil
 	}
-	if err := tx.QueryRow(ctx, `
-		with updated as (
-		  update checkout.payments set status = 'REFUNDED'
-		   where order_id = $1 and status = 'PAID'
-		   returning amount_paisa
-		)
-		select coalesce(sum(amount_paisa), 0) from updated`, orderID).Scan(&refunded); err != nil {
+	// Queue the real Razorpay refund (or none for COD/unpaid) inside this transaction; the
+	// payment row only moves to REFUND_PENDING until Razorpay confirms the refund.
+	refunded, err = enqueueOrderRefundsTx(ctx, tx, orderID, reason)
+	if err != nil {
 		return 0, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {

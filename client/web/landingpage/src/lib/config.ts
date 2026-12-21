@@ -32,8 +32,16 @@ export function gatewayUrl(): string {
     const server = origin(process.env["GATEWAY_URL"]);
     if (server) return server;
   }
-  const build = origin((import.meta.env as Record<string, string | undefined>)["VITE_GATEWAY_URL"]);
-  return build || DEFAULT_GATEWAY_URL;
+  const env = import.meta.env as Record<string, string | boolean | undefined>;
+  const rawBuild = env["VITE_GATEWAY_URL"];
+  const build = origin(typeof rawBuild === "string" ? rawBuild : undefined);
+  if (build) return build;
+  // Only a production build may fall back to the live gateway; a dev/test build that forgets the
+  // env must fail loudly instead of silently submitting seller applications to production.
+  if (env["PROD"] === true || env["MODE"] === "production") return DEFAULT_GATEWAY_URL;
+  throw new Error(
+    "VITE_GATEWAY_URL is not set: non-production landing builds must not fall back to production (set it in .env.local)",
+  );
 }
 
 /**

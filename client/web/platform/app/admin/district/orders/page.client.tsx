@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime, formatINR, formatNumber, formatPercent } from "@/lib/format";
 import { useDistrictAdminOrders } from "@/lib/api/hooks";
+import { escalateDistrictOrder } from "@/lib/api";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 
 
@@ -25,6 +26,19 @@ function StateOrders() {
   // caller's district claim, so there is no client-side stateCode filter (or hardcoded fallback).
   const { data: orders, loading, error } = useDistrictAdminOrders();
   const [tick, setTick] = useState(0);
+  const [escalatingId, setEscalatingId] = useState<string | null>(null);
+
+  async function escalate(orderId: string) {
+    setEscalatingId(orderId);
+    try {
+      await escalateDistrictOrder(orderId);
+      toast.success("Escalation raised with Super Admin");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not escalate this order");
+    } finally {
+      setEscalatingId(null);
+    }
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => setTick((t) => t + 1), 30_000);
@@ -107,9 +121,10 @@ function StateOrders() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => toast.success(`Escalation raised with ${order.sellerId}`)}
+                        disabled={escalatingId === order.orderId}
+                        onClick={() => void escalate(order.orderId)}
                       >
-                        Escalate
+                        {escalatingId === order.orderId ? "Escalating…" : "Escalate"}
                       </Button>
                     </TableCell>
                   </TableRow>

@@ -67,6 +67,11 @@ type Handler struct {
 	sellerPurge contracts.SellerDeletionDrainer
 	// dispatchAlerts raises/resolves STALE_AUTO_DISPATCH when background auto-dispatch fails.
 	dispatchAlerts AutoDispatchAlertWriter
+	// refunder calls Razorpay's refund API for the durable refund outbox. nil leaves refunds
+	// pending (never marks money refunded without the real call).
+	refunder razorpaypay.Refunder
+	// autoCancelAfter cancels seller-ignored NEW orders older than this (0 disables).
+	autoCancelAfter time.Duration
 }
 
 // WithDispatchAlerts wires the durable STALE_AUTO_DISPATCH alert writer. nil disables it.
@@ -203,6 +208,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/orders/tracking/{orderID}", h.trackOrder)
 		g.Get("/orders/{orderID}", h.getOrder)
 		g.Get("/orders/{orderID}/invoice", h.getInvoice)
+		g.Post("/orders/{orderID}/cancel", h.cancelOrder)
 		g.Post("/orders/{orderID}/payments", h.payOrder)
 		g.Get("/orders/{orderID}/payment-status", h.paymentStatus)
 		g.Post("/prescriptions/{id}/checkout", h.checkoutPrescription)
@@ -251,6 +257,8 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(g chi.Router) {
 		g.Use(auth.RequireRole(auth.RoleDistrictAdmin))
 		g.Get("/admin/district/orders", h.districtAdminOrders)
+		g.Post("/admin/district/orders/{orderID}/escalate", h.escalateDistrictOrder)
+		g.Post("/admin/district/pricing-audit/contact", h.contactPricingSeller)
 	})
 	// Public (no auth): Razorpay signs the body with X-Razorpay-Signature (HMAC), not a session.
 	r.Post("/webhooks/razorpay/payments", h.razorpayPaymentWebhook)
@@ -1018,10 +1026,38 @@ func (h *Handler) razorpayPaymentWebhook(w http.ResponseWriter, r *http.Request)
 					Status  string `json:"status"`
 				} `json:"entity"`
 			} `json:"payment"`
+			Refund struct {
+				Entity struct {
+					ID        string `json:"id"`
+					PaymentID string `json:"payment_id"`
+					Status    string `json:"status"`
+				} `json:"entity"`
+			} `json:"refund"`
 		} `json:"payload"`
 	}
 	if err := json.Unmarshal(body, &evt); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid payload")
+		return
+	}
+	if evt.Event == "refund.processed" || evt.Event == "refund.failed" {
+		rf := evt.Payload.Refund.Entity
+		if rf.ID == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "missing razorpay refund id")
+			return
+		}
+		userID, matched, err := h.repo.ReconcileRefundWebhook(r.Context(), rf.ID, rf.PaymentID, evt.Event)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "refund_failed", "could not reconcile refund")
+			return
+		}
+		if !matched {
+			httpx.JSON(w, http.StatusOK, map[string]string{"status": "ignored"})
+			return
+		}
+		if userID != "" && h.cache != nil {
+			h.cache.Del(r.Context(), cache.Orders(userID))
+		}
+		httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
 	entity := evt.Payload.Payment.Entity
@@ -1691,6 +1727,7 @@ func (h *Handler) rejectSellerOrder(w http.ResponseWriter, r *http.Request) {
 	h.purgeOrderBoards(r.Context(), updated.UserID)
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_REJECTED", orderID)
+	h.triggerRefunds(r.Context())
 	h.notifyStatus(r, updated, "REJECTED")
 	// A rejected order can already hold a dispatched rider job: close it (0194).
 	if err := h.closeDelivery(r.Context(), orderID, reason); err != nil {
@@ -1715,6 +1752,7 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	orderID := chi.URLParam(r, "orderID")
 	var body struct {
 		Status string `json:"status"`
+		Note   string `json:"note"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
@@ -1724,6 +1762,25 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	if !allowedOrderStatus(status) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid order status")
 		return
+	}
+	// Delivered COD guard: cash on delivery has no Razorpay rail to reconcile against, so an
+	// override to Delivered must carry the cash-collection reference note and posts an immutable
+	// COD_REVERSAL adjustment instead of erasing the original payment row.
+	codDelivered := false
+	if status == "DELIVERED" {
+		method, found, err := h.repo.OrderPaymentMethodByID(r.Context(), orderID)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
+			return
+		}
+		if found && strings.EqualFold(method, "COD") {
+			if strings.TrimSpace(body.Note) == "" {
+				httpx.Fail(w, http.StatusBadRequest, "note_required",
+					"marking a COD order delivered requires a cash-collection reference note")
+				return
+			}
+			codDelivered = true
+		}
 	}
 	// Payment gate (0078): a superadmin/operator can force a PACKED status, but never for an order
 	// whose UPI payment has not been confirmed — a rider must not be handed an unpaid order.
@@ -1802,6 +1859,16 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if status == "PACKED" {
 		h.autoDispatch(r.Context(), orderID)
+	}
+	if codDelivered {
+		actorID := auth.UserID(r.Context())
+		role := auth.Role(r.Context())
+		if _, err := h.repo.ReverseCODPayment(r.Context(), orderID, actorID, role, strings.TrimSpace(body.Note)); err != nil {
+			h.log(r, "ORDER_COD_REVERSAL_FAILED", orderID)
+			httpx.Fail(w, http.StatusInternalServerError, "cod_reversal_failed",
+				"the order was marked delivered but the COD ledger reversal could not be recorded; retry this action")
+			return
+		}
 	}
 	h.drainSellerDeletions(r.Context(), status)
 	httpx.JSON(w, http.StatusOK, order)

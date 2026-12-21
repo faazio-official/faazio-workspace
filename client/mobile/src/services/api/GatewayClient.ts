@@ -1954,6 +1954,17 @@ export class GatewayClient {
     );
   }
 
+  /** Cancel an owned NEW/ACCEPTED order (POST /orders/{id}/cancel). Server enforces the window. */
+  async cancelOrder(orderId: string, reason?: string): Promise<OrderRow> {
+    return this.serverOnly(
+      () => this.http<OrderRow>(`/orders/${encodeURIComponent(orderId)}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(reason ? { reason } : {}),
+      }),
+    );
+  }
+
   /**
    * Lightweight status poll for one of the caller's own orders (GET /orders/tracking/{id}) — no line
    * items/PII. Used to watch a delivery without refetching the full orders list. Strict, so a status

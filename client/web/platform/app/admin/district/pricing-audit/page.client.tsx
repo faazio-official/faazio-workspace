@@ -1,3 +1,4 @@
+import { useState } from "react";
 "use client";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
@@ -19,6 +20,7 @@ import { usePortalLoading, useProducts } from "@/lib/api/hooks";
 import { useSession } from "@/lib/hooks/useSession";
 import { ProductThumb } from "@/components/patterns/ProductThumb";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
+import { contactPricingSeller } from "@/lib/api";
 
 
 function PricingAudit() {
@@ -26,6 +28,19 @@ function PricingAudit() {
   const stateCode = session?.stateCode ?? "MH";
   const loading = usePortalLoading();
   const products = useProducts({ stateCode });
+  const [contactingId, setContactingId] = useState<string | null>(null);
+
+  async function contactSeller(productId: string) {
+    setContactingId(productId);
+    try {
+      await contactPricingSeller(productId);
+      toast.success("Pricing notice sent to the seller");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not send the pricing notice");
+    } finally {
+      setContactingId(null);
+    }
+  }
 
   const medianByCategory = new Map<string, number>();
   for (const category of new Set(products.map((p) => p.category))) {
@@ -110,9 +125,10 @@ function PricingAudit() {
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => toast.success(`Notice sent to ${product.sellerId}`)}
+                      disabled={contactingId === product.productId}
+                      onClick={() => void contactSeller(product.productId)}
                     >
-                      Contact seller
+                      {contactingId === product.productId ? "Sending…" : "Contact seller"}
                     </Button>
                   </TableCell>
                 </TableRow>

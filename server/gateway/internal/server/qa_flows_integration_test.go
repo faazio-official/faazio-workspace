@@ -122,15 +122,30 @@ func TestSellerRejectRefundsPaidOrder(t *testing.T) {
 	if reason != "out_of_stock" {
 		t.Errorf("rejection_reason = %q, want out_of_stock", reason)
 	}
-	var refunded, stillPaid int
-	if err := pool.QueryRow(ctx, `select count(*) filter (where status='REFUNDED'), count(*) filter (where status='PAID') from checkout.payments where order_id=$1`, orderID).Scan(&refunded, &stillPaid); err != nil {
+	// The reject queues a durable Razorpay refund: the payment moves to REFUND_PENDING (never
+	// straight to REFUNDED, which would claim money moved before Razorpay confirmed it).
+	var pending, refunded, stillPaid, outbox int
+	if err := pool.QueryRow(ctx, `select
+		count(*) filter (where status='REFUND_PENDING'),
+		count(*) filter (where status='REFUNDED'),
+		count(*) filter (where status='PAID')
+		from checkout.payments where order_id=$1`, orderID).Scan(&pending, &refunded, &stillPaid); err != nil {
 		t.Fatalf("read payments: %v", err)
 	}
-	if refunded < 1 {
-		t.Errorf("no REFUNDED payment row for rejected order %s", orderID)
+	if pending < 1 {
+		t.Errorf("no REFUND_PENDING payment row for rejected order %s (refunded=%d paid=%d)", orderID, refunded, stillPaid)
+	}
+	if refunded != 0 {
+		t.Errorf("%d payment rows flipped to REFUNDED before Razorpay confirmed the refund", refunded)
 	}
 	if stillPaid != 0 {
-		t.Errorf("%d payment rows still PAID after refund", stillPaid)
+		t.Errorf("%d payment rows still PAID after reject", stillPaid)
+	}
+	if err := pool.QueryRow(ctx, `select count(*) from checkout.payment_refunds where order_id=$1 and status='REFUND_PENDING'`, orderID).Scan(&outbox); err != nil {
+		t.Fatalf("read refund outbox: %v", err)
+	}
+	if outbox != 1 {
+		t.Errorf("refund outbox rows = %d, want 1", outbox)
 	}
 }
 

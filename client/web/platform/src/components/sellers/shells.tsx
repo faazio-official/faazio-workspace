@@ -5,7 +5,7 @@
 // these — the seller shell owns the frame + nav, pages are just content.
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Bell,
   ChevronRight,
@@ -28,6 +28,8 @@ import { useSession } from "@/lib/hooks/useSession";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { SellerPushBridge } from "@/components/layout/SellerPushBridge";
 import { AlertPermissionBanner } from "@/components/notifications/AlertPermissionBanner";
+import { useSessionExpired } from "@/lib/api/sessionExpired";
+import { enableOrderAlerts, soundOptIn, soundReady } from "@/lib/notifications/newOrderAlarm";
 import { AlertStatusDot } from "@/components/notifications/AlertStatusDot";
 import { NotificationPushBridge } from "@/components/notifications/NotificationPushBridge";
 import { SellerDesktopShell } from "@/components/sellers/desktop-shell";
@@ -418,6 +420,66 @@ function SellerStoresRetryNotice() {
  * The seller console chrome: RoleGate + push bridge + Figtree + desktop sidebar (≥ md) + a mobile
  * frame with a floating tab bar. Replaces the old width-1440 SellerShell for every /seller route.
  */
+/** Persistent, non-dismissible warning that live polling got a 401: the seller must sign in again. */
+function SellerSessionExpiredBanner() {
+  const expired = useSessionExpired();
+  if (!expired) return null;
+  return (
+    <div
+      role="alert"
+      className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
+    >
+      <span>Your seller session has expired — new orders are not live until you sign in again.</span>
+      <a
+        href="/login"
+        className="shrink-0 rounded-md bg-destructive px-2.5 py-1 text-[12px] font-semibold text-white"
+      >
+        Sign in again
+      </a>
+    </div>
+  );
+}
+
+/** Opt-in banner: browsers block sound until a gesture, so the console asks before claiming a ring. */
+function SellerSoundBanner() {
+  const [enabled, setEnabled] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (soundOptIn() && soundReady()) setEnabled(true);
+  }, []);
+  if (enabled || dismissed) return null;
+  return (
+    <div
+      role="status"
+      className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-info/30 bg-info/10 px-3 py-2 text-[12px] text-info"
+    >
+      <span>New orders will not ring or notify you on this device until you enable order alerts.</span>
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            void enableOrderAlerts().then(() => {
+              if (soundReady()) setEnabled(true);
+            });
+          }}
+          className="rounded-md bg-info px-2.5 py-1 text-[12px] font-semibold text-white"
+        >
+          Enable
+        </button>
+        <button
+          type="button"
+          aria-label="Dismiss order sound alert banner"
+          onClick={() => setDismissed(true)}
+          className="px-1 text-info/80"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function SellerAppShell({ children }: { children: ReactNode }) {
   const session = useSession();
   const router = useRouter();

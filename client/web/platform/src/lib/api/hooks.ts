@@ -7,6 +7,7 @@ import { useLiveJson, type LiveRead } from "./live";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePortalStore } from "@/lib/api/store";
 import { isNativeApp } from "@/lib/appContext";
+import { playNewOrderChime, showNewOrderNotification } from "@/lib/notifications/newOrderAlarm";
 import { remote } from "@/lib/api/http";
 import { remoteConfigured } from "@/lib/config";
 import * as api from "@/lib/api";
