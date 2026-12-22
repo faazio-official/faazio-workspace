@@ -32,6 +32,13 @@ This writes a `## graphify` section to the local `CLAUDE.md` that instructs Clau
 graphify claude uninstall  # remove the section
 ```
 
+For an AGENTS.md-based project (cross-tool agents), the same install writes the section to `AGENTS.md`:
+
+```bash
+graphify agents install    # writes ## graphify to AGENTS.md
+graphify agents uninstall  # remove the section
+```
+
 ## Source-read freshness
 
 The source-read guard treats a file newer than `graph.json` as potentially stale,

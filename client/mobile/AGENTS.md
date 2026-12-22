@@ -1,77 +1,52 @@
 # AGENTS.md — Faazio Mobile App
 
-## Read first
+Scope: `client/mobile/` (bare RN 0.86 SuperApp; Android flavors `customer` / `delivery` /
+`seller`, iOS customer only). Root `AGENTS.md` applies in full; this file adds only what is
+specific to the React Native app. Read `docs/UI_DESIGN_SYSTEM.md` before UI work.
 
-**`docs/UI_DESIGN_SYSTEM.md`** (repo root) is the authority for all UI work
-here, and root `AGENTS.md` carries the hard rules (imports, state, navigation,
-boundaries, CI-only builds). This file only adds what is specific to the React
-Native app.
+## Styling and tokens
 
-## Styling
+- **`StyleSheet.create` only.** No Tailwind, no `className`, no new styling library.
+- Token home is `src/theme/`: `brandTokens.ts` (per-`AppBrand` colours and gradients),
+  `spacing.ts` (`SPACE.SECTION` / `BLOCK` / `ITEM` / `LIST_BOTTOM`), `fonts.ts` (Roboto on
+  Android, `System` on iOS, plus bundled Tamil Hind Madurai via `tamilFont.ts`),
+  `sectorVisuals.ts` (`SECTOR_VISUALS`). The brand colour definition (Faazio Blue) lives once in
+  `docs/UI_DESIGN_SYSTEM.md` §5 — reference it, never restate the hex.
+- **`SPACE` owns section rhythm.** One owner per boundary: a section header owns its top gap
+  (`SPACE.SECTION`); its parent adds no `paddingTop`/`marginTop` for the same boundary.
+- Never pass `fontWeight` alongside the bundled Tamil family — the file encodes weight and Android
+  would synthesise a second face.
+- No new hardcoded hex literal where a token exists; move touched colours onto `brandTokens` or a
+  shared token.
 
-- **`StyleSheet.create` only.** There is no Tailwind and no `className` in this
-  app. Do not introduce a styling library.
-- Tokens live in `src/theme/`:
-  - `brandTokens.ts` — per-`AppBrand` colour (accent, card, button, gradient,
-    header, price, pill): the code token home. The **brand colour definition**
-    itself (Faazio Blue) lives once in `docs/UI_DESIGN_SYSTEM.md` §5.
-  - `spacing.ts` — `SPACE.SECTION` / `BLOCK` / `ITEM` / `LIST_BOTTOM`, the
-    canonical vertical rhythm.
-  - `fonts.ts` — platform fonts for Latin copy (Roboto on Android, `System` on
-    iOS) plus the **bundled Tamil face** (Hind Madurai, SIL OFL 1.1) resolved
-    by `tamilFont.ts`. No custom font module and no async font-load gate — the
-    TTFs are embedded natively (`android/app/src/main/assets/fonts/`,
-    `ios/Faazio/Fonts/` + `UIAppFonts`). Never pass `fontWeight` alongside the
-    bundled Tamil family: the file already encodes the weight and Android would
-    synthesise a second face (`resolveTextStyle` forces `fontWeight: undefined`).
-  - `sectorVisuals.ts` — `SECTOR_VISUALS` for sector icon, fill and tint.
-- **`SPACE` owns section rhythm.** A boundary has exactly one owner of its gap:
-  a section header owns its top gap (`SPACE.SECTION`); its parent must not also
-  add `paddingTop`/`marginTop` for the same boundary.
-- Do not add a new hardcoded hex literal where a token exists. When you touch a
-  screen, move its colours onto `brandTokens` or a shared token rather than
-  adding another literal.
+## Theme — fixed light palette (no dark mode)
 
-## Icons and emoji
+The customer app has **no dark mode and no appearance preference**. `src/hooks/useThemeMode.ts`
+returns the fixed `lightPalette` from `src/theme/theme.ts` (and the dark status-bar style
+`'dark-content'`). Do not add theme state, a theme store or scheme conditionals; paint from
+`useThemeMode().palette` or the token files.
 
-- Icons come from `lucide-react-native`, one size and one stroke.
-- **Emoji are not icons.** `src/components/EnterpriseIcon.tsx` maps emoji keys to
-  lucide icons — that mapping layer is the correct pattern. Do not add new emoji
-  to UI copy, labels, pills or status.
+## Icons and layout
 
-## Layout
-
-- Full-viewport, non-scrollable (`h-[100dvh]` equivalent), no faux device
-  borders or notches.
-- Always render `<FaazioLogo />`, never raw text placeholders.
-- Cross-sub-app access only via Home, enforced by `check:boundaries`.
+- Icons come from `lucide-react-native`, one size and one stroke. **Emoji are not icons** —
+  `src/components/EnterpriseIcon.tsx` maps emoji keys to lucide icons; no new emoji in UI copy.
+- Full-viewport, non-scrollable, no faux device borders or notches. Always render `<FaazioLogo />`,
+  never a raw text placeholder. Cross-sub-app access only via Home (`check:boundaries`).
 
 ## Known debt — do not big-bang it
 
-The app still carries roughly 2,300 hardcoded hex literals across ~188 files,
-and per-feature theme files that overlap `src/theme`
-(`features/food/constants/theme.ts`,
-`features/ecommerce/components/vendor/theme.ts`,
-`features/pharma/blood-donor/tokens.ts`). Fix the screen you are already
-touching; do not run a repo-wide colour sweep unless explicitly asked.
+~2,300 hardcoded hex literals across ~188 files and per-feature theme files overlapping `src/theme`
+(`features/food/constants/theme.ts`, `features/ecommerce/components/vendor/theme.ts`,
+`features/pharma/blood-donor/tokens.ts`). Fix only the screen you are already touching; no
+repo-wide colour sweep unless explicitly asked.
 
-The customer app has a **theme mechanism** — `src/theme/theme.ts` (palette per
-scheme), `src/state/themeStore.ts` (persisted `light`/`dark`/`auto`, default
-`light`), `src/hooks/useThemeMode.ts` (resolves `auto`, syncs native chrome).
-Follow the web contract in `docs/UI_DESIGN_SYSTEM.md` §7: one token object per
-theme, resolved once, no per-component conditionals. Dark coverage is **partial**
-— convert the screen you touch; remaining gaps are in
-`docs/user-interaction-workflow/KNOWN_GAPS.md`.
-
-## Verify
+## Verify (from `client/mobile/`)
 
 ```bash
 npm run ts:check
 npm run check:boundaries
+npm test -- --ci
 ```
 
-`make verify-mobile` runs exactly these from the repo root. A shell-less harness (no shell or
-toolchain, see root `AGENTS.md` → "Verification runner" and "Shell-Less / Mobile Agent Protocol")
-does not run them here: it pushes a `feat/*` or `fix/*` branch (never `main`) and reads the
-`Verify` → `mobile app` job instead. Never run Gradle locally — builds are CI-only (see root
-`AGENTS.md`).
+`make verify-mobile` runs the first two; `make test-frontend` runs all three. Native builds are
+CI-only (`android-debug.yml`, `release-apk.yml`, `ios-release.yml`) — never run Gradle locally.

@@ -1,10 +1,8 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
-<!-- LOVABLE:END -->
+# AGENTS.md — vite-reference (NON-SHIPPING)
+
+**REFERENCE ONLY — non-shipping; do not edit as production code.** This directory is a Vite/
+TanStack diff-baseline snapshot kept for comparing portal behaviour. It is excluded from the build
+gate and is not a data source. Fix production issues in `client/web/platform/`, not here.
+
+*(The historic Lovable sync banner that previously lived here was removed in this trim: the
+directory is a non-shipping snapshot, so no sync workflow applies.)*

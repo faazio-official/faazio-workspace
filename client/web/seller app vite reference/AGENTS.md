@@ -1,14 +1,7 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
-<!-- LOVABLE:END -->
+# AGENTS.md — seller app vite reference (NON-SHIPPING)
 
-## Architecture
-- All mock data lives in `src/mocks/*` (one module per domain); screens read via `src/services/api.ts` and the in-memory store `src/store/app-store.ts` so a real DB can replace mocks without UI changes.
-- App is mobile-only: every screen renders inside `MobileFrame` (max 430px); Orders-mode screens use `OrdersShell`, Business Hub screens use `HubShell`.
+**REFERENCE ONLY — non-shipping; do not edit as production code.** This directory is a Lovable-era
+Vite prototype of the seller app (mock data in `src/mocks/*`, in-memory store in
+`src/store/app-store.ts`, mobile-only `MobileFrame`). It is not built, deployed or gated. Fix
+production seller flows in `client/web/platform/` (and the seller RN app in `client/mobile/`), not
+here.
