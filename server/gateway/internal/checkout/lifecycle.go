@@ -21,6 +21,8 @@ var orderLifecycle = map[string][]string{
 	"ACCEPTED":         {"PACKED", "Cancelled"},
 	"PACKED":           {"OUT_FOR_DELIVERY", "DELIVERED", "Cancelled"},
 	"OUT_FOR_DELIVERY": {"DELIVERED", "Cancelled"},
+	// Delivered → Cancelled is Super Admin only (setOrderStatus) and reverses COD via ledger.
+	"Delivered": {"Cancelled"},
 	// Legacy rows created before 0015 landed carry the original Processing label.
 	"Processing": {"ACCEPTED", "PACKED", "SHIPPED", "DELIVERED", "Cancelled"},
 	"Shipped":    {"DELIVERED", "Cancelled"},

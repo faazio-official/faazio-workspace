@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Modal, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -11,7 +11,7 @@ import type {
   DeliveryTabParamList,
 } from '@/features/delivery-partner/navigation';
 import { headlineRupees } from '@/features/delivery-partner/format';
-import type { PayoutSummary, RiderPayout } from '@/services/api/GatewayClient';
+import { gateway, type PayoutSummary, type RiderPayout } from '@/services/api/GatewayClient';
 import { useCockpitStore } from '@/state/deliveryCockpitStore';
 import { useCockpitData } from '../useCockpitData';
 import { CockpitScreen } from '../Shell';
@@ -75,6 +75,41 @@ export function PocketScreen(_props: Props) {
   const [selected, setSelected] = useState<string>(new Date().toDateString());
   const [expanded, setExpanded] = useState<string | null>(new Date().toDateString());
   const [modal, setModal] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [depAmount, setDepAmount] = useState('');
+  const [depUtr, setDepUtr] = useState('');
+  const [depError, setDepError] = useState<string | null>(null);
+  const [depBusy, setDepBusy] = useState(false);
+
+  const submitDeposit = async () => {
+    const amountRupees = Number(depAmount);
+    const utr = depUtr.trim();
+    if (!Number.isFinite(amountRupees) || amountRupees <= 0) {
+      setDepError('Enter the amount you deposited.');
+      return;
+    }
+    if (!utr) {
+      setDepError('Enter the UPI/UTR reference for the transfer.');
+      return;
+    }
+    setDepBusy(true);
+    setDepError(null);
+    try {
+      await gateway.submitCodDeposit({
+        amountPaisa: Math.round(amountRupees * 100),
+        method: 'UPI',
+        utrRef: utr,
+      });
+      setDepositOpen(false);
+      setDepAmount('');
+      setDepUtr('');
+      await refresh();
+    } catch (err) {
+      setDepError(err instanceof Error ? err.message : 'Could not submit the deposit.');
+    } finally {
+      setDepBusy(false);
+    }
+  };
 
   const week = useMemo(() => buildWeek(payouts), [payouts]);
   const weekTotal = useMemo(() => week.reduce((sum, d) => sum + d.totalPaisa, 0), [week]);
@@ -218,9 +253,15 @@ export function PocketScreen(_props: Props) {
             </View>
             <View style={styles.moneyBody}>
               <AppText style={styles.moneyLabel}>COD cash in hand</AppText>
-              <AppText style={styles.moneyHint}>Collect and hand back to the hub</AppText>
+              <AppText style={styles.moneyHint}>
+                {summary.codLimitPaisa != null
+                  ? `Limit ${headlineRupees(summary.codLimitPaisa)} · hand back to the hub`
+                  : 'Collect and hand back to the hub'}
+              </AppText>
             </View>
-            <AppText style={styles.moneyValue}>{headlineRupees(summary.codCollectedPaisa)}</AppText>
+            <AppText style={styles.moneyValue}>
+              {headlineRupees(summary.codHeldPaisa ?? summary.codCollectedPaisa)}
+            </AppText>
           </View>
           <View style={styles.moneyDivider} />
           <View style={styles.moneyRow}>
@@ -247,6 +288,17 @@ export function PocketScreen(_props: Props) {
           <Pressable style={styles.summaryBtn} onPress={() => setModal(true)} accessibilityRole="button">
             <Wallet size={ms(16)} color={COCKPIT.brand} strokeWidth={2.2} />
             <AppText style={styles.summaryBtnText}>Payout summary</AppText>
+          </Pressable>
+          <Pressable
+            style={styles.summaryBtn}
+            onPress={() => {
+              setDepError(null);
+              setDepositOpen(true);
+            }}
+            accessibilityRole="button"
+          >
+            <Banknote size={ms(16)} color={COCKPIT.brand} strokeWidth={2.2} />
+            <AppText style={styles.summaryBtnText}>Declare COD deposit</AppText>
           </Pressable>
         </View>
       </View>
@@ -281,6 +333,50 @@ export function PocketScreen(_props: Props) {
             </View>
             <Pressable style={styles.modalDone} onPress={() => setModal(false)} accessibilityRole="button">
               <AppText style={styles.modalDoneText}>Done</AppText>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={depositOpen} transparent animationType="fade" onRequestClose={() => setDepositOpen(false)}>
+        <View style={styles.modalScrim}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <AppText style={styles.modalTitle}>Declare COD deposit</AppText>
+              <Pressable onPress={() => setDepositOpen(false)} hitSlop={12} accessibilityLabel="Close">
+                <X size={ms(20)} color={COCKPIT.inkMuted} />
+              </Pressable>
+            </View>
+            <AppText style={styles.modalNoteText}>
+              Transfer the cash to the Faazio hub UPI or zone cash head, then record the amount and UTR.
+              An admin approves it before your limit is restored.
+            </AppText>
+            <TextInput
+              style={styles.depositInput}
+              placeholder="Amount (₹)"
+              placeholderTextColor={COCKPIT.inkSubtle}
+              keyboardType="numeric"
+              value={depAmount}
+              onChangeText={setDepAmount}
+              accessibilityLabel="Deposit amount in rupees"
+            />
+            <TextInput
+              style={styles.depositInput}
+              placeholder="UPI / UTR reference"
+              placeholderTextColor={COCKPIT.inkSubtle}
+              autoCapitalize="characters"
+              value={depUtr}
+              onChangeText={setDepUtr}
+              accessibilityLabel="UPI or UTR reference"
+            />
+            {depError ? <AppText style={styles.depositError}>{depError}</AppText> : null}
+            <Pressable
+              style={[styles.modalDone, depBusy ? styles.depositDisabled : null]}
+              onPress={() => void submitDeposit()}
+              disabled={depBusy}
+              accessibilityRole="button"
+            >
+              <AppText style={styles.modalDoneText}>{depBusy ? 'Submitting…' : 'Submit deposit'}</AppText>
             </Pressable>
           </View>
         </View>
@@ -356,4 +452,15 @@ const styles = StyleSheet.create({
   modalNoteText: { ...CT_TYPE.micro, color: COCKPIT.successStrong, flex: 1 },
   modalDone: { marginTop: vs(14), height: ms(46), borderRadius: CT_RADIUS.md, backgroundColor: COCKPIT.brand, alignItems: 'center', justifyContent: 'center' },
   modalDoneText: { ...CT_TYPE.strong, color: COCKPIT.onBrand },
+  depositInput: {
+    marginTop: vs(10),
+    borderWidth: 1,
+    borderColor: COCKPIT.border,
+    borderRadius: CT_RADIUS.md,
+    paddingHorizontal: hs(12),
+    paddingVertical: vs(10),
+    color: COCKPIT.ink,
+  },
+  depositError: { ...CT_TYPE.micro, color: COCKPIT.danger, marginTop: vs(8) },
+  depositDisabled: { opacity: 0.6 },
 });

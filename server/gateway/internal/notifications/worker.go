@@ -125,34 +125,59 @@ func (w *Worker) drainOnce(ctx context.Context, limit int) error {
 	if err != nil {
 		return err
 	}
+	// One outbox row fans out to every eligible device token (multi-device sellers), so group the
+	// pending rows by outbox id and mark the row SENT once any token accepted it.
+	order := make([]string, 0, len(msgs))
+	groups := map[string][]PendingMessage{}
 	for _, m := range msgs {
+		if _, ok := groups[m.ID]; !ok {
+			order = append(order, m.ID)
+		}
+		groups[m.ID] = append(groups[m.ID], m)
+	}
+	for _, id := range order {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// The router picks the transport from the row's token (iOS VoIP → APNs, everything else →
-		// FCM). A row is marked SENT only after the chosen transport accepted it.
-		msg := RoutedMessage{
-			Platform:  m.Platform,
-			TokenKind: m.TokenKind,
-			Token:     m.Token,
-			Title:     m.Title,
-			Body:      m.Body,
-			Data:      m.Data,
-		}
-		if err := w.router.Send(ctx, msg); err != nil {
-			if errors.Is(err, ErrTokenUnregistered) {
-				if rerr := w.repo.ExpireToken(ctx, m.ID, m.Token); rerr != nil {
-					w.logger.Warn("notification expire-token", "id", m.ID, "err", rerr)
+		delivered, failed := false, 0
+		for _, m := range groups[id] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// The router picks the transport from the row's token (iOS VoIP → APNs, everything else →
+			// FCM). A row is marked SENT only after the chosen transport accepted it.
+			msg := RoutedMessage{
+				Platform:  m.Platform,
+				TokenKind: m.TokenKind,
+				Token:     m.Token,
+				Title:     m.Title,
+				Body:      m.Body,
+				Data:      m.Data,
+			}
+			if err := w.router.Send(ctx, msg); err != nil {
+				if errors.Is(err, ErrTokenUnregistered) {
+					if rerr := w.repo.ExpireToken(ctx, m.ID, m.Token); rerr != nil {
+						w.logger.Warn("notification expire-token", "id", m.ID, "err", rerr)
+					}
+					continue
 				}
+				failed++
 				continue
 			}
-			if rerr := w.repo.MarkFailed(ctx, m.ID); rerr != nil {
-				w.logger.Warn("notification mark-failed", "id", m.ID, "err", rerr)
+			delivered = true
+		}
+		if delivered {
+			if err := w.repo.MarkSent(ctx, id); err != nil {
+				w.logger.Warn("notification mark-sent", "id", id, "err", err)
 			}
 			continue
 		}
-		if err := w.repo.MarkSent(ctx, m.ID); err != nil {
-			w.logger.Warn("notification mark-sent", "id", m.ID, "err", err)
+		// A dead token was already pruned by ExpireToken above; only a real transport failure
+		// consumes the retry budget.
+		if failed > 0 {
+			if rerr := w.repo.MarkFailed(ctx, id); rerr != nil {
+				w.logger.Warn("notification mark-failed", "id", id, "err", rerr)
+			}
 		}
 	}
 	return nil

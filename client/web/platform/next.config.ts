@@ -24,6 +24,9 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          // Build identity so the Wave 1 deploy check (scripts/check-wave1-deploy.sh) can confirm a
+          // new build actually went out and clients can compare against their compiled NEXT_PUBLIC_*.
+          { key: "X-Build-SHA", value: buildId },
         ],
       },
     ];

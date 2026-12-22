@@ -23,6 +23,8 @@ type PayoutSettings struct {
 	// for a MANUAL-fare override abuse blackmark.
 	LunchBreakHour      int16 `json:"lunchBreakHour"`
 	OverridePenaltyPaisa int64 `json:"overridePenaltyPaisa"`
+	// MaxCodCashPaisa is the global COD cash-in-hand cap (0263). A zone row may override it.
+	MaxCodCashPaisa int64 `json:"maxCodCashPaisa"`
 }
 
 // DefaultPayoutSettings is the fallback rate card (₹30 for the first 3 km, ₹7/km after, +₹20 night).
@@ -33,6 +35,7 @@ func DefaultPayoutSettings() PayoutSettings {
 		SlotCapacity: 20, SlotHourlyMinPaisa: 8000, SlotHourlyMaxPaisa: 13000,
 		SlotPeakHours: []int16{11, 12, 13, 18, 19, 20, 21},
 		LunchBreakHour: 13, OverridePenaltyPaisa: 10000,
+		MaxCodCashPaisa: 300000,
 	}
 }
 
@@ -57,6 +60,9 @@ func (s PayoutSettings) withSlotDefaults() PayoutSettings {
 	}
 	if s.OverridePenaltyPaisa <= 0 {
 		s.OverridePenaltyPaisa = d.OverridePenaltyPaisa
+	}
+	if s.MaxCodCashPaisa <= 0 {
+		s.MaxCodCashPaisa = d.MaxCodCashPaisa
 	}
 	return s
 }

@@ -166,6 +166,11 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/delivery/payouts", h.riderPayouts)
 		g.Get("/delivery/payouts/summary", h.riderPayoutSummary)
 		g.Get("/delivery/payouts/{orderId}", h.riderPayout)
+		// Wave 2A: COD cash position, deposit claims, and weekly payout batches.
+		g.Get("/delivery/cod/summary", h.riderCodSummary)
+		g.Get("/delivery/cod/deposits", h.riderCodDeposits)
+		g.Post("/delivery/cod/deposits", h.riderSubmitCodDeposit)
+		g.Get("/delivery/payout-batches", h.riderPayoutBatches)
 		// On-device face gate (0203/0241): challenge nonce + status/register/verify over
 		// 192-float embeddings, never images.
 		g.Get("/delivery/face/status", h.faceStatus)
@@ -175,6 +180,8 @@ func (h *Handler) Register(r chi.Router) {
 		// Hourly slot booking over the next 3 IST days (0204).
 		g.Get("/delivery/slots", h.slotAvailability)
 		g.Post("/delivery/slots/book", h.bookSlots)
+		g.Delete("/delivery/slots/book", h.cancelSlots)
+		g.Get("/delivery/incentives/progress", h.riderIncentiveProgress)
 		// Read-only live rate card for the rider earnings note (non-sensitive pence values).
 		g.Get("/delivery/rate-card", h.payoutSettings)
 		// Masked calling (0104): the server picks VOIP vs PSTN and owns the session state.
@@ -254,6 +261,13 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/admin/delivery/orders/{orderId}/manual-fare", h.recordManualFare)
 		g.Get("/admin/delivery/payouts", h.adminPayouts)
 		g.Get("/admin/delivery/tips", h.adminTips)
+		// Wave 2A: COD deposit review and manual payout batches (district-scoped).
+		g.Get("/admin/delivery/cod-deposits", h.adminCodDeposits)
+		g.Post("/admin/delivery/cod-deposits/{depositId}/{action}", h.adminReviewCodDeposit)
+		g.Get("/admin/delivery/payout-batches", h.adminPayoutBatches)
+		g.Post("/admin/delivery/payout-batches", h.adminCreatePayoutBatch)
+		g.Post("/admin/delivery/payout-batches/{batchId}/mark-paid", h.adminMarkPayoutBatchPaid)
+		g.Post("/admin/delivery/payout-batches/{batchId}/status", h.adminSetPayoutBatchStatus)
 		// 0246 H3 zones: the Super Admin / District Admin zone console. Every handler checks
 		// auth.CanActForDistrict before mutating a zone outside the caller's district.
 		g.Get("/admin/zones", h.adminZones)
@@ -1559,6 +1573,21 @@ func (h *Handler) dispatch(ctx context.Context, req dispatchRequest, stateCode s
 	if err != nil {
 		return Order{}, "", false, err
 	}
+	// Wave 2B: riders with a booked slot for the current IST hour are preferred, then the usual
+	// distance/load scoring decides.
+	if candidates, err = h.preferBookedSlotRiders(ctx, candidates, time.Now()); err != nil {
+		return Order{}, "", false, err
+	}
+	// Wave 2A: skip riders whose cash cap is breached for a physical COD order; prepaid orders
+	// keep the full candidate pool.
+	if isCod, amount, cerr := h.repo.CheckoutOrderCOD(ctx, req.CustomerOrderID); cerr != nil {
+		return Order{}, "", false, cerr
+	} else if isCod && amount > 0 {
+		candidates, err = h.filterCodEligible(ctx, candidates, amount)
+		if err != nil {
+			return Order{}, "", false, err
+		}
+	}
 	best, err := PickRiderWithStops(candidates, *req.StoreLatitude, *req.StoreLongitude,
 		*req.DropLatitude, *req.DropLongitude, h.matrix)
 	if err != nil {
@@ -2180,6 +2209,18 @@ func (h *Handler) RunExpiry(ctx context.Context) {
 					slog.Warn("delivery: seller-ignore auto-cancel failed", "err", err)
 				}
 			}
+			ghosts, err := h.repo.SweepGhostRiders(ctx, cache.TTLDeliveryRiderLocation)
+			if err != nil {
+				slog.Warn("delivery: ghost rider sweep failed", "err", err)
+			}
+			for _, g := range ghosts {
+				h.cache.Del(ctx, cache.DeliveryRiderLocation(g.RiderID))
+				h.cache.GeoRemove(ctx, cache.DeliveryRiderGeo(g.HubZone), g.RiderID)
+				h.markShiftOffline(ctx, g.RiderID)
+			}
+			if len(ghosts) > 0 {
+				slog.Info("delivery: stale riders swept offline", "count", len(ghosts))
+			}
 		}
 	}
 }
@@ -2429,6 +2470,7 @@ func (h *Handler) markPaymentReceived(w http.ResponseWriter, r *http.Request) {
 	h.auditEvent(r.Context(), "DELIVERY_BOY_PAYMENT_RECEIVED", order.OrderID, nil, map[string]any{
 		"stopId": chi.URLParam(r, "stopId"), "riderId": rider.RiderID,
 	})
+	h.notifyCodCap(r.Context(), rider.RiderID)
 	httpx.JSON(w, http.StatusOK, order)
 }
 

@@ -401,6 +401,7 @@ export interface DeliveryIncentiveRule {
   threshold: number;
   bonusPaisa: number;
   active: boolean;
+  zoneId?: string;
   validFrom: string;
   validTo?: string;
   createdBy?: string;
@@ -414,6 +415,7 @@ export interface DeliveryIncentiveRuleInput {
   threshold: number;
   bonusPaisa: number;
   active: boolean;
+  zoneId?: string;
   validFrom: string;
   validTo?: string | null;
 }
@@ -536,4 +538,104 @@ export interface SellerRiderETA {
 
 export function getSellerRiderETA(orderId: string) {
   return remote.get<SellerRiderETA>(`/delivery/seller/orders/${encodeURIComponent(orderId)}/rider-eta`);
+}
+
+/* ------------------------ Wave 2A: COD deposits + payout batches ------------------------ */
+
+export type CodDepositStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface AdminCodDeposit {
+  depositId: string;
+  riderId: string;
+  riderName?: string;
+  riderPhone?: string;
+  districtCode?: string;
+  amountPaisa: number;
+  method: "UPI" | "CASH_HEAD";
+  utrRef?: string;
+  proofMediaKey?: string;
+  proofUrl?: string;
+  status: CodDepositStatus;
+  submittedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+}
+
+/** District Admins are scoped server-side to their district; `district` only applies to Super Admin. */
+export function listAdminCodDeposits(
+  params: { district?: string | undefined; status?: string | undefined } = {},
+) {
+  const q = new URLSearchParams();
+  if (params.district) q.set("district", params.district);
+  if (params.status) q.set("status", params.status);
+  const qs = q.toString();
+  return remote.get<{ items: AdminCodDeposit[] }>(`/admin/delivery/cod-deposits${qs ? `?${qs}` : ""}`);
+}
+
+export function reviewAdminCodDeposit(
+  depositId: string,
+  action: "approve" | "reject",
+  note: string,
+) {
+  return remote.post<AdminCodDeposit>(
+    `/admin/delivery/cod-deposits/${encodeURIComponent(depositId)}/${action}`,
+    { note },
+  );
+}
+
+export type PayoutBatchStatus = "DRAFT" | "PROCESSING" | "PAID" | "ON_HOLD" | "FAILED";
+
+export interface AdminPayoutBatch {
+  batchId: string;
+  riderId: string;
+  riderName?: string;
+  districtCode?: string;
+  periodStart: string;
+  periodEnd: string;
+  status: PayoutBatchStatus;
+  grossEarningsPaisa: number;
+  bonusPaisa: number;
+  heldCodDeductedPaisa: number;
+  netPayablePaisa: number;
+  carryForwardDebtPaisa: number;
+  utrRef?: string;
+  paidBy?: string;
+  paidAt?: string;
+  note?: string;
+}
+
+export function listAdminPayoutBatches(
+  params: { district?: string | undefined; rider?: string | undefined } = {},
+) {
+  const q = new URLSearchParams();
+  if (params.district) q.set("district", params.district);
+  if (params.rider) q.set("rider", params.rider);
+  const qs = q.toString();
+  return remote.get<{ items: AdminPayoutBatch[] }>(`/admin/delivery/payout-batches${qs ? `?${qs}` : ""}`);
+}
+
+export function createAdminPayoutBatch(input: {
+  riderId: string;
+  periodStart: string;
+  periodEnd: string;
+}) {
+  return remote.post<AdminPayoutBatch>("/admin/delivery/payout-batches", input);
+}
+
+export function markAdminPayoutBatchPaid(batchId: string, utrRef: string) {
+  return remote.post<AdminPayoutBatch>(
+    `/admin/delivery/payout-batches/${encodeURIComponent(batchId)}/mark-paid`,
+    { utrRef },
+  );
+}
+
+export function setAdminPayoutBatchStatus(
+  batchId: string,
+  input: { status: "ON_HOLD" | "FAILED"; note: string },
+) {
+  return remote.post<AdminPayoutBatch>(
+    `/admin/delivery/payout-batches/${encodeURIComponent(batchId)}/status`,
+    input,
+  );
 }

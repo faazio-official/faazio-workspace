@@ -46,6 +46,12 @@ func isCallPush(data map[string]string) bool {
 	return data != nil && data["type"] == callPushType
 }
 
+const sellerOrderPushTTL = "300s"
+
+func isSellerOrderNew(data map[string]string) bool {
+	return data != nil && data["kind"] == "SELLER_ORDER_NEW"
+}
+
 // FCMSender delivers one push message to an FCM registration token via the HTTP v1 API. Safe for
 // concurrent use (the oauth2 token source and http.Client are concurrency-safe). The token travels
 // only in the request body.
@@ -108,6 +114,23 @@ func (s *FCMSender) Send(ctx context.Context, token, title, body string, data []
 		message["apns"] = map[string]any{
 			"headers": map[string]string{
 				// A background push must be priority 5; 10 is only valid for alert/voip pushes.
+				"apns-priority":  "5",
+				"apns-push-type": "background",
+			},
+			"payload": map[string]any{
+				"aps": map[string]any{"content-available": 1},
+			},
+		}
+	} else if isSellerOrderNew(flat) {
+		// Seller new-order pushes are data-only high priority so the seller device wakes its headless
+		// handler and can chime/stop on SELLER_ORDER_HANDLED; a notification block would be shown by
+		// the OS tray instead and cannot be stopped when the order is answered on another device.
+		message["android"] = map[string]any{
+			"priority": "high",
+			"ttl":      sellerOrderPushTTL,
+		}
+		message["apns"] = map[string]any{
+			"headers": map[string]string{
 				"apns-priority":  "5",
 				"apns-push-type": "background",
 			},

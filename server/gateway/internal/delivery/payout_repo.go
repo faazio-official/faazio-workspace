@@ -36,12 +36,12 @@ func readPayoutSettings(ctx context.Context, q payoutQuerier) (PayoutSettings, e
 		select base_rate_paisa, base_distance_km::float8, per_extra_km_paisa,
 		       night_surge_paisa, weather_surge_paisa, festival_surge_paisa,
 		       slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours,
-		       lunch_break_hour, override_penalty_paisa
+		       lunch_break_hour, override_penalty_paisa, max_cod_cash_paisa
 		  from delivery.payout_settings where id = 1`).
 		Scan(&s.BaseRatePaisa, &s.BaseDistanceKm, &s.PerExtraKmPaisa,
 			&s.NightSurgePaisa, &s.WeatherSurgePaisa, &s.FestivalSurgePaisa,
 			&s.SlotCapacity, &s.SlotHourlyMinPaisa, &s.SlotHourlyMaxPaisa, &s.SlotPeakHours,
-			&s.LunchBreakHour, &s.OverridePenaltyPaisa)
+			&s.LunchBreakHour, &s.OverridePenaltyPaisa, &s.MaxCodCashPaisa)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return DefaultPayoutSettings(), nil
@@ -401,18 +401,40 @@ func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa,
 		                         else greatest(0, total_paisa - paid_amount_paisa) end), 0),
 		       coalesce(sum(case when status='PAID' then total_paisa
 		                         else least(total_paisa, paid_amount_paisa) end), 0)
-		  from delivery.delivery_payouts where rider_id=$1`, riderID).
+		  from delivery.delivery_payouts
+		 where rider_id=$1 and status <> 'VOIDED' and voided_at is null`, riderID).
 		Scan(&pendingPaisa, &paidPaisa)
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	// Cash-in-hand: the shopper money the rider collected at the door and still owes the hub. The
-	// amount lives on the checkout order (cross-context read by id), never on the payout row.
+	// Cash-in-hand: only actual physical cash (collected_mode='CASH' → COD_CASH) at the recorded
+	// collected_amount_paisa, grouped per customer order so a multi-store split is never counted twice.
+	// Wave 1 COD_REVERSAL adjustments, approved deposits, and COD already netted by a PAID payout
+	// batch are all subtracted so the rider only sees cash they actually still owe the hub.
 	err = r.pool.QueryRow(ctx, `
-		select coalesce(sum(co.total_paisa), 0)
-		  from delivery.delivery_orders d
-		  join checkout.orders co on co.order_id = d.customer_order_id
-		 where d.rider_id=$1 and d.payment_required and d.payment_received`, riderID).
+		with cash as (
+			select d.customer_order_id, sum(d.collected_amount_paisa)::bigint as collected
+			  from delivery.delivery_orders d
+			 where d.rider_id=$1 and d.payment_received and d.collected_mode='CASH'
+			 group by d.customer_order_id
+		), rev as (
+			select d.customer_order_id, sum(abs(a.amount_paisa))::bigint as reversed
+			  from delivery.delivery_orders d
+			  join checkout.payment_adjustments a
+			    on a.order_id = d.customer_order_id and a.kind = 'COD_REVERSAL'
+			 where d.rider_id=$1
+			 group by d.customer_order_id
+		), gross as (
+			select coalesce(sum(greatest(0, c.collected - coalesce(r.reversed, 0))), 0)::bigint as v
+			  from cash c left join rev r on r.customer_order_id = c.customer_order_id
+		), deposits as (
+			select coalesce(sum(amount_paisa), 0)::bigint as v
+			  from delivery.cod_deposits where rider_id=$1 and status='APPROVED'
+		), netted as (
+			select coalesce(sum(held_cod_deducted_paisa), 0)::bigint as v
+			  from delivery.payout_batches where rider_id=$1 and status='PAID'
+		)
+		select greatest(0, g.v - d.v - n.v) from gross g, deposits d, netted n`, riderID).
 		Scan(&codCollectedPaisa)
 	return pendingPaisa, paidPaisa, codCollectedPaisa, err
 }
@@ -428,8 +450,8 @@ func (r *Repo) UpdatePayoutSettings(ctx context.Context, s PayoutSettings, actor
 		  (id, base_rate_paisa, base_distance_km, per_extra_km_paisa,
 		   night_surge_paisa, weather_surge_paisa, festival_surge_paisa,
 		   slot_capacity, slot_hourly_min_paisa, slot_hourly_max_paisa, slot_peak_hours,
-		   lunch_break_hour, override_penalty_paisa, updated_by)
-		values (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		   lunch_break_hour, override_penalty_paisa, max_cod_cash_paisa, updated_by)
+		values (1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$14,$13)
 		on conflict (id) do update
 		  set base_rate_paisa = excluded.base_rate_paisa,
 		      base_distance_km = excluded.base_distance_km,
@@ -443,12 +465,13 @@ func (r *Repo) UpdatePayoutSettings(ctx context.Context, s PayoutSettings, actor
 		      slot_peak_hours = excluded.slot_peak_hours,
 		      lunch_break_hour = excluded.lunch_break_hour,
 		      override_penalty_paisa = excluded.override_penalty_paisa,
+		      max_cod_cash_paisa = excluded.max_cod_cash_paisa,
 		      updated_by = excluded.updated_by,
 		      updated_at = now()`,
 		s.BaseRatePaisa, s.BaseDistanceKm, s.PerExtraKmPaisa,
 		s.NightSurgePaisa, s.WeatherSurgePaisa, s.FestivalSurgePaisa,
 		s.SlotCapacity, s.SlotHourlyMinPaisa, s.SlotHourlyMaxPaisa, s.SlotPeakHours,
-		s.LunchBreakHour, s.OverridePenaltyPaisa, actorID)
+		s.LunchBreakHour, s.OverridePenaltyPaisa, actorID, s.MaxCodCashPaisa)
 	return err
 }
 

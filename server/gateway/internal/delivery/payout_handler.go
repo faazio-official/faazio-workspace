@@ -59,6 +59,13 @@ type payoutSummaryResponse struct {
 	CodCollectedPaisa int64 `json:"codCollectedPaisa"`
 	// TipsPaisa is the lifetime customer tip total, shown beside Delivery Fees.
 	TipsPaisa int64 `json:"tipsPaisa"`
+	// Wave 2A: bonuses and the live COD cash position, so the payout screen shows all three parts
+	// (delivery pay + bonuses + cash held against the cap).
+	IncentivesAccruedPaisa int64 `json:"incentivesAccruedPaisa"`
+	IncentivesPaidPaisa    int64 `json:"incentivesPaidPaisa"`
+	CodHeldPaisa           int64 `json:"codHeldPaisa"`
+	CodPendingPaisa        int64 `json:"codPendingPaisa"`
+	CodLimitPaisa          int64 `json:"codLimitPaisa"`
 }
 
 // riderPayoutSummary returns the rider's lifetime pending/paid totals for the KPI strip, so the
@@ -80,11 +87,26 @@ func (h *Handler) riderPayoutSummary(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
+	incAccrued, incPaid, err := h.repo.RiderIncentivesSummary(r.Context(), rider.RiderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	codSummary, err := h.repo.CodSummary(r.Context(), rider.RiderID)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
 	httpx.JSON(w, http.StatusOK, payoutSummaryResponse{
-		PendingPaisa:      pending,
-		PaidPaisa:         paid,
-		CodCollectedPaisa: cod,
-		TipsPaisa:         tips,
+		PendingPaisa:           pending,
+		PaidPaisa:              paid,
+		CodCollectedPaisa:      cod,
+		TipsPaisa:              tips,
+		IncentivesAccruedPaisa: incAccrued,
+		IncentivesPaidPaisa:    incPaid,
+		CodHeldPaisa:           codSummary.HeldPaisa,
+		CodPendingPaisa:        codSummary.PendingPaisa,
+		CodLimitPaisa:          codSummary.LimitPaisa,
 	})
 }
 

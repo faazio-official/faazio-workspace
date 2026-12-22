@@ -160,7 +160,7 @@ export function useLiveSellerOrders(enabled = true): void {
   const alarm = useRef<"start" | "stop">("stop");
   const { data } = useLiveJson<unknown[]>(
     enabled && remoteConfigured() ? "/seller/orders" : null,
-    { intervalMs: 12_000, idleIntervalMs: 30_000 },
+    { intervalMs: 12_000, idleIntervalMs: 30_000, refreshWhenHidden: true },
   );
   useEffect(() => {
     if (!Array.isArray(data)) return;
@@ -187,10 +187,17 @@ export function useLiveSellerOrders(enabled = true): void {
     const next: "start" | "stop" = firstPayload || fresh.length === 0 ? "stop" : "start";
     if (arrived.length === 0 && next === alarm.current) return;
     alarm.current = next;
-    if (!isNativeApp() || !window.ReactNativeWebView) return;
-    window.ReactNativeWebView.postMessage(
-      JSON.stringify({ type: "faazio:new-order", state: next, orderId: arrived[0] ?? "", count: fresh.length }),
-    );
+    if (isNativeApp() && window.ReactNativeWebView) {
+      window.ReactNativeWebView.postMessage(
+        JSON.stringify({ type: "faazio:new-order", state: next, orderId: arrived[0] ?? "", count: fresh.length }),
+      );
+      return;
+    }
+    // Standalone browser: the native shell is absent, so the portal itself rings — but only after
+    // the seller unlocked audio via the Enable banner (playNewOrderChime is a no-op otherwise).
+    if (arrived.length === 0) return;
+    playNewOrderChime();
+    for (const id of arrived.slice(0, 3)) showNewOrderNotification(id);
   }, [data]);
 }
 

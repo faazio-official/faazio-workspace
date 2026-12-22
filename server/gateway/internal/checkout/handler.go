@@ -1635,6 +1635,8 @@ func (h *Handler) acceptSellerOrder(w http.ResponseWriter, r *http.Request) {
 	h.purgeOrderBoards(r.Context(), updated.UserID)
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_ACCEPTED", orderID)
+	h.notifySellerHandled(r.Context(), updated.VendorStoreIDs, orderID, updated.Splits,
+		"You accepted this order.")
 	h.notifyStatus(r, updated, "ACCEPTED")
 	httpx.JSON(w, http.StatusOK, updated)
 }
@@ -1728,6 +1730,8 @@ func (h *Handler) rejectSellerOrder(w http.ResponseWriter, r *http.Request) {
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_REJECTED", orderID)
 	h.triggerRefunds(r.Context())
+	h.notifySellerHandled(r.Context(), updated.VendorStoreIDs, orderID, updated.Splits,
+		"You rejected this order.")
 	h.notifyStatus(r, updated, "REJECTED")
 	// A rejected order can already hold a dispatched rider job: close it (0194).
 	if err := h.closeDelivery(r.Context(), orderID, reason); err != nil {
@@ -1753,6 +1757,7 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Status string `json:"status"`
 		Note   string `json:"note"`
+		Reason string `json:"reason"`
 	}
 	if err := httpx.Decode(r, &body); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
@@ -1762,6 +1767,39 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	if !allowedOrderStatus(status) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid order status")
 		return
+	}
+	before, beforeOK, err := h.repo.SellerOrderByID(r.Context(), orderID, sellerScope(r))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
+		return
+	}
+	// Delivered COD cancel guard: cancelling an already Delivered order rewrites history, so only a
+	// Super Admin may do it, with a recorded reason, and a collected COD payment is reversed through
+	// an immutable ledger entry (never by editing the captured payment row).
+	codCancel := false
+	if status == "CANCELLED" && beforeOK && portalStatus(before.Status) == "DELIVERED" {
+		if auth.Role(r.Context()) != auth.RoleSuperAdmin {
+			httpx.Fail(w, http.StatusForbidden, "forbidden",
+				"only a Super Admin can cancel a delivered order")
+			return
+		}
+		reason := strings.TrimSpace(body.Reason)
+		if reason == "" {
+			reason = strings.TrimSpace(body.Note)
+		}
+		if reason == "" {
+			httpx.Fail(w, http.StatusBadRequest, "reason_required",
+				"cancelling a delivered order requires a non-empty reason")
+			return
+		}
+		method, found, err := h.repo.OrderPaymentMethodByID(r.Context(), orderID)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "order_update_failed", "could not update order")
+			return
+		}
+		if found && strings.EqualFold(method, "COD") {
+			codCancel = true
+		}
 	}
 	// Delivered COD guard: cash on delivery has no Razorpay rail to reconcile against, so an
 	// override to Delivered must carry the cash-collection reference note and posts an immutable
@@ -1846,6 +1884,10 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	h.purgeOrderBoards(r.Context(), order.UserID)
 	order.Status = portalStatus(order.Status)
 	h.log(r, "ORDER_"+status, orderID)
+	if beforeOK && portalStatus(before.Status) == "NEW" && status != "NEW" {
+		h.notifySellerHandled(r.Context(), order.VendorStoreIDs, orderID, order.Splits,
+			"This order was handled: "+status+".")
+	}
 	h.notifyStatus(r, order, status)
 	// Cancellation hook (0194): the rider's job follows the order — cancelled before pickup, or a
 	// Return-to-Origin once the goods are already on the bike.
@@ -1860,13 +1902,20 @@ func (h *Handler) setOrderStatus(w http.ResponseWriter, r *http.Request) {
 	if status == "PACKED" {
 		h.autoDispatch(r.Context(), orderID)
 	}
-	if codDelivered {
+	if codDelivered || codCancel {
 		actorID := auth.UserID(r.Context())
 		role := auth.Role(r.Context())
-		if _, err := h.repo.ReverseCODPayment(r.Context(), orderID, actorID, role, strings.TrimSpace(body.Note)); err != nil {
+		ref := strings.TrimSpace(body.Note)
+		if codCancel {
+			ref = strings.TrimSpace(body.Reason)
+			if ref == "" {
+				ref = strings.TrimSpace(body.Note)
+			}
+		}
+		if _, err := h.repo.ReverseCODPayment(r.Context(), orderID, actorID, role, ref); err != nil {
 			h.log(r, "ORDER_COD_REVERSAL_FAILED", orderID)
 			httpx.Fail(w, http.StatusInternalServerError, "cod_reversal_failed",
-				"the order was marked delivered but the COD ledger reversal could not be recorded; retry this action")
+				"the order status changed but the COD ledger reversal could not be recorded; retry this action")
 			return
 		}
 	}
