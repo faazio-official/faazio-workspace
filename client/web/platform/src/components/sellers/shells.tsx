@@ -514,6 +514,8 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
                 </div>
               ) : null}
               <AlertPermissionBanner />
+              <SellerSessionExpiredBanner />
+              <SellerSoundBanner />
               <SellerStatusBanner />
               <SellerStoresRetryNotice />
               {scopeSwitching ? (

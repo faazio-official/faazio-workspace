@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -190,6 +191,14 @@ type allocateRequest struct {
 	// is not live (DRAFT, PAUSED or ARCHIVED). Without it a non-live zone answers 409
 	// zone_not_live, so a rider is never quietly sent work in a zone the platform has not opened.
 	AllowInactiveZone bool `json:"allowInactiveZone"`
+	// AllowCodCapOverride lets a Super Admin allocate a cash-on-delivery order to a rider over their
+	// COD cash limit; CodCapOverrideReason is stored in the audit trail.
+	AllowCodCapOverride   bool   `json:"allowCodCapOverride"`
+	CodCapOverrideReason  string `json:"codCapOverrideReason"`
+	// AllowFaceCheckOverride lets a Super Admin allocate to a rider with a pending face check
+	// (KYC_STATUS_PENDING_REVIEW); FaceCheckOverrideReason is stored in the audit trail.
+	AllowFaceCheckOverride  bool   `json:"allowFaceCheckOverride"`
+	FaceCheckOverrideReason string `json:"faceCheckOverrideReason"`
 }
 
 // allocateOrder is the mandatory manual assignment path: the admin picks the rider and the payout
@@ -224,6 +233,26 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "rider_unavailable", "rider is not available for a new order")
 		return
 	}
+	// Wave 2B: manual assignment never bypasses a pending face/KYC check. Only a Super Admin may
+	// override, with an explicit reason recorded in the audit trail.
+	faceOverride := false
+	if rider.FaceCheckRequired {
+		role := auth.Role(r.Context())
+		if !req.AllowFaceCheckOverride || (role != auth.RoleSuperAdmin && role != auth.RoleSuperSubAdmin) {
+			httpx.JSON(w, http.StatusConflict, httpx.Error{
+				Error:   "rider has a pending face verification",
+				Message: "rider has a pending face verification",
+				Code:    "face_check_required",
+				Details: map[string]string{"reason": rider.FaceCheckReason},
+			})
+			return
+		}
+		if strings.TrimSpace(req.FaceCheckOverrideReason) == "" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "faceCheckOverrideReason is required with allowFaceCheckOverride")
+			return
+		}
+		faceOverride = true
+	}
 	// Zone gate: a rider parked in a zone the platform has not opened (DRAFT, PAUSED, ARCHIVED)
 	// needs the operator's explicit override. A rider with no zone (legacy row) is not gated, and
 	// a zone whose status is LIVE or SOFT_LAUNCH allocates as before.
@@ -245,6 +274,41 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 	} else if pending[rider.RiderID] {
 		httpx.Fail(w, http.StatusConflict, "rider_busy_offer", "rider already has an unaccepted order offer")
 		return
+	}
+	// Wave 2A: manual allocation obeys the rider's COD cash limit; a Super Admin may override with
+	// an explicit reason (audited).
+	codOverride := false
+	if isCod, codAmount, cerr := h.repo.CheckoutOrderCOD(r.Context(), o.CustomerOrderID); cerr != nil {
+		h.writeErr(w, cerr)
+		return
+	} else if isCod && codAmount > 0 {
+		held, pendingCash, codLimit, cerr := h.repo.RiderCodExposure(r.Context(), rider.RiderID)
+		if cerr != nil {
+			h.writeErr(w, cerr)
+			return
+		}
+		if !codCapAllows(held, pendingCash, codAmount, codLimit) {
+			role := auth.Role(r.Context())
+			if !req.AllowCodCapOverride || (role != auth.RoleSuperAdmin && role != auth.RoleSuperSubAdmin) {
+				httpx.JSON(w, http.StatusConflict, httpx.Error{
+					Error:   "rider is over their COD cash limit",
+					Message: "rider is over their COD cash limit",
+					Code:    "cod_cap_exceeded",
+					Details: map[string]string{
+						"heldPaisa": strconv.FormatInt(held, 10),
+						"pendingPaisa": strconv.FormatInt(pendingCash, 10),
+						"orderPaisa": strconv.FormatInt(codAmount, 10),
+						"limitPaisa": strconv.FormatInt(codLimit, 10),
+					},
+				})
+				return
+			}
+			if strings.TrimSpace(req.CodCapOverrideReason) == "" {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "codCapOverrideReason is required with allowCodCapOverride")
+				return
+			}
+			codOverride = true
+		}
 	}
 	if o.OrderID != "" {
 		job, err := h.repo.OrderByID(r.Context(), o.OrderID)
@@ -331,6 +395,8 @@ func (h *Handler) allocateOrder(w http.ResponseWriter, r *http.Request) {
 		"riderId": rider.RiderID, "districtCode": o.DistrictCode, "payoutMode": mode,
 		"calculatedFarePaisa": fare, "immediate": req.Immediate,
 		"zoneId": o.ZoneID, "allowInactiveZone": req.AllowInactiveZone,
+		"codCapOverride": codOverride, "codCapOverrideReason": req.CodCapOverrideReason,
+		"faceCheckOverride": faceOverride, "faceCheckOverrideReason": req.FaceCheckOverrideReason,
 	})
 	h.notifyRider(r.Context(), rider, created)
 	httpx.JSON(w, http.StatusCreated, created)

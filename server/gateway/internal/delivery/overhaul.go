@@ -127,6 +127,7 @@ type IncentiveRule struct {
 	Threshold   int    `json:"threshold"`
 	BonusPaisa  int    `json:"bonusPaisa"`
 	Active      bool   `json:"active"`
+	ZoneID      string `json:"zoneId,omitempty"`
 	ValidFrom   string `json:"validFrom"`
 	ValidTo     string `json:"validTo,omitempty"`
 	CreatedBy   string `json:"createdBy,omitempty"`
@@ -140,6 +141,7 @@ type IncentiveRuleRequest struct {
 	Threshold  int     `json:"threshold"`
 	BonusPaisa int     `json:"bonusPaisa"`
 	Active     *bool   `json:"active"`
+	ZoneID     string  `json:"zoneId"`
 	ValidFrom  string  `json:"validFrom"`
 	ValidTo    *string `json:"validTo"`
 }
@@ -154,6 +156,11 @@ type IncentiveProgress struct {
 	Achieved  bool   `json:"achieved"`
 	Accrued   bool   `json:"accrued"`
 	Status    string `json:"status,omitempty"`
+}
+
+type faceLogMeta struct {
+	Hash      string
+	SelfieKey string
 }
 
 type RiderIncentiveStatus struct {
@@ -586,7 +593,7 @@ func (r *Repo) ListIncentiveRules(ctx context.Context, onlyActive bool) ([]Incen
 	if err := r.ready(); err != nil {
 		return nil, err
 	}
-	q := `select rule_id, title, metric, threshold, bonus_paisa, active, valid_from, valid_to,
+	q := `select rule_id, title, metric, threshold, bonus_paisa, active, coalesce(zone_id,''), valid_from, valid_to,
 	             created_by, created_at, updated_at
 	        from delivery.incentive_rules`
 	if onlyActive {
@@ -605,7 +612,7 @@ func (r *Repo) ListIncentiveRules(ctx context.Context, onlyActive bool) ([]Incen
 		var validFrom, created, updated time.Time
 		var validTo *time.Time
 		if err := rows.Scan(&ru.RuleID, &ru.Title, &ru.Metric, &ru.Threshold, &ru.BonusPaisa,
-			&active, &validFrom, &validTo, &ru.CreatedBy, &created, &updated); err != nil {
+			&active, &ru.ZoneID, &validFrom, &validTo, &ru.CreatedBy, &created, &updated); err != nil {
 			return nil, err
 		}
 		ru.Active = active
@@ -656,11 +663,22 @@ func (r *Repo) CreateIncentiveRule(ctx context.Context, req IncentiveRuleRequest
 		validTo = &t
 	}
 	id := "rule-" + shortID()
+	var zoneParam any
+	if z := strings.TrimSpace(req.ZoneID); z != "" {
+		var exists bool
+		if err := r.pool.QueryRow(ctx, `select exists(select 1 from delivery.zones where zone_id=$1)`, z).Scan(&exists); err != nil {
+			return IncentiveRule{}, err
+		}
+		if !exists {
+			return IncentiveRule{}, fmt.Errorf("%w: unknown zone %q", ErrConflict, z)
+		}
+		zoneParam = z
+	}
 	if _, err := r.pool.Exec(ctx, `
 		insert into delivery.incentive_rules
-		  (rule_id, title, metric, threshold, bonus_paisa, active, valid_from, valid_to, created_by)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		id, req.Title, req.Metric, req.Threshold, req.BonusPaisa, active, validFrom, validTo, actorID); err != nil {
+		  (rule_id, title, metric, threshold, bonus_paisa, active, zone_id, valid_from, valid_to, created_by)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		id, req.Title, req.Metric, req.Threshold, req.BonusPaisa, active, zoneParam, validFrom, validTo, actorID); err != nil {
 		return IncentiveRule{}, err
 	}
 	rules, err := r.ListIncentiveRules(ctx, false)
@@ -696,10 +714,21 @@ func (r *Repo) UpdateIncentiveRule(ctx context.Context, ruleID string, req Incen
 		}
 		validTo = &t
 	}
+	var zoneParam any
+	if z := strings.TrimSpace(req.ZoneID); z != "" {
+		var exists bool
+		if err := r.pool.QueryRow(ctx, `select exists(select 1 from delivery.zones where zone_id=$1)`, z).Scan(&exists); err != nil {
+			return IncentiveRule{}, err
+		}
+		if !exists {
+			return IncentiveRule{}, fmt.Errorf("%w: unknown zone %q", ErrConflict, z)
+		}
+		zoneParam = z
+	}
 	tag, err := r.pool.Exec(ctx, `
 		update delivery.incentive_rules
-		   set title=$2, metric=$3, threshold=$4, bonus_paisa=$5, active=$6, valid_to=$7, updated_at=now()
-		 where rule_id=$1`, ruleID, req.Title, req.Metric, req.Threshold, req.BonusPaisa, active, validTo)
+		   set title=$2, metric=$3, threshold=$4, bonus_paisa=$5, active=$6, zone_id=$7, valid_to=$8, updated_at=now()
+		 where rule_id=$1`, ruleID, req.Title, req.Metric, req.Threshold, req.BonusPaisa, active, zoneParam, validTo)
 	if err != nil {
 		return IncentiveRule{}, err
 	}
@@ -728,7 +757,11 @@ func (r *Repo) countPeriodEvents(ctx context.Context, q interface {
 			select count(*) from delivery.delivery_stops s
 			  join delivery.delivery_orders o on o.order_id = s.delivery_order_id
 			 where o.rider_id=$1 and s.stop_type='DROP' and s.status='DELIVERED'
-			   and s.completed_at >= $2 and s.completed_at < $3`, riderID, start, end).Scan(&n)
+			   and s.completed_at >= $2 and s.completed_at < $3
+			   and not exists (
+			     select 1 from checkout.payment_adjustments a
+			      where a.order_id = o.customer_order_id and a.kind='COD_REVERSAL'
+			   )`, riderID, start, end).Scan(&n)
 		return n, err
 	case "REFERRALS":
 		err := q.QueryRow(ctx, `
@@ -755,7 +788,9 @@ func accrueIncentivesTx(ctx context.Context, r *Repo, tx pgx.Tx, riderID string)
 	}
 	rows, err := tx.Query(ctx, `
 		select rule_id, metric, threshold, bonus_paisa from delivery.incentive_rules
-		 where active and valid_from <= now() and (valid_to is null or valid_to > now())`)
+		 where active and valid_from <= now() and (valid_to is null or valid_to > now())
+		   and (zone_id is null or zone_id = '' or zone_id = (
+		       select coalesce(zone_id,'') from delivery.delivery_boys where rider_id=$1))`, riderID)
 	if err != nil {
 		return err
 	}
@@ -862,7 +897,15 @@ func (r *Repo) RiderIncentiveStatus(ctx context.Context, riderID string) (RiderI
 		return RiderIncentiveStatus{}, err
 	}
 	now := time.Now().UTC()
+	riderZone := ""
+	if err := r.pool.QueryRow(ctx, `select coalesce(zone_id,'') from delivery.delivery_boys where rider_id=$1`, riderID).Scan(&riderZone); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return RiderIncentiveStatus{}, err
+	}
 	for _, ru := range rules {
+		// Zone-scoped rules only apply to riders assigned to that zone; blank zone_id = global.
+		if ru.ZoneID != "" && ru.ZoneID != riderZone {
+			continue
+		}
 		start, end := incentiveWindow(ru.Metric, now)
 		current, err := r.countPeriodEvents(ctx, r.pool, riderID, ru.Metric, start, end)
 		if err != nil {
@@ -977,6 +1020,17 @@ func (h *Handler) riderIncentives(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, status)
+}
+
+// riderIncentiveRulesFiltered is kept minimal: admin listing can scope by zone via query param.
+func incentiveRulesForZone(rules []IncentiveRule, zoneID string) []IncentiveRule {
+	out := make([]IncentiveRule, 0, len(rules))
+	for _, r := range rules {
+		if r.ZoneID == "" || r.ZoneID == zoneID {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (h *Handler) riderReferral(w http.ResponseWriter, r *http.Request) {
@@ -1184,6 +1238,9 @@ func (h *Handler) adminIncentiveRules(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.writeErr(w, err)
 		return
+	}
+	if zoneID := strings.TrimSpace(r.URL.Query().Get("zoneId")); zoneID != "" {
+		rules = incentiveRulesForZone(rules, zoneID)
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"rules": rules})
 }

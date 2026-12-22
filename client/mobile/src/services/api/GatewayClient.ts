@@ -826,6 +826,52 @@ export interface PayoutSummary {
   codCollectedPaisa: number;
   /** Tips credited to the rider across delivered jobs (rider share applied). */
   tipsPaisa?: number;
+  /** Wave 2A: accrued/paid bonuses and the live COD cash position against the cap. */
+  incentivesAccruedPaisa?: number;
+  incentivesPaidPaisa?: number;
+  codHeldPaisa?: number;
+  codPendingPaisa?: number;
+  codLimitPaisa?: number;
+}
+
+/** Live COD cash position (`GET /delivery/cod/summary`). */
+export interface CodSummary {
+  riderId: string;
+  heldPaisa: number;
+  pendingPaisa: number;
+  limitPaisa: number;
+  pendingDepositsPaisa: number;
+  approvedDepositsPaisa: number;
+  zoneCode?: string;
+  cashHeadName?: string;
+  cashHeadPhone?: string;
+  cashHeadUpi?: string;
+  districtCode?: string;
+}
+
+export interface CodDeposit {
+  depositId: string;
+  riderId: string;
+  amountPaisa: number;
+  method: 'UPI' | 'CASH_HEAD';
+  utrRef?: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  submittedAt: string;
+  reviewNote?: string;
+}
+
+export interface PayoutBatch {
+  batchId: string;
+  riderId: string;
+  periodStart: string;
+  periodEnd: string;
+  status: 'DRAFT' | 'PROCESSING' | 'PAID' | 'ON_HOLD' | 'FAILED';
+  grossEarningsPaisa: number;
+  bonusPaisa: number;
+  heldCodDeductedPaisa: number;
+  netPayablePaisa: number;
+  carryForwardDebtPaisa: number;
+  utrRef?: string;
 }
 
 /** One notifications.outbox row (user-facing copy only). */
@@ -3463,6 +3509,17 @@ export class GatewayClient {
     });
   }
 
+  /** Release the rider's own future bookings (IST cutoff enforced server-side). */
+  async cancelDeliverySlots(
+    slots: readonly DeliverySlotRef[],
+  ): Promise<{ cancelled: number; grid: DeliverySlotView[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{ cancelled: number; grid: DeliverySlotView[] }>('/delivery/slots/book', {
+      method: 'DELETE',
+      body: JSON.stringify({ slots }),
+    });
+  }
+
   /** Toggle Available / Offline. The server only lets ACTIVE riders go online. */
   async setDeliveryAvailability(available: boolean): Promise<{ available: boolean }> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
@@ -3523,6 +3580,38 @@ export class GatewayClient {
   async getDeliveryPayoutSettings(): Promise<PayoutSettings> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<PayoutSettings>('/delivery/rate-card');
+  }
+
+  /** Wave 2A: COD cash held/pending against the cap plus the zone cash-head handover target. */
+  async getCodSummary(): Promise<CodSummary> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<CodSummary>('/delivery/cod/summary');
+  }
+
+  /** The rider's COD handover claims and their review state. */
+  async getCodDeposits(): Promise<{ items: CodDeposit[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{ items: CodDeposit[] }>('/delivery/cod/deposits');
+  }
+
+  /** Submit a COD cash handover claim (UPI with UTR, or cash to the zone cash head). */
+  async submitCodDeposit(input: {
+    amountPaisa: number;
+    method: 'UPI' | 'CASH_HEAD';
+    utrRef?: string;
+    proofMediaKey?: string;
+  }): Promise<CodDeposit> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<CodDeposit>('/delivery/cod/deposits', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  /** Weekly payout batches for this rider, including netting and any carry-forward debt. */
+  async getPayoutBatches(limit = 20): Promise<{ items: PayoutBatch[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{ items: PayoutBatch[] }>(`/delivery/payout-batches?limit=${limit}`);
   }
 
   async acceptDeliveryOrder(orderId: string): Promise<DeliveryOrder> {

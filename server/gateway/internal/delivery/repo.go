@@ -1054,6 +1054,44 @@ func (r *Repo) Heartbeat(ctx context.Context, riderID string, lat, lng float64) 
 	return err
 }
 
+// GhostRider is a rider swept offline because their heartbeat went stale.
+type GhostRider struct {
+	RiderID string
+	HubZone string
+}
+
+// SweepGhostRiders marks riders offline whose last heartbeat is older than staleAfter, skipping
+// riders with an in-flight delivery (they keep availability through their active leg).
+func (r *Repo) SweepGhostRiders(ctx context.Context, staleAfter time.Duration) ([]GhostRider, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, `
+		update delivery.delivery_boys b
+		   set is_available = false, updated_at = now()
+		 where b.status = 'ACTIVE' and b.is_available = true
+		   and b.last_heartbeat_at is not null
+		   and b.last_heartbeat_at < now() - make_interval(secs => $1)
+		   and not exists (
+		       select 1 from delivery.delivery_orders o
+		        where o.rider_id = b.rider_id
+		          and o.status in ('ASSIGNED', 'ACCEPTED'))
+		returning b.rider_id, b.hub_zone`, staleAfter.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []GhostRider
+	for rows.Next() {
+		var g GhostRider
+		if err := rows.Scan(&g.RiderID, &g.HubZone); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 // CreateOrder inserts an ASSIGNED order plus its ordered stops.
 // CreateOrder inserts a job. accepted=true is the Super Admin manual-immediate path: the job lands
 // on the rider already ACCEPTED with no offer window, and the rider row is locked and its load
@@ -1179,6 +1217,15 @@ func (r *Repo) AcceptOrder(ctx context.Context, riderID, orderID string) (Order,
 		return Order{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Wave 2A: serialise accepts per rider, then enforce the COD cash cap under the lock.
+	var locked int
+	if err := tx.QueryRow(ctx, `
+		select 1 from delivery.delivery_boys where rider_id=$1 for update`, riderID).Scan(&locked); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Order{}, ErrNotFound
+		}
+		return Order{}, err
+	}
 	ct, err := tx.Exec(ctx, `
 		update delivery.delivery_orders
 		   set status='ACCEPTED', accepted_at=now(), updated_at=now()
@@ -1189,6 +1236,28 @@ func (r *Repo) AcceptOrder(ctx context.Context, riderID, orderID string) (Order,
 	}
 	if ct.RowsAffected() == 0 {
 		return Order{}, fmt.Errorf("%w: order is not assignable", ErrConflict)
+	}
+	isCod, codAmount, err := r.codOrderCashTx(ctx, tx, orderID)
+	if err != nil {
+		return Order{}, err
+	}
+	if isCod && codAmount > 0 {
+		held, err := r.riderHeldCOD(ctx, tx, riderID)
+		if err != nil {
+			return Order{}, err
+		}
+		pending, err := r.riderPendingCOD(ctx, tx, riderID)
+		if err != nil {
+			return Order{}, err
+		}
+		limit, _, err := r.riderCodLimit(ctx, tx, riderID)
+		if err != nil {
+			return Order{}, err
+		}
+		if !codCapAllows(held, pending, codAmount, limit) {
+			return Order{}, fmt.Errorf("%w: cod cash limit exceeded (held %d + pending %d + order %d > limit %d)",
+				ErrConflict, held, pending, codAmount, limit)
+		}
 	}
 	load, err := tx.Exec(ctx, `
 		update delivery.delivery_boys

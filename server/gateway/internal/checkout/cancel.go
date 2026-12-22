@@ -23,8 +23,9 @@ import (
 
 // CancelCustomerOrder cancels an owner-scoped order the seller has not packed yet (NEW or
 // ACCEPTED) in one transaction: order status + cancellation reason, and the refund outbox for a
-// captured UPI payment. COD/unpaid orders get no refund row. Returns the current portal status as
-// conflict when the order exists but is not cancellable, and ok=false when missing or not owned.
+// captured UPI payment. COD/unpaid orders get no refund row. Returns "" when the cancellation was
+// performed now, "CANCELLED" when it was already cancelled (idempotent no-op), the current portal
+// status when the order exists but is not cancellable, and ok=false when missing or not owned.
 func (r *Repo) CancelCustomerOrder(ctx context.Context, orderID, userID, reason string) (conflict string, found bool, err error) {
 	if r.pool == nil {
 		return "", false, fmt.Errorf("checkout: database not configured")
@@ -65,7 +66,35 @@ func (r *Repo) CancelCustomerOrder(ctx context.Context, orderID, userID, reason 
 	if err := tx.Commit(ctx); err != nil {
 		return "", false, err
 	}
-	return cur, true, nil
+	if cur == "CANCELLED" {
+		return "CANCELLED", true, nil
+	}
+	return "", true, nil
+}
+
+func sellerHandledData(orderID string, splits []OrderSplit) map[string]any {
+	data := map[string]any{"orderId": orderID, "kind": "SELLER_ORDER_HANDLED"}
+	ids := make([]string, 0, len(splits))
+	for _, sp := range splits {
+		if sp.SplitID != "" {
+			ids = append(ids, sp.SplitID)
+		}
+	}
+	if len(ids) > 0 {
+		data["splitId"] = ids[0]
+		data["splitIds"] = ids
+	}
+	return data
+}
+
+func (h *Handler) notifySellerHandled(ctx context.Context, storeIDs []string, orderID string, splits []OrderSplit, body string) {
+	if h.notifier == nil || len(storeIDs) == 0 {
+		return
+	}
+	if err := h.notifier.EnqueueSeller(ctx, storeIDs, "SELLER_ORDER_HANDLED",
+		"Order handled", body, sellerHandledData(orderID, splits)); err != nil {
+		slog.Warn("checkout: seller handled notification failed", "order_id", orderID, "err", err)
+	}
 }
 
 // AutoCancelledOrder describes one seller-ignored NEW order the watchdog cancelled.
@@ -143,12 +172,19 @@ func (r *Repo) AutoCancelStaleNewOrders(ctx context.Context, olderThan time.Dura
 
 // ReverseCODPayment records an immutable COD_REVERSAL adjustment for a delivered COD order.
 // The original payments row is never erased or flipped; the adjustment is the ledger entry.
+// Wave 2A: in the same transaction it voids linked unsettled delivery payouts and cancels
+// accrued order-count bonuses the reversed order was propping up.
 func (r *Repo) ReverseCODPayment(ctx context.Context, orderID, actorID, actorRole, reason string) (int64, error) {
 	if r.pool == nil {
 		return 0, fmt.Errorf("checkout: database not configured")
 	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var amount int64
-	err := r.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		insert into checkout.payment_adjustments
 		  (adjustment_id, payment_id, order_id, user_id, kind, amount_paisa, reason, actor_id, actor_role)
 		select 'adj_' || replace(gen_random_uuid()::text, '-', ''),
@@ -165,7 +201,54 @@ func (r *Repo) ReverseCODPayment(ctx context.Context, orderID, actorID, actorRol
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
-	return amount, err
+	if err != nil {
+		return 0, err
+	}
+	// Void unsettled earnings linked to this customer order; PAID rows stay immutable so the
+	// already-settled money is auditable, and the adjustment above still removes the cash from
+	// the rider's held COD balance.
+	if _, err := tx.Exec(ctx, `
+		update delivery.delivery_payouts p
+		   set status='VOIDED', voided_at=now(), void_reason=$2, reversal_order_id=$3,
+		       updated_at=now()
+		 where p.status not in ('PAID', 'VOIDED')
+		   and p.order_id in (
+		     select order_id from delivery.delivery_orders where customer_order_id=$1
+		   )`, orderID, reason, orderID); err != nil {
+		return 0, err
+	}
+	// Re-evaluate accrued DAILY_ORDERS/WEEKLY_ORDERS bonuses for the rider who delivered this
+	// order: if the reversal drops the period count below the rule threshold, cancel the unclaimed
+	// bonus (PAID incentives are never touched).
+	if _, err := tx.Exec(ctx, `
+		with affected as (
+			select distinct o.rider_id
+			  from delivery.delivery_orders o
+			 where o.customer_order_id = $1 and o.rider_id is not null
+		)
+		update delivery.rider_incentives ri
+		   set status='CANCELLED'
+		  from delivery.incentive_rules r, affected a
+		 where ri.rider_id = a.rider_id
+		   and ri.rule_id = r.rule_id
+		   and ri.status = 'ACCRUED'
+		   and r.metric in ('DAILY_ORDERS', 'WEEKLY_ORDERS')
+		   and (
+		     select count(*) from delivery.delivery_stops s
+		       join delivery.delivery_orders o2 on o2.order_id = s.delivery_order_id
+		      where o2.rider_id = ri.rider_id and s.stop_type='DROP' and s.status='DELIVERED'
+		        and s.completed_at >= ri.period_start and s.completed_at < ri.period_end
+		        and not exists (
+		          select 1 from checkout.payment_adjustments pa
+		           where pa.order_id = o2.customer_order_id and pa.kind='COD_REVERSAL'
+		        )
+		   ) < r.threshold`, orderID); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return amount, nil
 }
 
 // WithRefunder wires the Razorpay refund API so reject/cancel start the real refund at once.
@@ -248,13 +331,8 @@ func (h *Handler) cancelOrder(w http.ResponseWriter, r *http.Request) {
 				map[string]any{"orderId": orderID}); err != nil {
 				slog.Warn("checkout: cancel notification failed", "order_id", orderID, "err", err)
 			}
-			if len(order.VendorStoreIDs) > 0 {
-				if err := h.notifier.EnqueueSeller(r.Context(), order.VendorStoreIDs, "SELLER_ORDER_CANCELLED",
-					"Order cancelled", "The customer cancelled this order before it was packed.",
-					map[string]any{"orderId": orderID}); err != nil {
-					slog.Warn("checkout: seller cancel notification failed", "order_id", orderID, "err", err)
-				}
-			}
+			h.notifySellerHandled(r.Context(), order.VendorStoreIDs, orderID, order.Splits,
+				"The customer cancelled this order before it was packed.")
 		}
 		h.triggerRefunds(r.Context())
 	}
@@ -300,13 +378,8 @@ func (h *Handler) AutoCancelStaleSellerOrders(ctx context.Context) error {
 				map[string]any{"orderId": o.OrderID, "status": "CANCELLED", "refundedPaisa": o.RefundedPaisa}); err != nil {
 				slog.Warn("checkout: auto-cancel customer notification failed", "order_id", o.OrderID, "err", err)
 			}
-			if len(o.StoreIDs) > 0 {
-				if err := h.notifier.EnqueueSeller(ctx, o.StoreIDs, "SELLER_ORDER_CANCELLED",
-					"Order auto-cancelled", "An order you did not accept in time was cancelled automatically.",
-					map[string]any{"orderId": o.OrderID}); err != nil {
-					slog.Warn("checkout: auto-cancel seller notification failed", "order_id", o.OrderID, "err", err)
-				}
-			}
+			h.notifySellerHandled(ctx, o.StoreIDs, o.OrderID, nil,
+				"An order you did not accept in time was cancelled automatically.")
 		}
 		if h.cache != nil {
 			h.cache.Del(ctx, cache.Orders(o.UserID))

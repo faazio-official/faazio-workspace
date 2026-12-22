@@ -129,9 +129,11 @@ export function useLiveJson<T>(
     idleIntervalMs?: number;
     /** Skip polling for records that never change on their own (archived ledgers, closed orders). */
     poll?: boolean;
+    /** Keep polling and accept focus revalidation while the tab is hidden (new-order alarms). */
+    refreshWhenHidden?: boolean;
   } = {},
 ): LiveRead<T> {
-  const { intervalMs = LIVE_INTERVAL_MS, idleIntervalMs = LIVE_IDLE_MS, poll = true } = opts;
+  const { intervalMs = LIVE_INTERVAL_MS, idleIntervalMs = LIVE_IDLE_MS, poll = true, refreshWhenHidden = false } = opts;
   const key = path ? `/api/gateway${path}` : null;
 
   const [cadence, setCadence] = useState(intervalMs);
@@ -157,7 +159,7 @@ export function useLiveJson<T>(
   const { data, error, isLoading, isValidating, mutate } = useSWR<T>(key, liveFetcher, {
     // A function-free number keeps SWR's interval timer in sync with the stored cadence.
     refreshInterval: poll && !terminal ? cadence : 0,
-    refreshWhenHidden: false,
+    refreshWhenHidden,
     refreshWhenOffline: false,
     // Offline ticks are skipped outright: a request fired without a network can only fail.
     isPaused: browserOffline,

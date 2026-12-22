@@ -475,7 +475,7 @@ func (r *Repo) Pending(ctx context.Context, limit int, preferVoIP bool) ([]Pendi
 		                else 2
 		              end,
 		              pt.updated_at desc
-		     limit 1
+		     limit case when o.kind = 'incoming_call' then 1 else 50 end
 		  ) t on true
 		 where o.status = 'PENDING'
 		    or (o.status = 'FAILED' and o.next_attempt_at is not null and o.next_attempt_at <= now())
@@ -619,8 +619,8 @@ func (r *Repo) Register(ctx context.Context, userID, token, platform, kind strin
 	_, err := r.pool.Exec(ctx, `
 		insert into notifications.push_tokens (user_id, token, platform, token_kind)
 		values ($1,$2,$3,$4)
-		on conflict (user_id, token_kind) do update
-		  set token = excluded.token, platform = excluded.platform, updated_at = now()`,
+		on conflict (user_id, token_kind, token) do update
+		  set platform = excluded.platform, updated_at = now()`,
 		userID, token, plat, kind)
 	return err
 }

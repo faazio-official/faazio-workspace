@@ -424,3 +424,82 @@ Checks run locally:
 | `client/mobile`: `npx tsc --noEmit -p tsconfig.json` | pass |
 | `client/web/platform`: `npx tsc --noEmit -p tsconfig.json` | pass |
 | Not run: `next build`, `cmd/dbcheck` / DB-backed tests (no `TEST_DATABASE_URL`), mobile jest | not verified |
+
+
+## Wave 2A implementation record (2026-12-22)
+
+Scope: `MK-01`..`MK-04`, `MK-07`, `MK-08` (P0 rider money, COD cash, reversal propagation,
+deposit/handover, manual payout batches). Evidence class: `VERIFIED_STATIC` unless noted.
+
+- **MK-01 — `PayoutSummary` cash truth**: `server/gateway/internal/delivery/payout_repo.go:395`
+  and `payout_money.go` (`riderHeldCOD`) count only `collected_mode='CASH'`, deduplicated per
+  customer order, minus `COD_REVERSAL` adjustments, approved deposits and PAID-batch netting.
+  Implementation class: `REAL_AND_PERSISTED`.
+- **MK-02 — `COD_REVERSAL` propagation**: `server/gateway/internal/checkout/cancel.go:175`
+  (`ReverseCODPayment`) runs in one transaction, voids linked non-PAID `delivery.delivery_payouts`
+  rows (`status='VOIDED'`, `voided_at`, `void_reason`, `reversal_order_id`), and cancels accrued
+  order-count bonuses that fall below threshold. `overhaul.go` `countPeriodEvents` excludes
+  reversed orders. Implementation class: `REAL_AND_PERSISTED`.
+- **MK-03 — COD cash cap**: `delivery.payout_settings.max_cod_cash_paisa` (global) plus
+  `delivery.zones.max_cod_cash_paisa` (override) via migration
+  `server/supabase/migrations/0263_wave2a_rider_money.sql`. Enforced at dispatch
+  (`handler.go` `filterCodEligible`, `COD_CASH` only), accept under rider row lock
+  (`repo.go` `AcceptOrder`) and manual allocation (`admin_handler.go` `allocateOrder`, Super Admin
+  `codCapOverride` + audited reason). 80%/100% push levels stored on
+  `delivery.delivery_boys.cod_cap_notified_level`. Implementation class: `REAL_AND_PERSISTED`.
+- **MK-04 — COD deposit/handover ledger**: `delivery.cod_deposits` (UNIQUE `utr_ref`,
+  `CHECK amount_paisa > 0`, `PENDING|APPROVED|REJECTED`) + `delivery.cod_deposit_events`;
+  endpoints `/delivery/cod/summary`, `/delivery/cod/deposits`, admin
+  `/admin/delivery/cod-deposits/{id}/{approve|reject}` with district scoping, R2 proof key
+  (`cod-proof/*`) presign, rider push on review. Mobile `PocketScreen.tsx` exposes held vs limit
+  and the declare-deposit modal; admin web `DeliveryMoneyOps.tsx` approves/rejects.
+  Implementation class: `REAL_AND_PERSISTED`.
+- **MK-07 — Manual payout batching/netting**: `delivery.payout_batches` (UNIQUE
+  `(rider_id, period_start)`, `PAID` requires UTR/paid_by/paid_at), create DRAFT idempotent,
+  mark-paid settles unpaid payouts + ACCRUED incentives in one transaction, UTR required and
+  unique, PAID immutable, ON_HOLD/FAILED transitions, rider push notifications. Payout screen
+  shows bonuses, COD held and batches. Implementation class: `REAL_AND_PERSISTED`.
+- **MK-08 — Incentives into payouts**: `delivery.rider_incentives.payout_batch_id`; hitched to
+  payout batches (`accruedBonusTx` / `MarkPayoutBatchPaid`); rider summary exposes accrued/paid.
+  Implementation class: `REAL_AND_PERSISTED`.
+- **Not in Wave 2A**: RazorpayX/Cashfree payout rails (stays manual); `slots.go`, `face.go`,
+  `admin_handler.go` face-gate logic untouched (Wave 2B). No refund UI.
+- **Tests**: `delivery/payout_money_test.go` (cap math, batch math, DB-gated deposit/cap/batch
+  flow), `checkout/reverse_cod_test.go` (DB-gated reversal/void). DB integration cases skipped in
+  this environment (no test database configured).
+- **Checks run**: `go build ./...`, `go test -count=1 ./internal/delivery/... ./internal/checkout/...`
+  passed; mobile `npx tsc --noEmit` passed; portal `npx tsc --noEmit` passed. Not verified:
+  `next build`, migration apply/`dbcheck`, DB integration tests, browser checks.
+
+## Wave 2B — slots, face gate, zone-scoped incentives
+
+- **MK-12 (slots)**: `delivery/slots.go` binds availability/booking to the rider's assigned real
+  zone (`delivery.zones.status` LIVE/SOFT_LAUNCH bookable; PAUSED/DRAFT/ARCHIVED -> 409
+  `ZONE_NOT_BOOKABLE`; missing zone -> 400 `ZONE_REQUIRED`), counts capacity per zone using
+  `delivery.zones.slot_capacity` override or global `payout_settings.slot_capacity`, guards each
+  zone/date/hour with an advisory lock, validates IST 3-day window, and adds
+  `DELETE /delivery/slots/book` (`CancelSlots`, owner-scoped, transactional, IST cutoff ->
+  `SLOT_STARTED`). `0264` adds `rider_slot_bookings.cancelled_at` and a partial unique index for
+  active BOOKED rows. Zone capacity is editable through zone controls (`slotCapacity`).
+  Implementation class: `REAL_AND_PERSISTED`.
+- **Dispatch slot preference**: `slot_dispatch.go` reports riders with a BOOKED slot for the
+  current IST hour and stably prefers candidates whose `HubZone` matches their booked slot.
+  Implementation class: `REAL_AND_PERSISTED`.
+- **Face gate on manual assign**: `admin_handler.go` rejects manual allocation to a rider with
+  `face_check_required` (`409 face_check_required`) unless a Super Admin passes
+  `allowFaceCheckOverride` with `faceCheckOverrideReason`, recorded in the audit trail.
+  Implementation class: `REAL_AND_PERSISTED`.
+- **MK-06 (face hardening)**: handler-level incoming embedding validation (192 dim, finite,
+  unit-norm bounds 0.5–1.5), SHA-256 `embedding_hash` on `face_verification_logs`, 24h replay
+  rejection (`REPLAY_REJECTED`), and private-bucket `selfie_key` validation/persistence. Migration
+  `0264` adds the columns and extends the outcome check. Implementation class:
+  `REAL_AND_PERSISTED`.
+- **Zone-scoped incentives + rider progress**: `incentive_rules.zone_id` (`0264`), rule
+  create/update validates the zone, accrual and `RiderIncentiveStatus` apply global + matching-zone
+  rules, `GET /delivery/incentives/progress` exposes live IST progress, and `PayoutScreen` renders
+  `current / threshold · ₹target` progress with tabular numerals. Admin rule form accepts an
+  optional zone. Implementation class: `REAL_AND_PERSISTED`.
+- **Tests**: `delivery/wave2b_test.go` covers IST cancel cutoff, capacity precedence, dispatch
+  preference ordering, selfie-key validation, incoming embedding bounds, and zone rule filtering.
+  DB integration flows remain skipped without a test database. Not verified: `next build`,
+  migration apply, browser checks.

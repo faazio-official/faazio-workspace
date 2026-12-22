@@ -21,6 +21,8 @@ import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
 import { ms } from '@/utils/responsive';
 import {
   gateway,
+  type DeliveryIncentiveStatus,
+  type PayoutBatch,
   type PayoutSettings,
   type PayoutSummary,
   type RiderPayout,
@@ -91,19 +93,25 @@ export function PayoutScreen(_props: Props) {
   const [selectedPayout, setSelectedPayout] = useState<RiderPayout | null>(null);
   const [summary, setSummary] = useState<PayoutSummary | null>(null);
   const [rateCard, setRateCard] = useState<PayoutSettings | null>(null);
+  const [batches, setBatches] = useState<PayoutBatch[]>([]);
+  const [incentives, setIncentives] = useState<DeliveryIncentiveStatus | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [rows, totals, card] = await Promise.all([
+      const [rows, totals, card, batchRes, incentiveRes] = await Promise.all([
         gateway.getDeliveryPayouts(50),
         gateway.getDeliveryPayoutsSummary().catch(() => null),
         gateway.getDeliveryPayoutSettings().catch(() => null),
+        gateway.getPayoutBatches(10).catch(() => ({ items: [] as PayoutBatch[] })),
+        gateway.getDeliveryIncentives().catch(() => null),
       ]);
       setPayouts(Array.isArray(rows) ? rows : []);
       setSummary(totals);
       setRateCard(card);
+      setBatches(Array.isArray(batchRes?.items) ? batchRes.items : []);
+      setIncentives(incentiveRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load your payouts.');
     } finally {
@@ -153,18 +161,77 @@ export function PayoutScreen(_props: Props) {
             {summary && summary.codCollectedPaisa > 0 ? (
               <View style={styles.codRow}>
                 <View style={styles.flex}>
-                  <AppText style={styles.codLabel}>COD cash collected</AppText>
+                  <AppText style={styles.codLabel}>COD cash in hand</AppText>
                   <AppText style={styles.codNote}>
-                    Held for the hub at settlement — not part of your payout.
+                    {summary.codLimitPaisa != null
+                      ? `Held ${headlineRupees(summary.codHeldPaisa ?? summary.codCollectedPaisa)} of ${headlineRupees(summary.codLimitPaisa)} limit — netted against your payout.`
+                      : 'Held for the hub at settlement — not part of your payout.'}
                   </AppText>
                 </View>
                 <AppText style={styles.codValue}>
-                  {headlineRupees(summary.codCollectedPaisa)}
+                  {headlineRupees(summary.codHeldPaisa ?? summary.codCollectedPaisa)}
+                </AppText>
+              </View>
+            ) : null}
+
+            {summary && ((summary.incentivesAccruedPaisa ?? 0) > 0 || (summary.incentivesPaidPaisa ?? 0) > 0) ? (
+              <View style={styles.codRow}>
+                <View style={styles.flex}>
+                  <AppText style={styles.codLabel}>Bonuses</AppText>
+                  <AppText style={styles.codNote}>Accrued and paid incentives are added to your payout batch.</AppText>
+                </View>
+                <AppText style={styles.codValue}>
+                  {headlineRupees((summary.incentivesAccruedPaisa ?? 0) + (summary.incentivesPaidPaisa ?? 0))}
                 </AppText>
               </View>
             ) : null}
 
             <AppText style={styles.note}>{rateCardNote(rateCard)}</AppText>
+
+            {batches.length > 0 ? (
+              <>
+                <DPSectionHeader title="Weekly payout batches" style={styles.section} />
+                {batches.map((batch) => (
+                  <DPSectionCard key={batch.batchId} style={styles.row}>
+                    <View style={styles.rowTop}>
+                      <AppText style={styles.rowTitle}>
+                        {batch.periodStart} – {batch.periodEnd}
+                      </AppText>
+                      <DPStatusPill status={batch.status} />
+                    </View>
+                    <View style={styles.rowAmount}>
+                      <AppText style={styles.rowTotalLabel}>Net payable</AppText>
+                      <AppText style={styles.rowTotal}>{headlineRupees(batch.netPayablePaisa)}</AppText>
+                    </View>
+                    <AppText style={styles.codNote}>
+                      Delivery {headlineRupees(batch.grossEarningsPaisa)} + bonuses{' '}
+                      {headlineRupees(batch.bonusPaisa)} − COD held{' '}
+                      {headlineRupees(batch.heldCodDeductedPaisa)}
+                      {batch.carryForwardDebtPaisa > 0
+                        ? ` · ${headlineRupees(batch.carryForwardDebtPaisa)} carries forward`
+                        : ''}
+                      {batch.utrRef ? ` · UTR ${batch.utrRef}` : ''}
+                    </AppText>
+                  </DPSectionCard>
+                ))}
+              </>
+            ) : null}
+
+            {incentives && !incentives.restricted && incentives.rules.length > 0 ? (
+              <>
+                <DPSectionHeader title="Incentive progress" style={styles.section} />
+                <DPSectionCard>
+                  {incentives.rules.map((r) => (
+                    <View key={r.ruleId} style={styles.rowTop}>
+                      <AppText style={styles.rowTitle}>{r.title}</AppText>
+                      <AppText style={[styles.rowTotal, { fontVariant: ['tabular-nums'] }]}>
+                        {`${r.current} / ${r.threshold} · ${headlineRupees(r.bonusPaisa)} target`}
+                      </AppText>
+                    </View>
+                  ))}
+                </DPSectionCard>
+              </>
+            ) : null}
 
             {error ? <AppText style={styles.error}>{error}</AppText> : null}
 
