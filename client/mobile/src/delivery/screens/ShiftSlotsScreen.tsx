@@ -58,6 +58,7 @@ export function ShiftSlotsScreen({ navigation }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [booking, setBooking] = useState(false);
+  const [cancelling, setCancelling] = useState<string | null>(null);
   const [dayIndex, setDayIndex] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
@@ -130,6 +131,21 @@ export function ShiftSlotsScreen({ navigation }: Props) {
       return next;
     });
   }, [allSelected, selectable]);
+
+  const cancelSlot = useCallback(async (slot: DeliverySlotView) => {
+    setCancelling(slotKey(slot));
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await gateway.cancelDeliverySlots([{ date: slot.date, hour: slot.hour }]);
+      setSlots(res.grid);
+      setNotice(`${slot.label} cancelled.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not cancel that slot.');
+    } finally {
+      setCancelling(null);
+    }
+  }, []);
 
   const confirm = useCallback(async () => {
     const refs: DeliverySlotRef[] = selectable
@@ -344,6 +360,19 @@ export function ShiftSlotsScreen({ navigation }: Props) {
                                 : 'Full'}
                           </AppText>
                         </View>
+                        {slot.status === 'BOOKED' ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Cancel ${slot.label}`}
+                            disabled={cancelling === key}
+                            onPress={() => void cancelSlot(slot)}
+                            style={styles.selectAll}
+                          >
+                            <AppText style={styles.selectAllText}>
+                              {cancelling === key ? 'Cancelling…' : 'Cancel'}
+                            </AppText>
+                          </Pressable>
+                        ) : null}
                       </View>
                       <AppText style={[styles.slotPay, !isOpen && styles.muted]}>
                         Est. {rupees(slot.payoutMinPaisa)}–{rupees(slot.payoutMaxPaisa)}/hr

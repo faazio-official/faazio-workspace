@@ -60,6 +60,7 @@ export function DeliveryControlsBoard() {
   const [markNote, setMarkNote] = useState("");
 
   const [ruleTitle, setRuleTitle] = useState("");
+  const [ruleZoneId, setRuleZoneId] = useState("");
   const [ruleMetric, setRuleMetric] = useState<DeliveryIncentiveMetric>("DAILY_ORDERS");
   const [ruleThreshold, setRuleThreshold] = useState("5");
   const [ruleBonus, setRuleBonus] = useState("40");
@@ -154,6 +155,7 @@ export function DeliveryControlsBoard() {
     void act("Incentive rule created", async () => {
       await createDeliveryIncentiveRule({
         title: ruleTitle.trim(),
+        ...(ruleZoneId.trim() ? { zoneId: ruleZoneId.trim() } : {}),
         metric: ruleMetric,
         threshold,
         bonusPaisa,
@@ -173,6 +175,7 @@ export function DeliveryControlsBoard() {
         threshold: rule.threshold,
         bonusPaisa: rule.bonusPaisa,
         active: !rule.active,
+        ...(rule.zoneId ? { zoneId: rule.zoneId } : {}),
         validFrom: rule.validFrom,
         validTo: rule.validTo ?? null,
       }),
@@ -338,6 +341,13 @@ export function DeliveryControlsBoard() {
             value={ruleTitle}
             onChange={(e) => setRuleTitle(e.target.value)}
           />
+          <Input
+            className="h-[36px] w-36"
+            placeholder="Zone ID (blank = all)"
+            value={ruleZoneId}
+            onChange={(e) => setRuleZoneId(e.target.value)}
+            aria-label="Zone ID"
+          />
           <select
             className="h-[36px] rounded-md border border-border bg-background px-2 text-[13px] text-foreground"
             value={ruleMetric}
@@ -378,6 +388,7 @@ export function DeliveryControlsBoard() {
             <TableHeader>
               <TableRow>
                 <TableHead>Title</TableHead>
+                <TableHead>Zone</TableHead>
                 <TableHead>Metric</TableHead>
                 <TableHead className="text-right">Threshold</TableHead>
                 <TableHead className="text-right">Bonus</TableHead>
@@ -389,6 +400,7 @@ export function DeliveryControlsBoard() {
               {rules.map((rule) => (
                 <TableRow key={rule.ruleId} className="h-12">
                   <TableCell className="text-[13px] font-medium">{rule.title}</TableCell>
+                  <TableCell className="text-[12px]">{rule.zoneId || "All zones"}</TableCell>
                   <TableCell className="text-[12px]">
                     {METRICS.find((m) => m.key === rule.metric)?.label ?? rule.metric}
                   </TableCell>

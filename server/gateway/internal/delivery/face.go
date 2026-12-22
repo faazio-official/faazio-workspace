@@ -76,6 +76,7 @@ const (
 	FaceCodeAlreadyEnrol  = "FACE_ALREADY_REGISTERED"
 	FaceCodeCheckRequired = "FACE_CHECK_REQUIRED"
 	FaceCodeRateLimited   = "RATE_LIMITED"
+	FaceCodeReplay        = "REPLAY_REJECTED"
 	// Gate reasons stored in delivery_boys.face_check_reason (0241 check constraint).
 	FaceCheckReasonShift   = "SHIFT_START"
 	FaceCheckReasonRandom  = "RANDOM_MID_SHIFT"
@@ -154,6 +155,7 @@ type faceEmbeddingRequest struct {
 	LivenessScore float64   `json:"livenessScore"`
 	Nonce         string    `json:"nonce"`
 	Pose          string    `json:"pose,omitempty"`
+	SelfieKey     string    `json:"selfieKey,omitempty"`
 }
 
 // faceRegisterRequest is the body of POST /delivery/face/register: the 3-pose enrollment.
@@ -163,6 +165,7 @@ type faceRegisterRequest struct {
 	Right         []float64 `json:"right"`
 	LivenessScore float64   `json:"livenessScore"`
 	Nonce         string    `json:"nonce"`
+	SelfieKey     string    `json:"selfieKey,omitempty"`
 }
 
 // normalizeEmbedding validates and L2-normalizes a client embedding. A wrong length, a NaN/Inf
@@ -188,6 +191,47 @@ func normalizeEmbedding(v []float64) ([]float32, error) {
 		out[i] = float32(float64(out[i]) / norm)
 	}
 	return out, nil
+}
+
+// embeddingHash is the SHA-256 of the canonical embedding literal, stored on every face attempt so
+// the same captured payload replayed on a fresh nonce is rejected.
+func embeddingHash(v []float32) string {
+	sum := sha256.Sum256([]byte(vectorLiteral(v)))
+	return hex.EncodeToString(sum[:])
+}
+
+// validateIncomingEmbedding enforces the wire contract for client-supplied embeddings: MobileFaceNet
+// emits an L2-normalized vector, so a norm far from 1 means a malformed or synthetic payload.
+func validateIncomingEmbedding(raw []float64) error {
+	if len(raw) != FaceEmbeddingDim {
+		return fmt.Errorf("embedding must have %d components, got %d", FaceEmbeddingDim, len(raw))
+	}
+	var sum float64
+	for _, v := range raw {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("embedding contains a non-finite value")
+		}
+		sum += v * v
+	}
+	norm := math.Sqrt(sum)
+	if norm < 0.5 || norm > 1.5 {
+		return fmt.Errorf("embedding is not unit-normalized (norm %.3f)", norm)
+	}
+	return nil
+}
+
+// normalizeSelfieKey validates a private-bucket object key (never a public URL). An empty key is
+// allowed when an older client does not upload a snapshot.
+func normalizeSelfieKey(raw string) (string, error) {
+	key := strings.TrimSpace(raw)
+	if key == "" {
+		return "", nil
+	}
+	if len(key) > 512 || strings.Contains(key, "://") || strings.Contains(key, "..") ||
+		strings.HasPrefix(key, "/") || strings.HasPrefix(key, "http") {
+		return "", errors.New("selfieKey must be a private bucket object key, not a URL or path traversal")
+	}
+	return key, nil
 }
 
 // validateEmbeddingPlausibility blocks the fake vectors a replayed or synthesized payload can
@@ -402,24 +446,32 @@ func faceScoreArg(v float64) any {
 
 // logFaceAttempt writes one immutable audit row outside a transaction (the nonce-invalid and
 // degenerate-vector paths, where there is nothing to commit).
-func logFaceAttempt(ctx context.Context, r *Repo, riderID, mode, challengeType string, liveness, similarity float64, outcome string) error {
+func logFaceAttempt(ctx context.Context, r *Repo, riderID, mode, challengeType string, liveness, similarity float64, outcome string, meta ...faceLogMeta) error {
+	m := faceLogMeta{}
+	if len(meta) > 0 {
+		m = meta[0]
+	}
 	_, err := r.pool.Exec(ctx, `
 		insert into delivery.face_verification_logs
-		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome)
-		values ($1,$2,$3,$4,$5,$6,$7)`,
+		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome, embedding_hash, selfie_key)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		"fv-"+shortID(), riderID, mode, challengeType,
-		faceScoreArg(liveness), faceScoreArg(similarity), outcome)
+		faceScoreArg(liveness), faceScoreArg(similarity), outcome, m.Hash, m.SelfieKey)
 	return err
 }
 
 // logFaceAttemptTx is the in-transaction variant so a decision and its audit row commit together.
-func logFaceAttemptTx(ctx context.Context, tx pgx.Tx, riderID, mode, challengeType string, liveness, similarity float64, outcome string) error {
+func logFaceAttemptTx(ctx context.Context, tx pgx.Tx, riderID, mode, challengeType string, liveness, similarity float64, outcome string, meta ...faceLogMeta) error {
+	m := faceLogMeta{}
+	if len(meta) > 0 {
+		m = meta[0]
+	}
 	_, err := tx.Exec(ctx, `
 		insert into delivery.face_verification_logs
-		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome)
-		values ($1,$2,$3,$4,$5,$6,$7)`,
+		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome, embedding_hash, selfie_key)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 		"fv-"+shortID(), riderID, mode, challengeType,
-		faceScoreArg(liveness), faceScoreArg(similarity), outcome)
+		faceScoreArg(liveness), faceScoreArg(similarity), outcome, m.Hash, m.SelfieKey)
 	return err
 }
 
@@ -429,10 +481,19 @@ func logFaceAttemptTx(ctx context.Context, tx pgx.Tx, riderID, mode, challengeTy
 // owner's face, and it flags a duplicate face against another rider's anchor (pgvector). It
 // never stamps face_verified_at: only a real passing /verify may, so enrolment alone never
 // satisfies the shift gate.
-func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseSet, liveness float64, nonce string) (FaceRegisterResult, error) {
+func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseSet, liveness float64, nonce string, selfieKey ...string) (FaceRegisterResult, error) {
 	if err := r.ready(); err != nil {
 		return FaceRegisterResult{}, err
 	}
+	selfie := ""
+	if len(selfieKey) > 0 {
+		k, err := normalizeSelfieKey(selfieKey[0])
+		if err != nil {
+			return FaceRegisterResult{}, err
+		}
+		selfie = k
+	}
+	regHash := embeddingHash(poses.Front)
 	// The 3-pose enrollment is the identity: no pose, no registration.
 	for _, v := range [][]float32{poses.Front, poses.Left, poses.Right} {
 		if err := validateEmbeddingPlausibility(v); err != nil {
@@ -535,7 +596,7 @@ func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseS
 		}
 	}
 
-	if err := logFaceAttemptTx(ctx, tx, riderID, "REGISTER", challengeType, liveness, math.NaN(), "PASS"); err != nil {
+	if err := logFaceAttemptTx(ctx, tx, riderID, "REGISTER", challengeType, liveness, math.NaN(), "PASS", faceLogMeta{Hash: regHash, SelfieKey: selfie}); err != nil {
 		return FaceRegisterResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -556,10 +617,20 @@ func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseS
 // FaceAnchorRefreshThreshold it refreshes that pose's secondary template — never the anchor, so a
 // slow drift can never poison the identity reference. A borderline pass (0.72-0.84) updates
 // nothing.
-func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float32, pose string, liveness float64, nonce string) (FaceVerifyResult, error) {
+func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float32, pose string, liveness float64, nonce string, selfieKey ...string) (FaceVerifyResult, error) {
 	if err := r.ready(); err != nil {
 		return FaceVerifyResult{}, err
 	}
+	selfie := ""
+	if len(selfieKey) > 0 {
+		k, err := normalizeSelfieKey(selfieKey[0])
+		if err != nil {
+			return FaceVerifyResult{}, err
+		}
+		selfie = k
+	}
+	verifyHash := embeddingHash(candidate)
+	meta := faceLogMeta{Hash: verifyHash, SelfieKey: selfie}
 	if err := validateEmbeddingPlausibility(candidate); err != nil {
 		return FaceVerifyResult{}, err
 	}
@@ -594,6 +665,30 @@ func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float
 	}
 	if !hasAnchor {
 		return FaceVerifyResult{}, ErrFaceNotRegistered
+	}
+
+	// Reject a replayed captured embedding reused with a fresh nonce within 24 hours.
+	var replayed bool
+	if err := tx.QueryRow(ctx, `
+		select exists(
+			select 1 from delivery.face_verification_logs
+			 where rider_id=$1 and embedding_hash=$2
+			   and outcome in ('PASS','RETRY_SOFT_FAIL','HARD_FAIL_PENALTY')
+			   and created_at > now() - interval '24 hours')`, riderID, verifyHash).Scan(&replayed); err != nil {
+		return FaceVerifyResult{}, err
+	}
+	if replayed {
+		ct := ""
+		if consumed, cerr := consumeChallenge(ctx, tx, riderID, nonce); cerr == nil {
+			ct = consumed
+		}
+		if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", ct, liveness, math.NaN(), FaceCodeReplay, meta); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return FaceVerifyResult{}, err
+		}
+		return FaceVerifyResult{Verified: false, Code: FaceCodeReplay}, nil
 	}
 
 	// The decision is the best match over the anchor and every stored pose template, so an
@@ -726,7 +821,7 @@ func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float
 			return FaceVerifyResult{}, err
 		}
 	}
-	if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", challengeType, liveness, similarity, "PASS"); err != nil {
+	if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", challengeType, liveness, similarity, "PASS", meta); err != nil {
 		return FaceVerifyResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -968,6 +1063,12 @@ func (h *Handler) registerFace(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusForbidden, FaceCodeNonceInvalid, "a challenge nonce is required")
 		return
 	}
+	for _, raw := range [][]float64{req.Front, req.Left, req.Right} {
+		if berr := validateIncomingEmbedding(raw); berr != nil {
+			httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, berr.Error())
+			return
+		}
+	}
 	front, err := normalizeEmbedding(req.Front)
 	if err != nil {
 		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
@@ -994,8 +1095,13 @@ func (h *Handler) registerFace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	selfieKey, serr := normalizeSelfieKey(req.SelfieKey)
+	if serr != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_selfie_key", serr.Error())
+		return
+	}
 	result, err := h.repo.RegisterFace(r.Context(), rider.RiderID,
-		FacePoseSet{Front: front, Left: left, Right: right}, req.LivenessScore, nonce)
+		FacePoseSet{Front: front, Left: left, Right: right}, req.LivenessScore, nonce, selfieKey)
 	switch {
 	case errors.Is(err, ErrFaceAlreadyRegistered):
 		httpx.Fail(w, http.StatusConflict, FaceCodeAlreadyEnrol,
@@ -1054,6 +1160,10 @@ func (h *Handler) verifyFace(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusForbidden, FaceCodeNonceInvalid, "a challenge nonce is required")
 		return
 	}
+	if berr := validateIncomingEmbedding(req.Embedding); berr != nil {
+		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, berr.Error())
+		return
+	}
 	embedding, err := normalizeEmbedding(req.Embedding)
 	if err != nil {
 		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, err.Error())
@@ -1068,8 +1178,13 @@ func (h *Handler) verifyFace(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, FaceCodeDegenerateVec, perr.Error())
 		return
 	}
+	selfieKey, serr := normalizeSelfieKey(req.SelfieKey)
+	if serr != nil {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_selfie_key", serr.Error())
+		return
+	}
 	result, err := h.repo.VerifyFace(r.Context(), rider.RiderID, embedding,
-		strings.ToUpper(strings.TrimSpace(req.Pose)), req.LivenessScore, nonce)
+		strings.ToUpper(strings.TrimSpace(req.Pose)), req.LivenessScore, nonce, selfieKey)
 	switch {
 	case errors.Is(err, ErrFaceNotRegistered):
 		httpx.Fail(w, http.StatusConflict, FaceCodeNotRegistered, "register a face before verifying")
