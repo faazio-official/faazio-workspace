@@ -83,6 +83,23 @@ Migrations: CI applies them on merge to `main` (`deploy-migrations.yml`); manual
 - Run Gradle / native builds locally; hardcode secrets; bypass auth or security policies.
 - Claim a doc or graph sync happened unless it actually did.
 
+## Spec-Anchored Behavior Guardrails
+
+- **Source of truth:** Read only the relevant flow spec(s) in `docs/flows/` and superseding
+  ADRs in `docs/decisions/`. Do NOT load `docs/FAAZIO_USER_FLOW_GUIDE.md` (legacy master guide)
+  into context unless explicitly asked for historical comparison.
+- **Delta-first for behavior changes:** For new features or business-rule changes, run
+  `/spec-delta` to draft `ADDED / MODIFIED / REMOVED / RENAMED` deltas before editing code.
+  Escape hatch: skip spec ceremony for tiny bug fixes, typos, styling tweaks, or 1-file
+  refactors that do not change behavior.
+- **Test-independence rule:** Acceptance tests mapped in `docs/flows/TRACEABILITY.md` are the
+  contract. Do NOT weaken, delete, or rewrite their assertions to make code pass. If code and
+  spec/test conflict, STOP and flag `[CONFLICT]` for human review.
+- **Sync on exit 0 only:** Run `/spec-sync <slug>` only after the linked acceptance test exits
+  `0` (via `scripts/verify-local.sh` for local runtime/DB/E2E tests).
+- **Separation of concerns:** Keep active slices/TODOs in `.planning/STATE.md`, never inside
+  `docs/flows/` or `docs/decisions/`.
+
 ## Git & Branching Guardrails (Strict)
 
 Full workflow: `.agents/skills/git-hygiene/SKILL.md`.
