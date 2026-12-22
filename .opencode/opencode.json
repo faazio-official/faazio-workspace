@@ -11,5 +11,56 @@
       ],
       "enabled": true
     }
+  },
+  "permission": {
+    "read": {
+      "**/.env": "deny",
+      "**/.env.*": "deny",
+      "**/.env.example": "allow",
+      "**/.env*.example": "allow",
+      "**/keystore*": "deny",
+      "**/*.jks": "deny"
+    },
+    "edit": {
+      "**/.env": "deny",
+      "**/.env.*": "deny",
+      "**/.env.example": "allow",
+      "**/.env*.example": "allow",
+      ".github/workflows/**": "ask",
+      "android/app/build.gradle": "ask",
+      "android/gradle.properties": "ask",
+      "**/keystore*": "deny",
+      "**/*.jks": "deny"
+    },
+    "bash": {
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git log*": "allow",
+      "git show*": "allow",
+      "git blame*": "allow",
+      "git rev-parse*": "allow",
+      "git ls-files*": "allow",
+      "git fetch*": "allow",
+      "make verify*": "allow",
+      "make verify-go": "allow",
+      "make verify-web": "allow",
+      "make verify-mobile": "allow",
+      "make test-frontend": "allow",
+      "make test-landing": "allow",
+      "make verify-probe": "allow",
+      "make gen-types": "allow",
+      "make contracts": "allow",
+      "git commit*": "ask",
+      "git push*": "ask",
+      "git branch*": "ask",
+      "git checkout -b*": "ask",
+      "git switch -c*": "ask",
+      "git merge*": "ask",
+      "git rebase*": "ask",
+      "git reset*": "ask",
+      "git tag*": "ask",
+      "git stash*": "ask"
+    },
+    "webfetch": "allow"
   }
 }
