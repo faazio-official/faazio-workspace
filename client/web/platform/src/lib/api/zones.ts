@@ -25,6 +25,7 @@ export interface AdminZone {
   pricingOverride?: Record<string, unknown>;
   manualSurgeAmountPaisa: number;
   manualSurgeExpiresAt?: string;
+  slotCapacity?: number;
   spilloverEnabled: boolean;
   spilloverWaitSeconds: number;
   neighborZoneIds: string[];
@@ -144,6 +145,7 @@ export function updateZoneControls(
     verticalFoodLive?: boolean;
     verticalMartLive?: boolean;
     verticalPharmaLive?: boolean;
+    slotCapacity?: number;
     manualSurgeAmountPaisa?: number;
     autoRevertMinutes?: 60 | 120 | 180 | 1440;
     spilloverEnabled?: boolean;

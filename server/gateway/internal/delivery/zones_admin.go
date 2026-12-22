@@ -45,6 +45,8 @@ type AdminZone struct {
 	ZoneCashHeadName       string          `json:"zoneCashHeadName,omitempty"`
 	ZoneCashHeadPhone      string          `json:"zoneCashHeadPhone,omitempty"`
 	ZoneCashHeadUPI        string          `json:"zoneCashHeadUpi,omitempty"`
+	MaxCodCashPaisa        *int64          `json:"maxCodCashPaisa,omitempty"`
+	SlotCapacity           *int            `json:"slotCapacity,omitempty"`
 	PricingOverride        json.RawMessage `json:"pricingOverride,omitempty"`
 	ManualSurgeAmountPaisa int             `json:"manualSurgeAmountPaisa"`
 	ManualSurgeExpiresAt   string          `json:"manualSurgeExpiresAt,omitempty"`
@@ -602,6 +604,7 @@ func (h *Handler) adminZonesStatus(w http.ResponseWriter, r *http.Request) {
 type zoneControlsRequest struct {
 	VerticalFoodLive       *bool   `json:"verticalFoodLive"`
 	VerticalMartLive       *bool   `json:"verticalMartLive"`
+	SlotCapacity           *int    `json:"slotCapacity"`
 	VerticalPharmaLive     *bool   `json:"verticalPharmaLive"`
 	ManualSurgeAmountPaisa *int    `json:"manualSurgeAmountPaisa"`
 	AutoRevertMinutes      *int    `json:"autoRevertMinutes"`
@@ -611,6 +614,7 @@ type zoneControlsRequest struct {
 	ZoneCashHeadName       *string `json:"zoneCashHeadName"`
 	ZoneCashHeadPhone      *string `json:"zoneCashHeadPhone"`
 	ZoneCashHeadUPI        *string `json:"zoneCashHeadUpi"`
+	MaxCodCashPaisa        *int64  `json:"maxCodCashPaisa"`
 }
 
 // adminZoneControls handles PATCH /admin/zones/{zoneId}/controls: independent app switches,
@@ -653,6 +657,10 @@ func (h *Handler) adminZoneControls(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SpilloverWaitSeconds != nil && (*req.SpilloverWaitSeconds < 0 || *req.SpilloverWaitSeconds > 900) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "spilloverWaitSeconds must be between 0 and 900")
+		return
+	}
+	if req.MaxCodCashPaisa != nil && *req.MaxCodCashPaisa < 0 {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "maxCodCashPaisa cannot be negative")
 		return
 	}
 	updated, err := h.repo.UpdateZoneControls(r.Context(), zone, req)
@@ -852,6 +860,8 @@ const zoneColumns = `z.zone_id, z.zone_code, z.zone_name, z.district_code, dm.di
 	z.is_active, z.vertical_food_live, z.vertical_mart_live, z.vertical_pharma_live,
 	coalesce(z.zone_cash_head_id, ''), coalesce(z.zone_cash_head_name, ''),
 	coalesce(z.zone_cash_head_phone, ''), coalesce(z.zone_cash_head_upi, ''),
+	z.max_cod_cash_paisa,
+	z.slot_capacity,
 	z.pricing_override_json,
 	case when z.manual_surge_expires_at is not null and z.manual_surge_expires_at <= now()
 	     then 0 else z.manual_surge_amount_paisa end,
@@ -873,6 +883,7 @@ func scanAdminZoneFields(z *AdminZone, scan func(...any) error, extra ...any) er
 		&z.StateCode, &z.StateName, &z.Status, &z.Resolution, &z.BoundaryVersion,
 		&z.IsActive, &z.VerticalFoodLive, &z.VerticalMartLive, &z.VerticalPharmaLive,
 		&z.ZoneCashHeadID, &z.ZoneCashHeadName, &z.ZoneCashHeadPhone, &z.ZoneCashHeadUPI,
+		&z.MaxCodCashPaisa, &z.SlotCapacity,
 		&pricing, &z.ManualSurgeAmountPaisa, &surgeAt, &z.SpilloverEnabled, &z.SpilloverWaitSeconds,
 		&z.NeighborZoneIDs, &z.SoftLaunchPhones, &z.CentroidLat, &z.CentroidLng,
 		&z.AreaSqKm, &createdAt, &updatedAt,
@@ -1577,6 +1588,15 @@ func (r *Repo) UpdateZoneControls(ctx context.Context, zone AdminZone, req zoneC
 	if req.VerticalFoodLive != nil {
 		add("vertical_food_live", *req.VerticalFoodLive)
 	}
+	if req.SlotCapacity != nil {
+		if *req.SlotCapacity == 0 {
+			add("slot_capacity", nil)
+		} else if *req.SlotCapacity < 1 || *req.SlotCapacity > 500 {
+			return AdminZone{}, fmt.Errorf("%w: slotCapacity must be 1..500 or 0 to clear", ErrConflict)
+		} else {
+			add("slot_capacity", *req.SlotCapacity)
+		}
+	}
 	if req.VerticalMartLive != nil {
 		add("vertical_mart_live", *req.VerticalMartLive)
 	}
@@ -1610,6 +1630,9 @@ func (r *Repo) UpdateZoneControls(ctx context.Context, zone AdminZone, req zoneC
 	}
 	if req.ZoneCashHeadUPI != nil {
 		add("zone_cash_head_upi", strings.TrimSpace(*req.ZoneCashHeadUPI))
+	}
+	if req.MaxCodCashPaisa != nil {
+		add("max_cod_cash_paisa", *req.MaxCodCashPaisa)
 	}
 	_, err := r.pool.Exec(ctx,
 		`update delivery.zones set `+strings.Join(sets, ", ")+` where zone_id = $1`, args...)
