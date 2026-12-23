@@ -130,6 +130,12 @@ jobs:
           WEB_PORTAL_URL: ${{ vars.WEB_PORTAL_URL || secrets.WEB_PORTAL_URL || 'https://app.faazio.com' }}
 
       - name: Module boundaries + UI hygiene
+        env:
+          APP_VARIANT: ${{ github.event.inputs.app }}
+          CONFIGURE_PLATFORM: android
+          BUILD_VARIANT: debug
+          GATEWAY_URL: ${{ github.event.inputs.gateway_url || vars.GATEWAY_URL || 'https://api.faazio.com' }}
+          WEB_PORTAL_URL: ${{ vars.WEB_PORTAL_URL || secrets.WEB_PORTAL_URL || 'https://app.faazio.com' }}
         run: |
           npm run check:boundaries
           npm run check:ui

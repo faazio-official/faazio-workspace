@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import AppText from '@/components/AppText';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { DPButton, DPField } from '@/components/shared/dp';
+import { Check } from 'lucide-react-native';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
 import { hs, ms, vs } from '@/utils/responsive';
 
@@ -68,7 +69,7 @@ export function PickupOtpSheet({ visible, busy = false, error = null, onClose, o
           style={styles.checkRow}
         >
           <View style={[styles.checkbox, sealed && styles.checkboxOn]}>
-            {sealed ? <AppText style={styles.checkmark}>✓</AppText> : null}
+            {sealed ? <Check size={ms(14)} color="#ffffff" strokeWidth={2.5} /> : null}
           </View>
           <AppText style={styles.checkLabel}>Bag sealed &amp; item count checked</AppText>
         </Pressable>
@@ -111,6 +112,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   checkboxOn: { backgroundColor: DELIVERY.brand },
-  checkmark: { color: '#ffffff', fontSize: ms(13), fontWeight: '700', lineHeight: ms(16) },
   checkLabel: { ...DP_TYPE.body, color: DELIVERY.ink, flex: 1 },
 });
