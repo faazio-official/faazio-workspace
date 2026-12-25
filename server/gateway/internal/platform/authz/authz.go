@@ -65,6 +65,19 @@ func buildEither() map[string][]string {
 	// delivery.dispatch (and delivery.read for the board itself). Either opens it.
 	add([]string{"districts.read", "delivery.dispatch"},
 		"GET /admin/zones/{zoneId}/health")
+	// A district admin manages its own team through hierarchy.districtTeam.allow; the hierarchy
+	// repo still narrows every row/edit to the caller's district and requires the delegation
+	// flag, so opening the route never adds cross-district visibility.
+	add([]string{"portalUsers.read", "hierarchy.districtTeam.allow"},
+		"GET /admin/hierarchy/admins",
+		"GET /admin/hierarchy/admins/{id}",
+		"GET /admin/hierarchy/capabilities")
+	add([]string{"portalUsers.manage", "hierarchy.districtTeam.allow"},
+		"POST /admin/hierarchy/admins",
+		"PATCH /admin/hierarchy/admins/{id}",
+		"DELETE /admin/hierarchy/admins/{id}")
+	add([]string{"audit.read", "hierarchy.districtTeam.allow"},
+		"GET /admin/hierarchy/admins/{id}/history")
 	return m
 }
 

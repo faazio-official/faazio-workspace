@@ -303,7 +303,13 @@ export function sellerNavItems(sector?: Sector | null): NavItem[] {
 
 export const DISTRICT_ADMIN_NAV: NavItem[] = [
   { label: "Dashboard", to: "/admin/district", icon: Gauge, group: "Overview", exact: true },
-  { label: "Team", to: "/admin/district/team", icon: UserCog, group: "Overview", capability: "portalUsers.read" },
+  {
+    label: "Team",
+    to: "/admin/district/team",
+    icon: UserCog,
+    group: "Overview",
+    anyOf: ["portalUsers.read", "hierarchy.districtTeam.allow"],
+  },
   { label: "Sellers", to: "/admin/district/sellers", icon: Users, group: "Supply", capability: "sellers.read" },
   { label: "Customers", to: "/admin/district/customers", icon: Users, group: "Supply", capability: "customers.read" },
   { label: "Riders", to: "/admin/district/delivery-boys", icon: Truck, group: "Supply", capability: "riders.read" },

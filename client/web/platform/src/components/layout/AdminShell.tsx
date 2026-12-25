@@ -164,8 +164,10 @@ export function AdminShell({
               "JILLA_ADMIN",
               "JILLA_SUB_ADMIN",
               "SUPER_ADMIN",
+              "SUPER_SUB_ADMIN",
+              "SUPER_ZONAL_ADMIN",
             ]
-          : ["SUPER_ADMIN", "SUPER_SUB_ADMIN", "SUPER_ZONAL_ADMIN", "JILLA_ADMIN", "JILLA_SUB_ADMIN"]
+          : ["SUPER_ADMIN", "SUPER_SUB_ADMIN", "SUPER_ZONAL_ADMIN"]
       }
     >
       <div className="flex min-h-screen bg-background lg:h-screen lg:overflow-hidden">

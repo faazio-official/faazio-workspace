@@ -51,7 +51,9 @@ export function homeFor(role: Role): string {
     role === "DISTRICT_ADMIN" ||
     role === "DISTRICT_SUB_ADMIN" ||
     role === "ZONAL_ADMIN" ||
-    role === "ZONAL_SUB_ADMIN"
+    role === "ZONAL_SUB_ADMIN" ||
+    role === "JILLA_ADMIN" ||
+    role === "JILLA_SUB_ADMIN"
   )
     return "/admin/district";
   return "/admin/super";

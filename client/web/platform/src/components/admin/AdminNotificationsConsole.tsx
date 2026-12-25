@@ -19,14 +19,19 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime } from "@/lib/format";
 import { useAdminNotifications, useSellerActivity } from "@/lib/api/hooks";
+import { useSession } from "@/lib/hooks/useSession";
+import { can } from "@/lib/auth/permissions";
 import type { AdminNotification, SellerActivity } from "@/lib/api";
 
 const STATUSES = ["ALL", "PENDING", "SENT", "FAILED"] as const;
 
 export function AdminNotificationsConsole() {
+  const session = useSession();
+  const canReadNotifications = can(session, "notifications.read");
+  const canReadActivity = can(session, "sellers.activity.read");
   const [status, setStatus] = useState<string>("ALL");
-  const { items, loading } = useAdminNotifications(status);
-  const { items: activity } = useSellerActivity();
+  const { items, loading } = useAdminNotifications(status, canReadNotifications);
+  const { items: activity } = useSellerActivity(canReadActivity);
   const router = useRouter();
   const pathname = usePathname();
   const superView = pathname?.startsWith("/admin/super") ?? false;
@@ -53,8 +58,9 @@ export function AdminNotificationsConsole() {
     <div className="space-y-4">
       <PageHeader title="Notifications" />
 
-      <SectionCard title="Seller activity">
-        {activity.length === 0 ? (
+      {canReadActivity ? (
+        <SectionCard title="Seller activity">
+          {activity.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No seller activity yet</p>
         ) : (
           <ul className="space-y-2">
@@ -75,26 +81,33 @@ export function AdminNotificationsConsole() {
                 </button>
               </li>
             ))}
-          </ul>
-        )}
-      </SectionCard>
+            </ul>
+          )}
+        </SectionCard>
+      ) : null}
 
       <SectionCard bodyClassName="p-0">
-        <div className="flex flex-wrap items-center gap-1 border-b border-border p-3">
-          {STATUSES.map((option) => (
-            <FilterChip
-              key={option}
-              label={option === "ALL" ? "All" : option.charAt(0) + option.slice(1).toLowerCase()}
-              active={status === option}
-              onClick={() => setStatus(option)}
-            />
-          ))}
-        </div>
+        {canReadNotifications ? (
+          <div className="flex flex-wrap items-center gap-1 border-b border-border p-3">
+            {STATUSES.map((option) => (
+              <FilterChip
+                key={option}
+                label={option === "ALL" ? "All" : option.charAt(0) + option.slice(1).toLowerCase()}
+                active={status === option}
+                onClick={() => setStatus(option)}
+              />
+            ))}
+          </div>
+        ) : null}
 
         <DataShell
           loading={loading && items.length === 0}
-          isEmpty={items.length === 0}
-          empty={<p className="p-6 text-[13px] text-muted-foreground">No notifications</p>}
+          isEmpty={!canReadNotifications || items.length === 0}
+          empty={
+            <p className="p-6 text-[13px] text-muted-foreground">
+              {canReadNotifications ? "No notifications" : "You do not have access to notifications"}
+            </p>
+          }
         >
           <Table>
             <TableHeader>

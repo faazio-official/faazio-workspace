@@ -722,7 +722,7 @@ export function useUnreadNotifications(): { unread: number } {
  * for delivery monitoring, polled every 30s while mounted. `status` filters by delivery state
  * (PENDING / SENT / FAILED); "ALL" leaves it unfiltered.
  */
-export function useAdminNotifications(status: string): {
+export function useAdminNotifications(status: string, enabled = true): {
   items: api.AdminNotification[];
   loading: boolean;
   reload: () => void;
@@ -734,8 +734,9 @@ export function useAdminNotifications(status: string): {
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
-    if (!remoteConfigured()) {
+    if (!enabled || !remoteConfigured()) {
       setItems([]);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -759,7 +760,7 @@ export function useAdminNotifications(status: string): {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [status, version, dataVersion]);
+  }, [status, version, dataVersion, enabled]);
 
   return { items, loading, reload };
 }
@@ -768,7 +769,7 @@ export function useAdminNotifications(status: string): {
  * Admin seller-activity feed (`GET /admin/seller-activity`): new registrations, uploaded KYC
  * documents and fulfilled document requests, polled every 30s while mounted.
  */
-export function useSellerActivity(): {
+export function useSellerActivity(enabled = true): {
   items: api.SellerActivity[];
   loading: boolean;
 } {
@@ -776,8 +777,9 @@ export function useSellerActivity(): {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!remoteConfigured()) {
+    if (!enabled || !remoteConfigured()) {
       setItems([]);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -801,7 +803,7 @@ export function useSellerActivity(): {
       cancelled = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [enabled]);
 
   return { items, loading };
 }
