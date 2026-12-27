@@ -140,6 +140,7 @@ class DeliveryTrackingService : Service() {
 
     /** Set by JS whenever the rider's active order appears or completes (0258). */
     @Volatile
+    @JvmField
     var activeOrder: Boolean = false
 
     fun setActiveOrder(active: Boolean) {
