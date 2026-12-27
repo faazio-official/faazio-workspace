@@ -45,8 +45,7 @@ sources.
 ## Contract changes
 Touching `src/lib/api/index.ts` (the gateway client) or any route handler is a contract change:
 grep for the method/route name across the repo, and update `docs/architecture/web-portal.md`,
-`docs/user-interaction-workflow/seller/web-portal/` and `docs/FAAZIO_USER_FLOW_GUIDE.md` in the
-same change.
+`docs/flows/` (matching flow spec) and `docs/MASTER_AUDIT.md` in the same change.
 
 ## Super Admin audit & release workflow
 

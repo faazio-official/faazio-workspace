@@ -109,6 +109,7 @@ export const SUPER_HUBS = {
   riders: [
     { label: "Riders & applications", to: "/admin/super/delivery-boys", icon: Truck, capability: "riders.read" },
     { label: "Rules & Limits", to: "/admin/super/delivery/controls", icon: ShieldCheck, capability: "riders.read" },
+    { label: "Incentives", to: "/admin/super/incentives", icon: Coins, capability: "riders.manage" },
   ],
   items: [
     { label: "Products", to: "/admin/super/products", icon: Package, capability: "catalog.read" },
@@ -302,7 +303,14 @@ export function sellerNavItems(sector?: Sector | null): NavItem[] {
 }
 
 export const DISTRICT_ADMIN_NAV: NavItem[] = [
-  { label: "Dashboard", to: "/admin/district", icon: Gauge, group: "Overview", exact: true },
+  {
+    label: "Dashboard",
+    to: "/admin/district",
+    icon: Gauge,
+    group: "Overview",
+    exact: true,
+    capability: "analytics.read",
+  },
   {
     label: "Team",
     to: "/admin/district/team",
@@ -319,7 +327,7 @@ export const DISTRICT_ADMIN_NAV: NavItem[] = [
   { label: "Add-on queue", to: "/admin/district/addons/queue", icon: ClipboardList, group: "Supply", capability: "catalog.read" },
   { label: "Pricing audit", to: "/admin/district/pricing-audit", icon: FileSearch, group: "Supply", capability: "pricing.read" },
   { label: "Festival", to: "/admin/district/festival", icon: PartyPopper, group: "Growth", capability: "festival.read" },
-  { label: "Content", to: "/admin/district/content", icon: LayoutGrid, group: "Growth" },
+  { label: "Content", to: "/admin/district/content", icon: LayoutGrid, group: "Growth", capability: "content.manage" },
   { label: "Coupons", to: "/admin/district/coupons", icon: Ticket, group: "Growth", capability: "promo.read" },
   { label: "Orders monitor", to: "/admin/district/orders", icon: Activity, group: "Operations", capability: "orders.read" },
   { label: "Manual allocation", to: "/admin/district/delivery/manual-allocation", icon: Truck, group: "Operations", capability: "delivery.dispatch" },

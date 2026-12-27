@@ -219,6 +219,7 @@ func (h *Handler) Register(r chi.Router) {
 	// never hardcoded on the client. Public alias for the anonymous landing form.
 	r.With(auth.Require).Get("/sellers/contract-tiers", h.listContractTiers)
 	r.Get("/public/sellers/contract-tiers", h.listContractTiers)
+	h.registerContractAdmin(r)
 
 	// Seller-scoped reads/writes + admin moderation. Admin-only actions re-check the role and the
 	// state scope inside the handler so a seller can never moderate their own application.
@@ -786,6 +787,9 @@ type vendorApplication struct {
 	DrugLicenseNumber  string `json:"drugLicenseNumber,omitempty"`
 	DrugLicenseFileKey string `json:"drugLicenseFileKey,omitempty"`
 	DrugLicenseAssetID string `json:"drugLicenseAssetId,omitempty"`
+	// PHARMA shops carry the registered pharmacist who dispenses prescriptions (0265).
+	PharmacistName  string `json:"pharmacistName,omitempty"`
+	PharmacistRegNo string `json:"pharmacistRegNo,omitempty"`
 	// Per-shop payout override; falls back to the account bank when omitted. The full account number
 	// is accepted transiently and masked before it is stored.
 	BankName          string `json:"bankName,omitempty"`
@@ -1412,9 +1416,11 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 			SellerCategoryIDs:    v.CategoryIDs,
 			SellerSubCategoryIDs: v.SubCategoryIDs,
 			DietaryMode:          strings.ToUpper(strings.TrimSpace(v.DietaryMode)),
-			FSSAICertKey: strings.TrimSpace(v.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(v.FSSAIAssetID),
+			FSSAICertKey:         strings.TrimSpace(v.FSSAIFileKey), FSSAICertAssetID: strings.TrimSpace(v.FSSAIAssetID),
 			DrugLicenseNumber: v.DrugLicenseNumber, DrugLicenseCertKey: strings.TrimSpace(v.DrugLicenseFileKey),
 			DrugLicenseCertAssetID: strings.TrimSpace(v.DrugLicenseAssetID),
+			PharmacistName:         strings.TrimSpace(v.PharmacistName),
+			PharmacistRegNo:        strings.TrimSpace(v.PharmacistRegNo),
 			ShopPhotos:             photos,
 			BankName:               v.BankName, BankAccountNumber: v.BankAccountNumber, BankIFSC: v.BankIFSC,
 			BankBeneficiary: v.BankBeneficiary,
@@ -1483,7 +1489,34 @@ func (h *Handler) createApplication(w http.ResponseWriter, r *http.Request, publ
 	}
 
 	h.log(r, "SELLER_CREATE", s.SellerID, nil, redactSeller(s))
+	h.notifyAdminsOfApplication(r.Context(), s)
 	httpx.JSON(w, http.StatusCreated, s)
+}
+
+// notifyAdminsOfApplication nudges Super Admins that a new onboarding application awaits review.
+// Best-effort: the application is already committed and a notification hiccup never fails the submit.
+func (h *Handler) notifyAdminsOfApplication(ctx context.Context, s Seller) {
+	if h.notifier == nil || h.admins == nil {
+		return
+	}
+	ids, err := h.admins.ActiveSuperAdminIDs(ctx)
+	if err != nil {
+		slog.Warn("sellers: admin audience lookup failed", "seller_id", s.SellerID, "err", err)
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	// EnqueueManyInbox, not EnqueueMany: a portal admin holds no push token, and EnqueueMany skips
+	// tokenless recipients before writing a row.
+	if err := h.notifier.EnqueueManyInbox(ctx, ids, "SELLER_APPLICATION_SUBMITTED",
+		"New seller application", s.OwnerName+" · "+s.ContactPhone,
+		map[string]any{
+			"sellerId": s.SellerID,
+			"deepLink": "/admin/super/sellers/" + s.SellerID,
+		}); err != nil {
+		slog.Warn("sellers: admin application notification failed", "seller_id", s.SellerID, "err", err)
+	}
 }
 
 func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
@@ -3169,6 +3202,8 @@ type storeApplicationRequest struct {
 	DrugLicenseNumber   *string `json:"drugLicenseNumber"`
 	DrugLicenseFileKey  *string `json:"drugLicenseFileKey"`
 	DrugLicenseAssetID  *string `json:"drugLicenseAssetId"`
+	PharmacistName      *string `json:"pharmacistName"`
+	PharmacistRegNo     *string `json:"pharmacistRegNo"`
 	// Address/Latitude/Longitude let "Set up your shop" fill in a shop address or map pin the
 	// registration left empty (0232). Absent leaves the stored value alone.
 	Address   *string  `json:"address"`
@@ -3300,6 +3335,24 @@ func (h *Handler) updateStoreApplication(w http.ResponseWriter, r *http.Request)
 			assetID = strings.TrimSpace(*req.DrugLicenseAssetID)
 		}
 		upd.DrugLicenseNumber, upd.DrugLicenseFileKey, upd.DrugLicenseAssetID = number, fileKey, assetID
+	}
+	if req.PharmacistName != nil || req.PharmacistRegNo != nil {
+		name, reg := "", ""
+		if req.PharmacistName != nil {
+			name = strings.TrimSpace(*req.PharmacistName)
+		}
+		if req.PharmacistRegNo != nil {
+			reg = strings.TrimSpace(*req.PharmacistRegNo)
+		}
+		if app != "PHARMA" {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "pharmacist details apply only to a pharmacy")
+			return
+		}
+		if name == "" || reg == "" {
+			httpx.Fail(w, http.StatusBadRequest, "pharmacist_required", "pharmacist name and registration number are required")
+			return
+		}
+		upd.PharmacistName, upd.PharmacistRegNo = name, reg
 	}
 	if req.SellerCategoryID != nil {
 		categoryID := strings.TrimSpace(*req.SellerCategoryID)

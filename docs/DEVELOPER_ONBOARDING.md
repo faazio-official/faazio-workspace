@@ -180,7 +180,7 @@ With none set, call buttons still render but the gateway returns `503 calling_un
 room or number. The only client flag is `CALLING_ENABLED` (default true) in the app env files. New
 native deps (`@100mslive/react-native-hms`, `react-native-callkeep`) and Android permissions mean a
 CI delivery build is required; never run Gradle locally. Flow/status:
-`docs/user-interaction-workflow/delivery/calling/`.
+`docs/flows/INDEX.md` and `docs/MASTER_AUDIT.md`.
 
 ### 4b. Ship a release APK
 
@@ -217,8 +217,7 @@ missing Render `PORTAL_JWT_SECRET` (C) or an unapplied migration (D) apart.
 | `ARCHITECTURE.md` (root) | High-level mobile + future-Chi design |
 | `docs/` (root) | This guide + architecture deep-dives + runbooks |
 | `data/DATA_CONTROL.md` | Data ownership & `@mock`/`@seed`/`@static` status matrix |
-| `PAGE_CATALOG.md` (root) | Every screen/path, with navigation routes |
-| `PENDING_WORK.md` (`client/mobile/`) | Deferred / backlog work ledger |
+| `docs/MASTER_AUDIT.md` | Every screen/path, action matrix, known gaps and deferred work (replaces `PAGE_CATALOG.md` and `PENDING_WORK.md`) |
 
 Key paths: `@/` → `client/mobile/src/`, `@data/` → root `data/`.
 

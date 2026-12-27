@@ -33,6 +33,14 @@ const alertKindStaleAutoDispatch = "STALE_AUTO_DISPATCH"
 
 // AutoDispatchAlertWriter records/resolves the STALE_AUTO_DISPATCH alert when background
 // auto-dispatch fails or recovers. Implemented by alerts.Repo; nil disables alerting.
+// StockReserver manages the FEFO reservation lifecycle written at order placement.
+type StockReserver interface {
+	// CommitStockForOrder marks RESERVED reservations COMMITTED when the seller packs the order.
+	CommitStockForOrder(ctx context.Context, orderID string) error
+	// ReleaseStockForOrder restores unit + batch counts for a cancelled order (idempotent).
+	ReleaseStockForOrder(ctx context.Context, orderID string) error
+}
+
 type AutoDispatchAlertWriter interface {
 	Upsert(ctx context.Context, customerOrderID, kind, district, detail string) error
 	Resolve(ctx context.Context, customerOrderID, kind string) error
@@ -43,6 +51,8 @@ type Handler struct {
 	repo     *Repo
 	service  *Service
 	cache    *cache.Cache
+	// stockReserver releases/commits FEFO stock reservations; nil disables bookkeeping.
+	stockReserver StockReserver
 	audit    contracts.AuditWriter
 	notifier contracts.Notifier
 	coupons  contracts.CouponValidator
@@ -57,7 +67,7 @@ type Handler struct {
 	// checkout order (0086). nil disables POST /prescriptions/{id}/checkout.
 	rxQuotes contracts.PrescriptionQuoteReader
 	// pickup mints (or re-shows) the seller pickup OTP for an active delivery job. nil disables
-	// GET /seller/orders/{orderID}/pickup-otp (and its /pickup-qr alias).
+	// GET /seller/orders/{orderID}/pickup-otp (0194, OTP-only).
 	pickup contracts.PickupHandoverIssuer
 	// jobs follows an order cancellation into the delivery context (0194): before pickup the job is
 	// cancelled, after pickup it becomes a Return-to-Origin. nil leaves the job untouched.
@@ -75,6 +85,45 @@ type Handler struct {
 }
 
 // WithDispatchAlerts wires the durable STALE_AUTO_DISPATCH alert writer. nil disables it.
+// WithStockReserver wires cartstock's FEFO reservation lifecycle (release on cancel, commit on
+// pack). nil disables reservation bookkeeping.
+// notifyLowStock pings the owning store's portal when a reserved SKU crosses its low-stock mark.
+func (h *Handler) notifyLowStock(ctx context.Context, orderID string) {
+	if h.notifier == nil || h.stockReserver == nil {
+		return
+	}
+	ls, ok := h.stockReserver.(interface {
+		LowStockForOrder(context.Context, string) ([]contracts.LowStockAlert, error)
+	})
+	if !ok {
+		return
+	}
+	alerts, err := ls.LowStockForOrder(ctx, orderID)
+	if err != nil || len(alerts) == 0 {
+		return
+	}
+	stores := make([]string, 0, len(alerts))
+	seen := map[string]bool{}
+	names := make([]string, 0, len(alerts))
+	for _, a := range alerts {
+		if !seen[a.StoreID] {
+			seen[a.StoreID] = true
+			stores = append(stores, a.StoreID)
+		}
+		names = append(names, a.Name)
+	}
+	if err := h.notifier.EnqueueSeller(ctx, stores, "SELLER_LOW_STOCK", "Low stock alert",
+		strings.Join(names, ", ")+" reached the low-stock threshold",
+		map[string]any{"orderId": orderID, "products": names}); err != nil {
+		slog.Warn("checkout: low stock notification failed", "order_id", orderID, "err", err)
+	}
+}
+
+func (h *Handler) WithStockReserver(reserver StockReserver) *Handler {
+	h.stockReserver = reserver
+	return h
+}
+
 func (h *Handler) WithDispatchAlerts(w AutoDispatchAlertWriter) *Handler {
 	h.dispatchAlerts = w
 	return h
@@ -105,7 +154,7 @@ func (h *Handler) WithRxQuotes(reader contracts.PrescriptionQuoteReader) *Handle
 	return h
 }
 
-// WithPickupHandover enables the seller pickup QR endpoint (0088). nil leaves it returning 503.
+// WithPickupHandover enables the seller pickup OTP endpoint (0194). nil leaves it returning 503.
 func (h *Handler) WithPickupHandover(issuer contracts.PickupHandoverIssuer) *Handler {
 	h.pickup = issuer
 	return h
@@ -208,6 +257,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/orders/tracking/{orderID}", h.trackOrder)
 		g.Get("/orders/{orderID}", h.getOrder)
 		g.Get("/orders/{orderID}/invoice", h.getInvoice)
+		g.Get("/orders/{orderID}/invoices", h.getInvoices)
 		g.Post("/orders/{orderID}/cancel", h.cancelOrder)
 		g.Post("/orders/{orderID}/payments", h.payOrder)
 		g.Get("/orders/{orderID}/payment-status", h.paymentStatus)
@@ -234,13 +284,11 @@ func (h *Handler) Register(r chi.Router) {
 		g.Get("/seller/orders", h.sellerOrders)
 		g.Get("/seller/orders/{orderID}", h.sellerOrderDetail)
 		g.Get("/seller/orders/{orderID}/pickup-otp", h.sellerPickupOtp)
-		// Deprecated alias: the rider app and older seller builds still call /pickup-qr. It now
-		// returns the same pickup-OTP payload (0194).
-		g.Get("/seller/orders/{orderID}/pickup-qr", h.sellerPickupOtp)
 		g.Put("/seller/orders/{orderID}/accept", h.acceptSellerOrder)
 		// JIT prep time bump (+5 min quick preset) while no rider is assigned yet (0258).
 		g.Put("/seller/orders/{orderID}/prep-time", h.updateSellerPrepTime)
 		g.Put("/seller/orders/{orderID}/pack", h.packSellerOrder)
+		g.Put("/seller/orders/{orderID}/items/{itemID}/out-of-stock", h.sellerOrderItemOOS)
 		g.Put("/seller/orders/{orderID}/reject", h.rejectSellerOrder)
 		g.Put("/orders/{orderID}/status", h.setOrderStatus)
 	})
@@ -380,6 +428,37 @@ func (h *Handler) getInvoice(w http.ResponseWriter, r *http.Request) {
 		CouponDiscountPaisa: inv.CouponDiscountPaisa, TotalPaisa: inv.TotalPaisa,
 		SellerNetPaisa: inv.SellerNetPaisa, DownloadURL: h.invoiceURL(r, inv),
 	})
+}
+
+// getInvoices returns all per-seller split invoices for one of the caller's own orders (Wave 3).
+func (h *Handler) getInvoices(w http.ResponseWriter, r *http.Request) {
+	invs, err := h.repo.InvoicesForUser(r.Context(), chi.URLParam(r, "orderID"), auth.UserID(r.Context()))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "invoice_unavailable", "invoice unavailable")
+		return
+	}
+	if len(invs) == 0 {
+		httpx.Fail(w, http.StatusNotFound, "not_found", "invoice not found")
+		return
+	}
+	out := make([]invoiceView, 0, len(invs))
+	for _, inv := range invs {
+		out = append(out, h.invoiceViewFor(r, inv))
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) invoiceViewFor(r *http.Request, inv taxmath.Invoice) invoiceView {
+	return invoiceView{
+		InvoiceID: inv.InvoiceID, InvoiceNumber: inv.InvoiceNumber, OrderID: inv.OrderID,
+		OrderNumber: inv.OrderNumber, SellerName: inv.SellerName, SellerGSTIN: inv.SellerGSTIN,
+		TaxRatePct: inv.TaxRatePct, TaxableValuePaisa: inv.TaxableValuePaisa,
+		ProductTaxPaisa: inv.ProductTaxPaisa, PlatformFeePaisa: inv.PlatformFeePaisa,
+		PlatformGSTPaisa: inv.PlatformGSTPaisa, DeliveryFeePaisa: inv.DeliveryFeePaisa,
+		TCSPaisa: inv.TCSPaisa, TDSPaisa: inv.TDSPaisa,
+		CouponDiscountPaisa: inv.CouponDiscountPaisa, TotalPaisa: inv.TotalPaisa,
+		SellerNetPaisa: inv.SellerNetPaisa, DownloadURL: h.invoiceURL(r, inv),
+	}
 }
 
 // invoiceURL presigns the private invoice PDF when one has been stored.
@@ -620,6 +699,22 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "out_of_stock", "one or more items are out of stock")
 	case errors.Is(err, ErrOutOfStock):
 		httpx.Fail(w, http.StatusConflict, "out_of_stock", "one or more items are out of stock")
+	case errors.Is(err, ErrMixedVerticals):
+		var vm *VerticalMixError
+		var apps []string
+		if errors.As(err, &vm) {
+			apps = vm.Apps
+		}
+		httpx.FailDetails(w, http.StatusConflict, "vertical_mix",
+			"items from different verticals cannot be ordered together", map[string]string{"apps": strings.Join(apps, ",")})
+	case errors.Is(err, ErrRxRequired):
+		httpx.Fail(w, http.StatusConflict, "rx_required", "prescription is required for a scheduled medicine")
+	case errors.Is(err, ErrRxOnlineOnly):
+		httpx.Fail(w, http.StatusBadRequest, "rx_online_only", "prescription orders must be paid online")
+	case errors.Is(err, ErrItemQtyLimit):
+		httpx.Fail(w, http.StatusBadRequest, "item_qty_limit", "item quantity is outside the allowed limits")
+	case errors.Is(err, ErrMinOrderValue):
+		httpx.Fail(w, http.StatusBadRequest, "min_order_value", "order is below the store minimum order value")
 	case errors.Is(err, ErrAddressNotOwned):
 		httpx.Fail(w, http.StatusBadRequest, "invalid_address", "address does not belong to you")
 	case errors.Is(err, ErrInsufficientCoins):
@@ -648,6 +743,8 @@ func (h *Handler) placeOrder(w http.ResponseWriter, r *http.Request) {
 		// otherwise show it up to one TTL later.
 		h.purgeOrderBoards(r.Context(), order.UserID)
 		h.notifySellerNewOrder(r, order)
+		h.renderInvoicePDFs(r.Context(), order.ID)
+		h.notifyLowStock(r.Context(), order.ID)
 		httpx.JSON(w, http.StatusCreated, order)
 	}
 }
@@ -658,13 +755,15 @@ func (h *Handler) notifySellerNewOrder(r *http.Request, order Order) {
 	if h.notifier == nil || len(order.VendorStoreIDs) == 0 {
 		return
 	}
-	_ = h.notifier.EnqueueSeller(r.Context(), order.VendorStoreIDs, "SELLER_ORDER_NEW",
+	if err := h.notifier.EnqueueSeller(r.Context(), order.VendorStoreIDs, "SELLER_ORDER_NEW",
 		"New order", "Order "+order.OrderNumber+" is waiting for your decision.",
 		map[string]any{
 			"orderId": order.ID,
 			"kind":    "SELLER_ORDER_NEW",
 			"url":     "/seller/orders/" + order.ID,
-		})
+		}); err != nil {
+		slog.Error("enqueue seller new-order notification failed", "order_id", order.ID, "err", err)
+	}
 }
 
 // validateCoupon is the authoritative coupon preview: it rules a code valid/invalid for the given
@@ -838,6 +937,17 @@ func (h *Handler) payOrder(w http.ResponseWriter, r *http.Request) {
 	method := body.Method
 	if method == "" {
 		method = "COINS"
+	}
+	if method != "UPI" && method != "CARD" && method != "NETBANKING" && method != "ONLINE" && method != "RAZORPAY" {
+		requiresOnline, err := h.repo.RxOrderRequiresOnline(r.Context(), orderID)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
+			return
+		}
+		if requiresOnline {
+			httpx.Fail(w, http.StatusBadRequest, "rx_online_only", "prescription orders must be paid online")
+			return
+		}
 	}
 	if existing, found, err := h.repo.PaidPaymentForOrder(r.Context(), orderID, userID, method); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "payment_failed", "could not record payment")
@@ -1289,6 +1399,11 @@ func (h *Handler) sellerOrders(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		orders[i].Status = portalStatus(orders[i].Status)
+		if orders[i].Status == "NEW" && h.autoCancelAfter > 0 {
+			if placed, err := time.Parse(time.RFC3339, orders[i].PlacedAt); err == nil {
+				orders[i].AcceptExpiresAt = placed.Add(h.autoCancelAfter).UTC().Format(time.RFC3339)
+			}
+		}
 		filtered = append(filtered, orders[i])
 	}
 	httpx.ConditionalJSON(w, r, http.StatusOK, filtered)
@@ -1492,6 +1607,10 @@ func (h *Handler) sellerOrderDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "not_found", "order not found")
 		return
 	}
+	if order, err = h.repo.SellerOrderContacts(r.Context(), order); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "orders_unavailable", "orders unavailable")
+		return
+	}
 	order.Status = portalStatus(order.Status)
 	httpx.JSON(w, http.StatusOK, order)
 }
@@ -1675,6 +1794,13 @@ func (h *Handler) packSellerOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.purgeOrderBoards(r.Context(), updated.UserID)
+	if h.stockReserver != nil {
+		// Packing consumes the reservation: units were decremented at placement, so this only
+		// flips the lifecycle flag. A failure is logged, not fatal to the pack.
+		if err := h.stockReserver.CommitStockForOrder(r.Context(), orderID); err != nil {
+			slog.Warn("checkout: stock reservation commit failed", "order_id", orderID, "err", err)
+		}
+	}
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_PACKED", orderID)
 	h.notifyStatus(r, updated, "PACKED")
@@ -1727,6 +1853,11 @@ func (h *Handler) rejectSellerOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	updated.RefundedPaisa = refunded
 	h.purgeOrderBoards(r.Context(), updated.UserID)
+	if h.stockReserver != nil {
+		if err := h.stockReserver.ReleaseStockForOrder(r.Context(), orderID); err != nil {
+			slog.Warn("checkout: stock reservation release failed", "order_id", orderID, "err", err)
+		}
+	}
 	updated.Status = portalStatus(updated.Status)
 	h.log(r, "ORDER_REJECTED", orderID)
 	h.triggerRefunds(r.Context())

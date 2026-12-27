@@ -14,6 +14,8 @@ import {
   DPEmptyState,
 } from '@/components/shared/dp';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { gateway, type DeliveryOrder } from '@/services/api/GatewayClient';
 import { hs, vs } from '@/utils/responsive';
 import { headlineRupees } from '../format';
@@ -33,6 +35,7 @@ const DEFAULT_WINDOW_SECONDS = 45;
  * chain keeps moving.
  */
 export function AcceptRejectScreen({ navigation, route }: Props) {
+  const styles = useDpStyles(makeStyles);
   const { orderId, expiresAt } = route.params;
   const [order, setOrder] = useState<DeliveryOrder | null>(null);
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -340,41 +343,42 @@ export function AcceptRejectScreen({ navigation, route }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  headRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: hs(10),
-  },
-  flex: { flex: 1 },
-  kicker: { ...DP_TYPE.micro, color: DELIVERY.inkMuted, letterSpacing: 0.6 },
-  headline: { ...DP_TYPE.display, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
-  headMeta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
-  countdownTrack: {
-    height: vs(4),
-    borderRadius: DELIVERY.radius.pill,
-    backgroundColor: DELIVERY.surfaceAlt,
-    overflow: 'hidden',
-    marginTop: vs(10),
-    marginBottom: vs(12),
-  },
-  countdownFill: { height: '100%', borderRadius: DELIVERY.radius.pill, backgroundColor: DELIVERY.brand },
-  mapWrap: {
-    height: vs(160),
-    borderRadius: DELIVERY.radius.lg,
-    overflow: 'hidden',
-    marginBottom: vs(12),
-    backgroundColor: DELIVERY.surfaceAlt,
-  },
-  map: { flex: 1 },
-  card: { marginBottom: vs(12) },
-  stopHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(10) },
-  section: { ...DP_TYPE.micro, color: DELIVERY.inkMuted },
-  name: { ...DP_TYPE.title, color: DELIVERY.ink, fontWeight: '600', marginTop: vs(3) },
-  meta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
-  legMeta: { ...DP_TYPE.body, color: DELIVERY.ink, fontWeight: '600', marginTop: vs(3) },
-  otpNote: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.warning, marginTop: vs(8) },
-  rejectWrap: { marginTop: vs(8) },
-  error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    headRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: hs(10),
+    },
+    flex: { flex: 1 },
+    kicker: { ...DP_TYPE.micro, color: C.inkMuted, letterSpacing: 0.6 },
+    headline: { ...DP_TYPE.display, color: C.ink, fontVariant: ['tabular-nums'] },
+    headMeta: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+    countdownTrack: {
+      height: vs(4),
+      borderRadius: DELIVERY.radius.pill,
+      backgroundColor: C.hudSoft,
+      overflow: 'hidden',
+      marginTop: vs(10),
+      marginBottom: vs(12),
+    },
+    countdownFill: { height: '100%', borderRadius: DELIVERY.radius.pill, backgroundColor: C.brand },
+    mapWrap: {
+      height: vs(160),
+      borderRadius: DELIVERY.radius.lg,
+      overflow: 'hidden',
+      marginBottom: vs(12),
+      backgroundColor: C.hudSoft,
+    },
+    map: { flex: 1 },
+    card: { marginBottom: vs(12) },
+    stopHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(10) },
+    section: { ...DP_TYPE.micro, color: C.inkMuted },
+    name: { ...DP_TYPE.title, color: C.ink, fontWeight: '600', marginTop: vs(3) },
+    meta: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+    legMeta: { ...DP_TYPE.body, color: C.ink, fontWeight: '600', marginTop: vs(3) },
+    otpNote: { ...DP_TYPE.caption, fontWeight: '600', color: C.warning, marginTop: vs(8) },
+    rejectWrap: { marginTop: vs(8) },
+    error: { ...DP_TYPE.caption, color: C.danger, marginBottom: vs(10) },
+  });

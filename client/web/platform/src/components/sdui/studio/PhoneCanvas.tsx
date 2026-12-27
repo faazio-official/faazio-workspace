@@ -75,7 +75,7 @@ export function PhoneCanvas({
 
   return (
     <div
-      className="mx-auto flex h-full w-[375px] flex-col overflow-hidden rounded-2xl border bg-background"
+      className="mx-auto flex h-full w-full max-w-[375px] flex-col overflow-hidden rounded-2xl border bg-background"
       aria-label="Phone preview"
     >
       {/* Header: exactly the surface, search bar and sector tiles the app paints. */}

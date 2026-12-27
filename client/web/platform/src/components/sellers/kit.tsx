@@ -40,17 +40,23 @@ export function Toggle({
         onChange(!checked);
       }}
       className={cn(
-        "group relative h-6 w-10 shrink-0 rounded-full transition-colors",
-        checked ? "bg-success" : "bg-border",
+        "group relative inline-flex h-11 w-12 shrink-0 items-center justify-center",
         disabled && "cursor-not-allowed opacity-50",
       )}
     >
       <span
         className={cn(
-          "absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-card transition-transform duration-[var(--motion-press)] ease-entrance group-active:scale-110",
-          checked ? "translate-x-[18px]" : "translate-x-0",
+          "relative block h-6 w-10 rounded-full transition-colors",
+          checked ? "bg-success" : "bg-border",
         )}
-      />
+      >
+        <span
+          className={cn(
+            "absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-card transition-transform duration-[var(--motion-press)] ease-entrance group-active:scale-110",
+            checked ? "translate-x-[18px]" : "translate-x-0",
+          )}
+        />
+      </span>
     </button>
   );
 }
@@ -152,7 +158,7 @@ export function Sheet({
           onClick={onClose}
           aria-label="Close"
           className={cn(
-            "mx-auto mb-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-foreground text-background",
+            "mx-auto mb-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-foreground text-background",
             side && "md:hidden",
           )}
         >
@@ -171,7 +177,7 @@ export function Sheet({
                 <button
                   onClick={onClose}
                   aria-label="Close"
-                  className="hidden shrink-0 rounded-full p-1 text-muted-foreground hover:bg-muted md:block"
+                  className="hidden shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted md:flex md:h-11 md:w-11"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -248,7 +254,7 @@ export function PageHeader({
         <button
           aria-label={t("Back")}
           onClick={onBack ?? (() => router.back())}
-          className="-ml-1 shrink-0 rounded-full p-1 hover:bg-muted"
+          className="-mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-muted sm:-mr-1 sm:h-auto sm:w-auto sm:p-1"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
@@ -287,7 +293,7 @@ export function PillTabs<T extends string>({
           key={t.key}
           onClick={() => onChange(t.key)}
           className={cn(
-            "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors",
+            "flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors sm:min-h-0",
             value === t.key
               ? "bg-foreground text-background"
               : "text-muted-foreground hover:bg-muted",
@@ -328,7 +334,7 @@ export function UnderlineTabs<T extends string>({
           key={t.key}
           onClick={() => onChange(t.key)}
           className={cn(
-            "shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors",
+            "inline-flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors",
             value === t.key
               ? "border-info text-info"
               : "border-transparent text-muted-foreground",

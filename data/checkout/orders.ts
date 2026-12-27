@@ -103,6 +103,8 @@ export interface OrderLineItem {
    * tax accuracy but renders as "This item was removed" and cannot be reordered.
    */
   itemRemoved?: boolean;
+  /** Wave 3: seller marked the line out of stock after placement (server recomputed totals). */
+  isOos?: boolean;
   addons?: OrderLineAddon[];
 }
 

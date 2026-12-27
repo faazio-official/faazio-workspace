@@ -1,13 +1,23 @@
 # Traceability — Flow Specs to Acceptance Tests
 
-Legend: **COVERED** = test asserts the scenario end-to-end; **PARTIAL** = only part is asserted;
-**MISSING** = no test yet; **CONFLICT** = code, spec and tests disagree — flag for human review.
-
+Legend: **COVERED** = a test file asserts the scenario end-to-end; **PARTIAL** = only part is
+asserted or the test has not been executed in this environment; **MISSING_TEST** = no test yet.
 Test-independence rule: every acceptance test listed here is a contract. Do not weaken, delete
-or rewrite its assertions to make code pass.
+or rewrite its assertions to make code pass. Paths are repo-relative and must exist on disk.
 
-Rows are added only as flows are seeded into `docs/flows/`.
+Note: `server/gateway` requires Go 1.24 (`go.mod`). Local Go 1.22 must select the cached 1.24.6
+toolchain (`go env -w GOTOOLCHAIN=go1.24.6`). DB-backed tests need `TEST_DATABASE_URL` pointing at
+Postgres with all migrations + `server/supabase/seed/0001_seed.sql` applied and `TEST_VALKEY_URL`
+set (the CI backend job's setup); without them those tests skip, and a skip is not a pass. Only
+flows whose verify command ran without skips of DB-backed tests and exited `0` on 2026-12-23 are
+`VERIFIED`/`COVERED`.
 
-| Flow ID | Spec | Acceptance test(s) | Status |
-|---|---|---|---|
-| — | No flows seeded yet | — | — |
+| Flow ID | Source Path Globs | Test Path(s) & Test Name/ID | Test Layer | Status | Verify Command |
+|---|---|---|---|---|---|
+| checkout.place-order | server/gateway/internal/checkout/*.go | server/gateway/internal/checkout/place_order_integration_test.go, server/gateway/internal/checkout/place_order_concurrency_test.go, server/gateway/internal/checkout/service_coins_test.go | Integration, Unit | COVERED | `cd server/gateway && go test -count=1 ./internal/checkout/ -run 'PlaceOrder\|Coins'` |
+| checkout.cancel-refund | server/gateway/internal/checkout/cancel.go, server/gateway/internal/checkout/refunds.go | server/gateway/internal/checkout/refunds_test.go, server/gateway/internal/checkout/reverse_cod_test.go, server/gateway/internal/checkout/payment_ledger_test.go, server/gateway/internal/checkout/razorpay_handler_test.go | Unit, Webhook | COVERED | `cd server/gateway && go test -count=1 ./internal/checkout/ -run 'Refund\|ReverseCOD\|Ledger\|Razorpay'` |
+| delivery.fulfillment-lifecycle | server/gateway/internal/delivery/*.go | server/gateway/internal/delivery/dispatch_test.go, server/gateway/internal/delivery/offer_window_test.go, server/gateway/internal/delivery/handover_integration_test.go, server/gateway/internal/delivery/payout_test.go, server/gateway/internal/delivery/parity_test.go | Integration, Unit | COVERED | `cd server/gateway && go test -count=1 ./internal/delivery/` |
+| sellers.public-application | server/gateway/internal/sellers/*.go | server/gateway/internal/sellers/public_flow_integration_test.go, server/gateway/internal/sellers/onboarding_test.go, server/gateway/internal/sellers/phone_claim_test.go, e2e/tests/sell-with-us-form.spec.ts | Integration, E2E | COVERED | `cd server/gateway && go test -count=1 ./internal/sellers/` |
+| platform.auth-rbac | server/gateway/internal/platform/auth/*.go, server/gateway/internal/portal/grantstate.go, server/gateway/internal/hierarchy/repo.go | server/gateway/internal/platform/auth/auth_test.go, server/gateway/internal/platform/auth/grantstate_test.go, server/gateway/internal/hierarchy/rules_test.go, client/web/platform/src/lib/auth/capabilities.generated.test.ts, e2e/scripts/verify-subadmin.sh | Unit, Contract, API guardrail | COVERED | `cd server/gateway && go test -count=1 ./internal/platform/auth/ ./internal/portal/ ./internal/hierarchy/` and `LOCAL_E2E_MODE=true bash e2e/scripts/verify-subadmin.sh` |
+| notifications.push-outbox | server/gateway/internal/notifications/*.go | server/gateway/internal/notifications/worker_test.go, server/gateway/internal/notifications/repo_retry_test.go, server/gateway/internal/notifications/token_unregistered_test.go | Unit | COVERED | `cd server/gateway && go test -count=1 ./internal/notifications/` |
+| platform.pricing-control-plane | server/gateway/internal/pricing/**, server/gateway/internal/tax/**, server/gateway/internal/weather/**, server/gateway/internal/festival/**, server/gateway/internal/sellers/contract_admin.go, server/gateway/internal/promo/governance.go, client/web/platform/src/lib/api/pricingControl.ts | server/gateway/internal/pricing/pricing_test.go, server/gateway/internal/tax/orderpricing_test.go, server/gateway/internal/weather/checker_test.go, server/gateway/internal/festival/handler_test.go, server/gateway/internal/sellers/handler_test.go, server/gateway/internal/promo/repo_test.go, server/gateway/internal/server/router_test.go, e2e/tests/pricing-control-plane.spec.ts | Unit, Contract | PARTIAL | `cd server/gateway && go test -count=1 ./internal/pricing ./internal/tax ./internal/weather ./internal/festival ./internal/sellers ./internal/promo` and `cd client/web/platform && npx tsc --noEmit` |

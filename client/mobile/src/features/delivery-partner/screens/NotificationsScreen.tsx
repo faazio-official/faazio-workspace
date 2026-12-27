@@ -1,10 +1,11 @@
 import React, { useCallback, useState } from 'react';
 import { RefreshControl, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Bell } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import {
   DPPage,
+  DPBackLink,
   DPPageHeader,
   DPSectionCard,
   DPToneDot,
@@ -14,7 +15,10 @@ import {
   DPButton,
   DPFadeIn,
 } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { gateway, type NotificationRecord } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -32,6 +36,9 @@ const formatWhen = (iso: string): string => {
  * screen is the record that keeps working when FCM is unavailable.
  */
 export function NotificationsScreen() {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
+  const navigation = useNavigation();
   const [items, setItems] = useState<NotificationRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +94,7 @@ export function NotificationsScreen() {
       header={<DeliveryHeader />}
       refreshControl={<RefreshControl refreshing={loading && items.length > 0} onRefresh={() => void load()} />}
     >
+      <DPBackLink onPress={() => navigation.goBack()} />
       <DPPageHeader
         title="Notifications"
         description={unreadCount > 0 ? `${unreadCount} unread` : 'You are all caught up.'}
@@ -110,7 +118,7 @@ export function NotificationsScreen() {
         <DPErrorState title="Notifications unavailable" description={error} onRetry={() => void load()} />
       ) : items.length === 0 ? (
         <DPEmptyState
-          icon={<Bell size={ms(26)} color={DELIVERY.brand} strokeWidth={1.9} />}
+          icon={<Bell size={ms(26)} color={C.brand} strokeWidth={1.9} />}
           title="No notifications yet"
           description="Order and payout updates will appear here."
         />
@@ -146,13 +154,14 @@ export function NotificationsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  card: { marginBottom: vs(10) },
-  cardUnread: { borderColor: DELIVERY.brand, backgroundColor: DELIVERY.brandTint },
-  cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8) },
-  unreadDot: { marginTop: vs(5) },
-  title: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '500', flex: 1 },
-  titleUnread: { fontWeight: '600' },
-  body: { ...DP_TYPE.body, color: DELIVERY.inkMuted, marginTop: vs(6) },
-  when: { ...DP_TYPE.caption, color: DELIVERY.inkSubtle, marginTop: vs(10) },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    card: { marginBottom: vs(10) },
+    cardUnread: { backgroundColor: C.brandSoft },
+    cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8) },
+    unreadDot: { marginTop: vs(5) },
+    title: { ...DP_TYPE.label, color: C.ink, fontWeight: '500', flex: 1 },
+    titleUnread: { fontWeight: '600' },
+    body: { ...DP_TYPE.body, color: C.inkMuted, marginTop: vs(6) },
+    when: { ...DP_TYPE.caption, color: C.inkSubtle, marginTop: vs(10) },
+  });

@@ -16,7 +16,7 @@ func TestOwnsAddress(t *testing.T) {
 
 	var addressID, userID string
 	if err := pool.QueryRow(ctx, `select address_id, user_id from checkout.addresses limit 1`).Scan(&addressID, &userID); err != nil {
-		t.Skipf("no seeded addresses: %v", err)
+		t.Fatalf("no seeded addresses: %v", err)
 	}
 
 	ok, err := repo.OwnsAddress(ctx, userID, addressID)
@@ -72,7 +72,7 @@ func TestUpdateCustomerLocation(t *testing.T) {
 	if err := pool.QueryRow(ctx,
 		`select district_code, state_code from admins.district_master where is_active limit 1`).
 		Scan(&districtCode, &stateCode); err != nil {
-		t.Skipf("no district master rows: %v", err)
+		t.Fatalf("no district master rows: %v", err)
 	}
 
 	uid := "user-loc-" + shortAddrID()

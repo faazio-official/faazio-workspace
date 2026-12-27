@@ -1,5 +1,9 @@
 # Mobile App Architecture Deep-Dive
 
+> **Legacy pointer note:** references below to `user-interaction-workflow/*`, `PAGE_CATALOG.md` or
+> `docs/MASTER_AUDIT.md` are historical provenance only. Those files were consolidated into
+> `docs/flows/INDEX.md` and `docs/MASTER_AUDIT.md`.
+
 > **Status:** LIVE · **Scope:** `client/mobile/` — the bare React Native SuperApp.
 
 ## Stack
@@ -138,7 +142,8 @@ grid also reads the vendor pool from the server (`getStoreProducts`), matching t
 showing a loading/error state instead of a silent empty grid; `campaign` mode stays on the Home-owned
 `@data` campaigns (only reachable from Home, not Mart). The feed's paid/organic section order + placement
 is codified in `features/ecommerce/services/martFeedSections.ts` (`MART_FEED_SECTIONS`, consumed by
-`FaMartScreen`); the full RN route registry is `PAGE_CATALOG.md` §2.
+`FaMartScreen`); the full RN route registry is the navigator source under `client/mobile/src/navigation/`
+(route matrix summarised in `docs/MASTER_AUDIT.md`).
 
 **Mart item cards carry no ratings or label badges.** Every Mart product surface renders the item
 name on **two lines** and suppresses both the product rating and the badge/tag label (e.g. "Best
@@ -694,7 +699,7 @@ centrally — see "Bottom-inset convention" above).
 
 **Home feed performance:** the home feed (`HomeView`) runs on an **`Animated.FlatList`**
 (reanimated-wrapped `FlatList`; migrating to `@shopify/flash-list` v2 is tracked in
-`PENDING_WORK.md`) and never mirrors scroll position into JS state: `scrollY`/`viewportH` are
+`docs/MASTER_AUDIT.md`) and never mirrors scroll position into JS state: `scrollY`/`viewportH` are
 Reanimated `SharedValue`s, so `renderItem` is a stable identity and mounted cards do not
 re-render while scrolling.
 `FilterFeedSection` (the Discover grid) auto-loads its next batch via an **edge-triggered
@@ -724,7 +729,7 @@ only re-reads the feed; wherever the rail is mounted it is a sibling of the body
 receive props from the body's pull — the signal is shared through `src/state/refreshStore.ts`
 (a `home` counter — `useHomeFeed.refresh` bumps it and `usePagedRail` re-reads on it), so one pull
 refreshes both. A pull re-reads the same 300 s Valkey-cached server doc
-until the key lapses (see [`../../user-interaction-workflow/KNOWN_GAPS.md`](../../user-interaction-workflow/KNOWN_GAPS.md)).
+until the key lapses (see `docs/MASTER_AUDIT.md` known gaps).
 
 **Refresh sound** — every pull plays a short "toing" as gesture confirmation
 (`src/services/refreshToing.ts`, asset `src/assets/refreshToing.wav`). `AppRefreshControl` wraps the
@@ -891,7 +896,7 @@ Ownership rule: a boundary has exactly one owner of its gap. A section header (e
 `paddingTop`/`marginTop` for the same boundary, and headers do not own a bottom gap
 beyond `SPACE.BLOCK`. Skeletons mirror the tightened real layout so loading → loaded
 does not jump vertically. The five visually-parallel `SectionHeader` components are
-still separate files; consolidating them is tracked in `client/mobile/PENDING_WORK.md`.
+still separate files; consolidating them is tracked in `docs/MASTER_AUDIT.md`.
 
 ### State (`src/state/`)
 
@@ -1392,9 +1397,9 @@ app rings with the screen off or swiped away). iOS ring is implemented (PushKit 
 `apns-push-type: voip`, second `voip` push token from `0105`, native mic prompt); it is unverified
 until a macOS `pod install` + device build, and the Exotel PSTN bridge is wired but dormant until
 credentials and a public `PSTN_WEBHOOK_URL` are provisioned (see
-`docs/user-interaction-workflow/customer/calling/` and `.../delivery/calling/`).
+`docs/flows/INDEX.md` calling flows and `docs/MASTER_AUDIT.md`).
 
-**Known production limits** (tracked in `client/mobile/PENDING_WORK.md`): force-quit Android
+**Known production limits** (tracked in `docs/MASTER_AUDIT.md`): force-quit Android
 background location (plus OEM battery whitelisting) and push delivery is an ops step (fee-free: set the
 gateway's `FCM_SERVICE_ACCOUNT_JSON` + `FCM_PROJECT_ID`). Dispatch
 runs a global Held-Karp VRP across all accepted stops (insertion fallback above 15 open stops).
@@ -1486,7 +1491,7 @@ rows (accept/reject call the seller decision endpoints). The seller **products +
 hydrate from `GET /seller/pricing` + `GET /seller/inventory` (stock/price writes target
 `PUT /seller/inventory/{id}` + `PUT /seller/pricing/{id}`), and promotions/payments were already
 server-backed. Remaining modules (stores reads, reviews/returns, analytics/support/onboarding) are
-tracked in `client/mobile/PENDING_WORK.md`. `SellerPartnerApp` wraps the navigator in the shared
+tracked in `docs/MASTER_AUDIT.md`. `SellerPartnerApp` wraps the navigator in the shared
 `ErrorBoundary` (scope `Seller`) so caught render errors are reported alongside the global
 `installGlobalErrorHandlers('seller')` sink.
 
@@ -2558,12 +2563,12 @@ The "lightweight, fast, secure" mandate (AGENTS.md) is enforced at build and del
   the shared `AppImage` wrapper (RN `Image`, platform-native decoders/caches).
 - **Startup deferral** — non-initial routes use `React.lazy`; only the used Roboto weights
   (`400`–`900`) load, gated to Android. **Honest caveat:** Metro still ships **one bundle**, so
-  `React.lazy` defers module *evaluation*, not download size (`PENDING_WORK.md`).
+  `React.lazy` defers module *evaluation*, not download size (`docs/MASTER_AUDIT.md`).
 - **OTA / differential delivery — not implemented.** There is no OTA provider wiring
   (CodePush or self-hosted) in `package.json`; `React.lazy` is startup deferral, not per-feature
   delivery. Adding JS-bundle OTA later means integrating a provider such as CodePush
   (whole-bundle, no store resubmit for JS-only changes); true Flipkart-style per-feature
-  delivery is custom infrastructure and **out of scope**. Decision tracked in `PENDING_WORK.md`.
+  delivery is custom infrastructure and **out of scope**. Decision tracked in `docs/MASTER_AUDIT.md`.
 - **Server-driven content reduces how often native layouts must ship** — data/content changes are
   server-side once the gateway exists (`server-gateway-plan.md`), the lever that keeps an RN
   superapp light.
@@ -2575,7 +2580,7 @@ The "lightweight, fast, secure" mandate (AGENTS.md) is enforced at build and del
   Fixtures remain for types, seed/editorial input and an explicit offline/error shell on a few
   presentation surfaces (Pharma category grid, PDP store/related blocks, search fallback) — never the
   online origin (W69). The per-screen `@mock` → `@server` migration is recorded in
-  `client/mobile/PENDING_WORK.md`. Auth uses real Firebase phone OTP (`firebaseAuth.ts`) for shoppers
+  `docs/MASTER_AUDIT.md`. Auth uses real Firebase phone OTP (`firebaseAuth.ts`) for shoppers
   and the gateway-native portal HS256 session for the seller app; `AUTH_DISABLED=true` remains a
   local-dev-only mode (see `data-layer-sdui.md`).
 - **Duplicated mock data** in a few screens (`PharmaScreen`,
@@ -2597,7 +2602,7 @@ The "lightweight, fast, secure" mandate (AGENTS.md) is enforced at build and del
   `GET /sdui/pharma` projection (allowlist `pharmaPopular`/`pharmaEssentials`, joined to
   the catalog), with the `@data` fixture as the offline fallback. The section ids reference real,
   non-Rx `ph-*` catalog rows (asserted by the seed generator), close to the Mart/Food symmetry
-  (`pharmaService.ts`, `PENDING_WORK.md` W50).
+  (`pharmaService.ts`, `docs/MASTER_AUDIT.md` W50).
 - `ts:check` currently requires `--ignoreDeprecations 6.0` due to a pre-existing `baseUrl`
   deprecation in `tsconfig.json` (unrelated to feature work).
 

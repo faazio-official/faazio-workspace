@@ -45,6 +45,19 @@ export function canEnter(
   return !guard.capability;
 }
 
+/**
+ * The capability keys a denied guard requires, for the shared No-access state. A single capability
+ * is named exactly; an either-of guard lists every key that would open the page.
+ */
+export function missingCapabilities(guard: {
+  capability?: Capability | undefined;
+  anyOf?: readonly Capability[] | undefined;
+}): Capability[] {
+  if (guard.capability) return [guard.capability];
+  if (guard.anyOf && guard.anyOf.length > 0) return [...guard.anyOf];
+  return [];
+}
+
 export function homeFor(role: Role): string {
   if (role === "SELLER") return "/seller/orders";
   if (

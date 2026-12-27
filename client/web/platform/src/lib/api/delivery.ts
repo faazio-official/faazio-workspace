@@ -483,6 +483,19 @@ export function updateDeliveryIncentiveRule(ruleId: string, input: DeliveryIncen
   );
 }
 
+export function getDeliveryIncentiveRule(ruleId: string) {
+  return remote.get<DeliveryIncentiveRule>(
+    `/admin/delivery/incentive-rules/${encodeURIComponent(ruleId)}`,
+  );
+}
+
+/** Soft-archives a rule: it stops accruing and vanishes from admin/rider reads; awards stay. */
+export function archiveDeliveryIncentiveRule(ruleId: string) {
+  return remote.delete<{ ruleId: string; archived: boolean }>(
+    `/admin/delivery/incentive-rules/${encodeURIComponent(ruleId)}`,
+  );
+}
+
 export function listDeliveryReferrals() {
   return remote.get<{ referrals: DeliveryReferral[] }>("/admin/delivery/referrals");
 }

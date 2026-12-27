@@ -28,13 +28,13 @@ type GSTRateCategory struct {
 
 // CategoryGSTRate is one tax.category_gst_rates row: the mandatory GST of a taxonomy category.
 type CategoryGSTRate struct {
-	CategoryID         string `json:"categoryId"`
-	GSTRatePct         int    `json:"gstRatePct"`
-	GSTRateCategoryID  string `json:"gstRateCategoryId"`
-	GSTRateCategory    string `json:"gstRateCategoryName,omitempty"`
-	IsActive           bool   `json:"isActive"`
-	UpdatedAt          string `json:"updatedAt,omitempty"`
-	UpdatedBy          string `json:"updatedBy,omitempty"`
+	CategoryID        string `json:"categoryId"`
+	GSTRatePct        int    `json:"gstRatePct"`
+	GSTRateCategoryID string `json:"gstRateCategoryId"`
+	GSTRateCategory   string `json:"gstRateCategoryName,omitempty"`
+	IsActive          bool   `json:"isActive"`
+	UpdatedAt         string `json:"updatedAt,omitempty"`
+	UpdatedBy         string `json:"updatedBy,omitempty"`
 }
 
 // Settings is the singleton platform rate card (tax.platform_settings).
@@ -43,6 +43,21 @@ type Settings struct {
 	TCSPct           float64 `json:"tcsPct"`
 	TDSPct           float64 `json:"tdsPct"`
 	DeliveryFeePaisa int64   `json:"deliveryFeePaisa"`
+	// PharmaRxPaymentMode is the platform default Rx payment policy (ONLINE_ONLY | COD_ALLOWED).
+	PharmaRxPaymentMode string `json:"pharmaRxPaymentMode"`
+	// MinOrderValuePaisa is the platform default minimum order value (0 = none).
+	MinOrderValuePaisa int64 `json:"minOrderValuePaisa"`
+}
+
+// DefaultSettings are the fallbacks when the singleton row is absent.
+func DefaultSettings() Settings {
+	return Settings{PlatformGSTPct: 18, TCSPct: 1, TDSPct: 0.1, DeliveryFeePaisa: 5000,
+		PharmaRxPaymentMode: "ONLINE_ONLY"}
+}
+
+// ValidRxPaymentMode reports whether mode is an allowed Rx payment policy.
+func ValidRxPaymentMode(mode string) bool {
+	return mode == "ONLINE_ONLY" || mode == "COD_ALLOWED"
 }
 
 // ErrNotFound is returned when a GST rate category id does not exist.
@@ -53,6 +68,12 @@ var ErrInUse = errors.New("tax: gst rate category in use")
 
 // ErrUnknownRate is returned when the picked slab does not exist or belongs to another sector.
 var ErrUnknownRate = errors.New("tax: unknown gst rate category")
+
+// ErrInvalidRxPaymentMode is returned for an unsupported pharma Rx payment policy.
+var ErrInvalidRxPaymentMode = errors.New("tax: invalid pharma rx payment mode")
+
+// ErrInvalidMinOrderValue is returned for a negative minimum order value.
+var ErrInvalidMinOrderValue = errors.New("tax: invalid minimum order value")
 
 // ValidGSTRatePct reports whether pct is one of the GST slabs in force.
 func ValidGSTRatePct(pct int) bool {
@@ -311,16 +332,18 @@ func (r *Repo) CategoryRates(ctx context.Context, activeOnly bool) ([]CategoryRa
 // Settings reads the singleton rate card (returns defaults when the row is absent).
 func (r *Repo) Settings(ctx context.Context) (Settings, error) {
 	if r.pool == nil {
-		return Settings{PlatformGSTPct: 18, TCSPct: 1, TDSPct: 0.1, DeliveryFeePaisa: 5000}, nil
+		return DefaultSettings(), nil
 	}
 	var s Settings
 	err := r.pool.QueryRow(ctx, `
-		select platform_gst_pct, tcs_pct::float8, tds_pct::float8, delivery_fee_paisa
+		select platform_gst_pct, tcs_pct::float8, tds_pct::float8, delivery_fee_paisa,
+		       coalesce(pharma_rx_payment_mode, 'ONLINE_ONLY'), coalesce(min_order_value_paisa, 0)
 		  from tax.platform_settings where id = 1`).
-		Scan(&s.PlatformGSTPct, &s.TCSPct, &s.TDSPct, &s.DeliveryFeePaisa)
+		Scan(&s.PlatformGSTPct, &s.TCSPct, &s.TDSPct, &s.DeliveryFeePaisa,
+			&s.PharmaRxPaymentMode, &s.MinOrderValuePaisa)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return Settings{PlatformGSTPct: 18, TCSPct: 1, TDSPct: 0.1, DeliveryFeePaisa: 5000}, nil
+			return DefaultSettings(), nil
 		}
 		return Settings{}, err
 	}
@@ -332,20 +355,35 @@ func (r *Repo) UpdateSettings(ctx context.Context, s Settings, actorID string) (
 	if r.pool == nil {
 		return Settings{}, fmt.Errorf("tax: database not configured")
 	}
+	mode := strings.TrimSpace(s.PharmaRxPaymentMode)
+	if mode == "" {
+		mode = "ONLINE_ONLY"
+	}
+	if !ValidRxPaymentMode(mode) {
+		return Settings{}, ErrInvalidRxPaymentMode
+	}
+	if s.MinOrderValuePaisa < 0 {
+		return Settings{}, ErrInvalidMinOrderValue
+	}
 	err := r.pool.QueryRow(ctx, `
 		insert into tax.platform_settings
-		  (id, platform_gst_pct, tcs_pct, tds_pct, delivery_fee_paisa, updated_by)
-		values (1, $1, $2, $3, $4, $5)
+		  (id, platform_gst_pct, tcs_pct, tds_pct, delivery_fee_paisa, pharma_rx_payment_mode,
+		   min_order_value_paisa, updated_by)
+		values (1, $1, $2, $3, $4, $6, $7, $5)
 		on conflict (id) do update
 		  set platform_gst_pct = excluded.platform_gst_pct,
 		      tcs_pct = excluded.tcs_pct,
 		      tds_pct = excluded.tds_pct,
 		      delivery_fee_paisa = excluded.delivery_fee_paisa,
+		      pharma_rx_payment_mode = excluded.pharma_rx_payment_mode,
+		      min_order_value_paisa = excluded.min_order_value_paisa,
 		      updated_by = excluded.updated_by,
 		      updated_at = now()
-		returning platform_gst_pct, tcs_pct::float8, tds_pct::float8, delivery_fee_paisa`,
-		s.PlatformGSTPct, s.TCSPct, s.TDSPct, s.DeliveryFeePaisa, actorID).
-		Scan(&s.PlatformGSTPct, &s.TCSPct, &s.TDSPct, &s.DeliveryFeePaisa)
+		returning platform_gst_pct, tcs_pct::float8, tds_pct::float8, delivery_fee_paisa,
+		          coalesce(pharma_rx_payment_mode, 'ONLINE_ONLY'), coalesce(min_order_value_paisa, 0)`,
+		s.PlatformGSTPct, s.TCSPct, s.TDSPct, s.DeliveryFeePaisa, actorID, mode, s.MinOrderValuePaisa).
+		Scan(&s.PlatformGSTPct, &s.TCSPct, &s.TDSPct, &s.DeliveryFeePaisa,
+			&s.PharmaRxPaymentMode, &s.MinOrderValuePaisa)
 	if err != nil {
 		return Settings{}, err
 	}

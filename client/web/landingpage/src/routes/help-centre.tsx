@@ -28,9 +28,9 @@ import { seoHead, type JsonLdNode } from "@/lib/seo";
 
 const title = "Seller help centre — every Faazio seller workflow | Karaikal";
 const description =
-  "The complete seller help centre, animated: apply, set up your store, add and maintain products, run offers and add-ons, fulfil orders with the pickup QR, print tickets, run ads, fill prescriptions, ask for a fee change, then manage notifications, payouts and settings.";
+  "The complete seller help centre, animated: apply, set up your store, add and maintain products, run offers and add-ons, fulfil orders with the pickup OTP, print tickets, run ads, fill prescriptions, ask for a fee change, then manage notifications, payouts and settings.";
 const keywords =
-  "Faazio seller help centre, sell with Faazio, Faazio seller tutorial, Faazio seller portal, seller orders pickup QR, seller payouts, Faazio seller ads, seller platform fee request, become a Faazio partner, sell online Karaikal";
+  "Faazio seller help centre, sell with Faazio, Faazio seller tutorial, Faazio seller portal, seller orders pickup OTP, seller payouts, Faazio seller ads, seller platform fee request, become a Faazio partner, sell online Karaikal";
 
 const howToNode: JsonLdNode = {
   "@type": "HowTo",

@@ -179,21 +179,47 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/delivery/face/verify", h.verifyFace)
 		// Hourly slot booking over the next 3 IST days (0204).
 		g.Get("/delivery/slots", h.slotAvailability)
+		g.Get("/delivery/slots/booked", h.bookedSlots)
 		g.Post("/delivery/slots/book", h.bookSlots)
 		g.Delete("/delivery/slots/book", h.cancelSlots)
+		// Parity slice (0269): ordered go-online gate, earnings, pocket ledger, preferences and
+		// config-driven partner content.
+		g.Post("/delivery/go-online", h.goOnline)
+		g.Get("/delivery/earnings", h.riderEarnings)
+		g.Get("/delivery/pocket", h.riderPocket)
+		g.Post("/delivery/pocket/withdraw", h.riderWithdraw)
+		g.Get("/delivery/pocket/statement", h.pocketStatement)
+		g.Get("/delivery/deduction-statement", h.deductionStatement)
+		g.Get("/delivery/tips-statement", h.tipsStatement)
+		g.Get("/delivery/gigs/history", h.gigsHistory)
+		g.Get("/delivery/trips/history", h.tripsHistory)
+		g.Get("/delivery/preferences", h.getPreferences)
+		g.Put("/delivery/preferences", h.putPreferences)
+		g.Get("/delivery/partner/content", h.partnerContent)
+		g.Get("/delivery/partner/assets", h.partnerAssets)
+		g.Get("/delivery/partner/agreements", h.partnerAgreements)
 		g.Get("/delivery/incentives/progress", h.riderIncentiveProgress)
+		// 0270: rider-scoped support tickets and profile avatar.
+		g.Get("/delivery/support/tickets", h.riderSupportTickets)
+		g.Post("/delivery/support/tickets", h.createRiderSupportTicket)
+		g.Patch("/delivery/support/tickets/{ticketId}", h.updateRiderSupportTicket)
+		g.Get("/delivery/me/avatar", h.getRiderAvatar)
+		g.Put("/delivery/me/avatar", h.updateRiderAvatar)
 		// Read-only live rate card for the rider earnings note (non-sensitive pence values).
 		g.Get("/delivery/rate-card", h.payoutSettings)
-		// Masked calling (0104): the server picks VOIP vs PSTN and owns the session state.
-		g.Get("/delivery/calls/active", h.activeCall)
-		g.Post("/delivery/{orderId}/call", h.initiateCall)
-		g.Get("/calls/{callId}", h.getCall)
-		g.Post("/calls/{callId}/ringing-ack", h.ackCall)
-		g.Post("/calls/{callId}/accept", h.acceptCall)
-		g.Post("/calls/{callId}/join", h.joinCall)
-		g.Post("/calls/{callId}/reject", h.rejectCall)
-		g.Post("/calls/{callId}/end", h.endCall)
-		g.Post("/calls/{callId}/fallback", h.fallbackCall)
+		// Masked calling (0104): PARKED for future reference behind ENABLE_IN_APP_VOICE /
+		// ENABLE_TOLL_FREE_MASKING (both default false). Direct native tel: calling is the shipped
+		// path; every route here answers 501 FEATURE_DISABLED while the flags are off.
+		calls := g.With(h.requireCalling)
+		calls.Get("/delivery/calls/active", h.activeCall)
+		calls.Post("/delivery/{orderId}/call", h.initiateCall)
+		calls.Get("/calls/{callId}", h.getCall)
+		calls.Post("/calls/{callId}/ringing-ack", h.ackCall)
+		calls.Post("/calls/{callId}/accept", h.acceptCall)
+		calls.Post("/calls/{callId}/join", h.joinCall)
+		calls.Post("/calls/{callId}/reject", h.rejectCall)
+		calls.Post("/calls/{callId}/end", h.endCall)
+		calls.Post("/calls/{callId}/fallback", h.fallbackCall)
 	})
 
 	// Customer post-delivery rating (any authenticated shopper).
@@ -208,8 +234,10 @@ func (h *Handler) Register(r chi.Router) {
 
 	// Customer-initiated masked calling (any authenticated shopper). Ownership of the order is the
 	// authorisation; these live outside the rider group because the caller is the shopper, not a rider.
+	// PARKED behind ENABLE_IN_APP_VOICE / ENABLE_TOLL_FREE_MASKING (default false): 501 FEATURE_DISABLED.
 	r.Group(func(g chi.Router) {
 		g.Use(auth.Require)
+		g.Use(h.requireCalling)
 		g.Get("/orders/{orderId}/delivery-call", h.activeCustomerCall)
 		g.Post("/orders/{orderId}/delivery-call", h.initiateCustomerCall)
 		g.Get("/delivery-calls/{callId}", h.getCustomerCall)
@@ -221,14 +249,16 @@ func (h *Handler) Register(r chi.Router) {
 	})
 
 	// Telephony provider status callback for bridged PSTN calls. Unauthenticated: the provider calls
-	// it and the shared URL token is the gate (verifyWebhookToken). Mounted only when a provider is
-	// configured so an unconfigured deployment has no open reconcile surface.
-	if h.calls.CanReconcilePSTN() {
+	// it and the shared URL token is the gate (verifyWebhookToken). Mounted only when masked calling
+	// is parked-on AND a provider is configured, so an unconfigured deployment has no open surface.
+	if h.calls.TollFreeMaskingEnabled && h.calls.CanReconcilePSTN() {
 		r.Post("/delivery/calls/pstn-webhook", h.pstnWebhook)
 	}
 
-	// Admin / internal control plane.
+	// Admin / internal control plane. auth.Require enforces the route->capability map so a
+	// legacy DISTRICT_ADMIN cannot skip riders.manage routes just by passing the role gate.
 	r.Group(func(g chi.Router) {
+		g.Use(auth.Require)
 		g.Use(auth.RequireRole(auth.RoleDistrictAdmin, auth.RoleSuperAdmin))
 		g.Get("/delivery/register/pending", h.listApplications)
 		g.Get("/delivery/register/{id}", h.getApplication)
@@ -246,7 +276,9 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/admin/delivery/blackmarks/{blackmarkId}/revoke", h.adminRevokeBlackmark)
 		g.Get("/admin/delivery/incentive-rules", h.adminIncentiveRules)
 		g.Post("/admin/delivery/incentive-rules", h.adminCreateIncentiveRule)
+		g.Get("/admin/delivery/incentive-rules/{ruleId}", h.adminIncentiveRule)
 		g.Put("/admin/delivery/incentive-rules/{ruleId}", h.adminUpdateIncentiveRule)
+		g.Delete("/admin/delivery/incentive-rules/{ruleId}", h.adminArchiveIncentiveRule)
 		g.Get("/admin/delivery/referrals", h.adminReferrals)
 		g.Post("/dispatch/assign", h.assign)
 		g.Get("/delivery/payout-settings", h.payoutSettings)
@@ -1063,11 +1095,11 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, riderSelf{
-		Rider:            detail.Rider,
-		Documents:        detail.Documents,
-		BankAccount:      detail.BankAccount,
-		DlNumberMasked:   detail.DlNumberMasked,
-		RcNumberMasked:   detail.RcNumberMasked,
+		Rider:          detail.Rider,
+		Documents:      detail.Documents,
+		BankAccount:    detail.BankAccount,
+		DlNumberMasked: detail.DlNumberMasked,
+		RcNumberMasked: detail.RcNumberMasked,
 	})
 }
 
@@ -1236,43 +1268,20 @@ func (h *Handler) setAvailability(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	// 0241: going online requires a face verification no older than 6 hours. A stale or missing
-	// verification arms a SHIFT_START check and answers 403 FACE_CHECK_REQUIRED; the rider clears
-	// it with /delivery/face/verify and then toggles online again.
 	if req.Available {
-		stale, err := h.repo.ArmShiftStartCheckIfStale(r.Context(), rider.RiderID)
-		if err != nil {
-			h.writeErr(w, err)
-			return
-		}
-		if stale {
-			h.auditEvent(r.Context(), "DELIVERY_FACE_CHECK_ARMED", rider.RiderID, nil, map[string]any{
-				"reason": FaceCheckReasonShift,
-			})
-			httpx.JSON(w, http.StatusForbidden, map[string]any{
-				"error": map[string]any{
-					"code":    FaceCodeCheckRequired,
-					"message": "verify your face before going online",
-					"details": map[string]any{"reason": FaceCheckReasonShift},
-				},
-				"code":            FaceCodeCheckRequired,
-				"faceCheckRequired": true,
-				"reason":          FaceCheckReasonShift,
-			})
-			return
-		}
+		// Going online must clear every precedence gate in evalGoOnlineGate (status, booked
+		// gig, geofence, store QR, face check). This legacy route only flips the flag, so
+		// refuse it and point the caller at the gated endpoint.
+		httpx.Fail(w, http.StatusConflict, "use_go_online_gate", "use POST /delivery/go-online to go online")
+		return
 	}
-	if err := h.repo.SetAvailability(r.Context(), rider.RiderID, req.Available); err != nil {
+	if err := h.repo.SetAvailability(r.Context(), rider.RiderID, false); err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	if req.Available {
-		h.markShiftOnline(r.Context(), rider.RiderID)
-	} else {
-		h.cache.Del(r.Context(), cache.DeliveryRiderLocation(rider.RiderID))
-		h.markShiftOffline(r.Context(), rider.RiderID)
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"available": req.Available})
+	h.cache.Del(r.Context(), cache.DeliveryRiderLocation(rider.RiderID))
+	h.markShiftOffline(r.Context(), rider.RiderID)
+	httpx.JSON(w, http.StatusOK, map[string]any{"available": false})
 }
 
 func (h *Handler) onlineRiders(w http.ResponseWriter, r *http.Request) {
@@ -2298,8 +2307,8 @@ func (h *Handler) updateStop(w http.ResponseWriter, r *http.Request) {
 type pickupVerifyRequest struct {
 	StopID string `json:"stopId"`
 	OTP    string `json:"otp"`
-	// Token is the retired QR capability (0088). It is decoded only so a stale rider build reaches
-	// the pickup_otp_required answer instead of a body error; it is never accepted.
+	// Token is the retired legacy handover capability (0088). It is decoded only so a stale rider
+	// build reaches the pickup_otp_required answer instead of a body error; it is never accepted.
 	Token string `json:"token,omitempty"`
 }
 
@@ -2327,31 +2336,43 @@ func (h *Handler) verifyPickup(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	hash, expires, err := h.repo.PickupOTPTarget(r.Context(), rider.RiderID, req.StopID)
-	if err != nil {
+	if err := h.repo.PickupStopExists(r.Context(), rider.RiderID, req.StopID); err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	if hash == "" {
-		h.writeErr(w, ErrPickupOTPRequired)
-		return
-	}
-	if expires == nil || time.Now().After(*expires) {
-		h.writeErr(w, ErrPickupOTPExpired)
-		return
-	}
-	allowed, err := h.repo.ConsumePickupOTPAttempt(r.Context(), rider.RiderID, req.StopID)
+	attempts, err := h.cache.PickupOTPAttempts(r.Context(), req.StopID)
 	if err != nil {
+		if errors.Is(err, cache.ErrPickupOTPStoreUnavailable) {
+			h.writeErr(w, ErrPickupOTPUnavailable)
+			return
+		}
 		h.writeErr(w, err)
 		return
 	}
-	if !allowed {
+	if attempts >= cache.PickupOTPMaxAttempts {
 		h.writeErr(w, ErrPickupOTPLocked)
 		return
 	}
-	want := hashOTP(otp, req.StopID)
-	if subtle.ConstantTimeCompare([]byte(hash), []byte(want)) != 1 {
+	verdict, err := h.cache.VerifyPickupOTP(r.Context(), req.StopID, hashOTP(otp, req.StopID))
+	if err != nil {
+		if errors.Is(err, cache.ErrPickupOTPStoreUnavailable) {
+			h.writeErr(w, ErrPickupOTPUnavailable)
+			return
+		}
+		h.writeErr(w, err)
+		return
+	}
+	switch verdict {
+	case cache.PickupOTPVerifyOK:
+	case cache.PickupOTPVerifyInvalid, cache.PickupOTPVerifyLocked:
+		// The guess that reaches the cap is still an invalid code; the next call is locked.
 		h.writeErr(w, ErrInvalidPickupOTP)
+		return
+	case cache.PickupOTPVerifyExpired:
+		h.writeErr(w, ErrPickupOTPExpired)
+		return
+	default:
+		h.writeErr(w, ErrPickupOTPRequired)
 		return
 	}
 	order, err := h.repo.VerifyPickup(r.Context(), rider.RiderID, req.StopID)
@@ -2620,6 +2641,38 @@ func (h *Handler) currentRider(ctx context.Context) (Rider, error) {
 	return rider, nil
 }
 
+// canEnrolFace reports whether a rider may enroll or inspect their face biometric anchor.
+// Enrollment is post-approval only: an applicant awaiting review, requested to resubmit or
+// rejected gets 409, so the anchor is never captured from an unapproved identity. VERIFIED is the
+// approved application state; ACTIVE is an already-approved rider.
+func canEnrolFace(status string) bool {
+	switch status {
+	case StatusVerified, StatusActive:
+		return true
+	}
+	return false
+}
+
+// currentFaceEnroller resolves the caller's rider for face status/challenge/register, accepting
+// approved riders (VERIFIED or ACTIVE) instead of currentRider's ACTIVE-only gate.
+func (h *Handler) currentFaceEnroller(ctx context.Context) (Rider, error) {
+	phone, ok := NormalizePhone(auth.Phone(ctx))
+	if !ok {
+		return Rider{}, fmt.Errorf("%w: a verified phone is required", ErrConflict)
+	}
+	rider, err := h.repo.RiderByPhone(ctx, phone)
+	if errors.Is(err, ErrNotFound) {
+		return Rider{}, fmt.Errorf("%w: no rider application for this phone", ErrNotFound)
+	}
+	if err != nil {
+		return Rider{}, err
+	}
+	if !canEnrolFace(rider.Status) {
+		return Rider{}, fmt.Errorf("%w: rider is not eligible for face enrollment", ErrConflict)
+	}
+	return rider, nil
+}
+
 // canActForState authorizes an admin action on a rider row that carries only its parent state. A
 // district admin is matched on the state it belongs to; a row with a district_code (0241) is
 // checked district-first, so a district admin can never act on another district's rider.
@@ -2658,10 +2711,13 @@ func (h *Handler) notifyRider(ctx context.Context, rider Rider, order Order) {
 		return
 	}
 	ttl := int(h.offerWindow() / time.Second)
-	_ = h.notifier.Enqueue(ctx, rider.UserID, "delivery_assigned",
+	if err := h.notifier.Enqueue(ctx, rider.UserID, "delivery_assigned",
 		"New delivery assigned",
 		"Open Faazio Delivery Partner to accept before the offer expires.",
-		map[string]any{"orderId": order.OrderID, "acceptSeconds": ttl, "stops": len(order.Stops)})
+		map[string]any{"orderId": order.OrderID, "acceptSeconds": ttl, "stops": len(order.Stops)}); err != nil {
+		slog.Warn("delivery: rider assignment push enqueue failed",
+			"order_id", order.OrderID, "rider_id", rider.RiderID, "err", err)
+	}
 }
 
 func (h *Handler) auditEvent(ctx context.Context, action, entityID string, before, after any) {
@@ -2720,6 +2776,9 @@ func (h *Handler) writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrPickupOTPExpired):
 		httpx.Fail(w, http.StatusConflict, "pickup_otp_expired",
 			"this pickup OTP has expired; ask the seller to refresh it")
+	case errors.Is(err, ErrPickupOTPUnavailable):
+		httpx.Fail(w, http.StatusServiceUnavailable, "pickup_otp_unavailable",
+			"pickup verification is temporarily unavailable, try again")
 	case errors.Is(err, ErrPickupOTPLocked):
 		httpx.Fail(w, http.StatusTooManyRequests, "pickup_otp_locked",
 			"too many incorrect pickup OTP attempts; ask the seller to refresh the code")
@@ -2742,7 +2801,6 @@ func hashOTP(otp, stopID string) string {
 	sum := sha256.Sum256([]byte(otp + ":" + stopID))
 	return fmt.Sprintf("%x", sum[:])
 }
-
 
 // ---------------------------------------------------------------- 0241 lifecycle
 

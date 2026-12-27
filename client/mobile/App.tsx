@@ -45,6 +45,7 @@ import { useAppFonts, createNavigationFonts } from './src/theme/fonts';
 import { useThemeMode } from './src/hooks/useThemeMode';
 import { createNavigationTheme } from './src/theme/theme';
 import { installGlobalErrorHandlers } from './src/services/crashReporting';
+import { CALLING_ENABLED } from './src/lib/config';
 import { installLocalizedAlert } from './src/lib/i18n';
 import { probePlayServicesAvailability } from './src/services/playServices';
 import { warmSplashReads } from './src/services/startupWarmup';
@@ -418,6 +419,7 @@ export default function App() {
     if (navigatorVisible) setNavigatorEverMounted(true);
   }, [navigatorVisible]);
   useEffect(() => {
+    if (!CALLING_ENABLED) return;
     if (isAuthenticated) void bootstrapCalling();
     else if (wasAuthenticated.current) void shutdownCalling();
     wasAuthenticated.current = isAuthenticated;

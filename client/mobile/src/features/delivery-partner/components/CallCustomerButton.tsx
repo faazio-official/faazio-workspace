@@ -1,107 +1,41 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native';
-import { Phone, PhoneCall } from 'lucide-react-native';
-import AppText from '@/components/AppText';
-import { DPButton } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
-import { CALLING_ENABLED } from '@/lib/config';
-import { useCallStore } from '@/state/callStore';
-import { deliveryNavigationRef } from '../navigationRef';
-import { hs, ms, vs } from '@/utils/responsive';
-import { initializeDeliveryCalling, startDeliveryCall } from '../calling/callController';
+import React from 'react';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { DirectCallButton } from '@/components/shared/DirectCallButton';
+import type { ContactView } from '@/services/api/GatewayClient';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
+import { vs } from '@/utils/responsive';
 
 interface Props {
-  orderId: string;
+  /** Drop customer's phone; the gateway projects it only on an accepted, active DROP stop. */
+  customerPhone?: string;
+  customerContact?: ContactView;
   peerLabel?: string;
-  /** Show the explicit "Use phone call" secondary action (Route screen). */
-  showPstn?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
-const OPEN = new Set(['connecting', 'ringing', 'active', 'ending']);
-
-/**
- * Primary "Call customer" action. The gateway chooses VOIP vs PSTN; the secondary action forces the
- * masked PSTN leg. No raw customer number is rendered or dialled.
- */
+/** Direct tap-to-call to a stop's contact using the assigned rider's active-leg number. */
 export function CallCustomerButton({
-  orderId,
+  customerPhone,
+  customerContact,
   peerLabel = 'Customer',
-  showPstn = false,
   style,
 }: Props) {
-  const phase = useCallStore((s) => s.phase);
-  const busy = OPEN.has(phase);
-  // Mirrors the controller's 3 s start lock so a second tap cannot look like a dead button.
-  const [locked, setLocked] = useState(false);
-  const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (lockTimer.current) clearTimeout(lockTimer.current);
-  }, []);
-  const holdLock = () => {
-    setLocked(true);
-    if (lockTimer.current) clearTimeout(lockTimer.current);
-    lockTimer.current = setTimeout(() => setLocked(false), 3000);
-  };
-  if (!CALLING_ENABLED) return null;
-
-  const onPrimary = () => {
-    if (busy) {
-      if (deliveryNavigationRef.isReady()) deliveryNavigationRef.navigate('ActiveCall');
-      return;
-    }
-    if (locked) return;
-    holdLock();
-    // Lazily attach the native ring surface only when the rider actually wants to call. Going online
-    // stays completely prompt-free (no phone account, no system dialog).
-    void initializeDeliveryCalling().finally(() => {
-      void startDeliveryCall(orderId, peerLabel);
-    });
-  };
-
-  const onPstn = () => {
-    if (busy || locked) return;
-    holdLock();
-    void initializeDeliveryCalling().finally(() => {
-      void startDeliveryCall(orderId, peerLabel, { forcePstn: true });
-    });
-  };
+  const C = useCockpitColors();
+  if (!customerContact && !customerPhone) return null;
 
   return (
     <View style={[styles.wrap, style]}>
-      <DPButton
-        label={locked ? 'Starting call…' : busy ? 'Call in progress' : 'Call customer'}
-        variant={busy ? 'outline' : 'solid'}
-        disabled={locked && !busy}
-        onPress={onPrimary}
-        icon={<Phone size={ms(16)} color={busy ? DELIVERY.brand : DELIVERY.onBrand} strokeWidth={1.8} />}
-        accessibilityLabel={busy ? 'Open the call in progress' : 'Call the customer'}
+      <DirectCallButton
+        contact={customerContact}
+        phone={customerPhone}
+        peerLabel={peerLabel}
+        accentColor={C.brand}
+        onAccentColor={C.onBrand}
       />
-      {showPstn ? (
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel="Use a secure phone call instead"
-          disabled={busy || locked}
-          onPress={onPstn}
-          style={[styles.secondary, (busy || locked) && styles.secondaryDisabled]}
-        >
-          <PhoneCall size={ms(14)} color={DELIVERY.brand} strokeWidth={1.8} />
-          <AppText style={styles.secondaryText}>Use phone call</AppText>
-        </TouchableOpacity>
-      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: vs(6) },
-  secondary: {
-    minHeight: DELIVERY.touch.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: hs(6),
-  },
-  secondaryDisabled: { opacity: 0.4 },
-  secondaryText: { ...DP_TYPE.caption, color: DELIVERY.brand, fontWeight: '600' },
+  wrap: { gap: vs(4) },
 });

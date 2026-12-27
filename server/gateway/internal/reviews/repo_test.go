@@ -34,7 +34,7 @@ func TestVendorSummaryMatchesAggregate(t *testing.T) {
 
 	var vendorID string
 	if err := pool.QueryRow(ctx, `select vendor_id from reviews.vendor_summary limit 1`).Scan(&vendorID); err != nil {
-		t.Skipf("no vendor summary rows: %v", err)
+		t.Fatalf("no vendor summary rows: %v", err)
 	}
 
 	s, err := repo.VendorSummary(ctx, vendorID)

@@ -56,9 +56,11 @@ func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID st
 		select p.id, p.store_id
 		  from catalog.products p join inventory.stock st on st.product_id = p.id
 		 where p.store_id is not null and st.available and coalesce(p.in_stock, true)
+		   and coalesce(st.stock_qty, 0) > 0
+		 order by st.stock_qty desc, p.id
 		 limit 1`).Scan(&productID, &storeID)
 	if err != nil {
-		t.Skipf("no in-stock product with a store: %v", err)
+		t.Fatalf("no in-stock product with a store: %v", err)
 	}
 	return productID, storeID
 }
@@ -348,7 +350,7 @@ func TestCreateOrderOutOfStock(t *testing.T) {
 		 where st.available and not coalesce(p.in_stock, true)
 		 limit 1`).Scan(&productID, &storeID)
 	if err != nil {
-		t.Skipf("no out-of-stock product: %v", err)
+		t.Fatalf("no out-of-stock product: %v", err)
 	}
 	if storeID != "" {
 		openStoreForWindow(t, pool, storeID)

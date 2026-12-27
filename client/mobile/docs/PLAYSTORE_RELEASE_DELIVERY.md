@@ -231,7 +231,7 @@ What you can do
 
 • Offers — receive nearby delivery offers, accept or reject them before the countdown ends, and get reassigned automatically if you miss one.
 • Routes — see pickup and drop stops in the best order, with the store and customer addresses on a map.
-• Pickup — arrive at the store, scan the seller's pickup QR, and confirm the order is collected.
+• Pickup — arrive at the store, enter the 4-digit pickup OTP the seller reads out, and confirm the order is collected.
 • Handover — enter the customer's OTP to complete delivery, and mark cash-on-delivery payment received where applicable.
 • Availability — go online to receive offers, with a live heartbeat so dispatch knows you are available.
 • Earnings — see per-order payouts, pending and paid totals, and your payout history.

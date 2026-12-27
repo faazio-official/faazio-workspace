@@ -9,7 +9,7 @@ Apply before any commit, amend, squash, or push. Never push without explicit use
 
 ## Hard rules
 
-- Never commit or push directly to `main`.
+- Never commit or push directly to protected branches (`main`, `master`, `client/updatedwebui`).
 - Never rewrite pushed history on `main` or `client/updatedwebui` (Lovable-connected).
 - Never commit secrets, `.env` values, tokens, credentials, DB URLs, PII, build artifacts or logs.
 - One logical change = one commit; no WIP, lint-fix, typo or follow-up commits.
@@ -20,7 +20,7 @@ Apply before any commit, amend, squash, or push. Never push without explicit use
 
 1. **Branch check**
    - Run `git status` and `git branch --show-current`.
-   - If on `main`, create a feature branch first:
+   - If on `main`, `master` or `client/updatedwebui`, create a feature branch first:
      `git switch -c <type>/<short-kebab-description>` (or `ai/<task-name>`).
    - Preserve any unrelated uncommitted work; never discard it to clean a branch.
 
@@ -45,6 +45,8 @@ Apply before any commit, amend, squash, or push. Never push without explicit use
      line, wrapped at 72 chars, with bullet points explaining what and why.
 
 5. **Pre-push verification**
+   - For any local runtime/DB/E2E check, run it through `scripts/verify-local.sh` (blocks hosted
+     DSNs/URLs from `.env`).
    - Run `make verify-probe`.
    - If `TERMINAL`, run `make verify` (or the relevant area target) and report real results.
    - If `REMOTE`, push only the feature branch and read the CI `Verify` result.

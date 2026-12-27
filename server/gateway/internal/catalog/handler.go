@@ -105,6 +105,10 @@ func (h *Handler) Register(r chi.Router) {
 		g.Post("/seller/products/{id}/restore", h.restoreProduct)
 		g.Put("/seller/products/{id}/status", h.setProductStatus)
 		g.Put("/seller/products/{id}", h.updateProduct)
+		g.Get("/seller/products/{id}/batches", h.listProductBatches)
+		g.Post("/seller/products/{id}/batches", h.upsertProductBatch)
+		g.Put("/seller/products/{id}/batches/{batchId}", h.updateProductBatch)
+		g.Delete("/seller/products/{id}/batches/{batchId}", h.deleteProductBatch)
 		// One-click availability from the seller catalog list: body {inStock: bool}.
 		g.Patch("/seller/products/{productId}/stock", h.setSellerStock)
 		// Inventory + pricing are first-class seller surfaces over the same catalog/stock row.
@@ -286,6 +290,8 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		TaxonomyCategoryID *string   `json:"taxonomyCategoryId"`
 		IsVeg              *bool     `json:"isVeg"`
 		IsPrescription     *bool     `json:"isPrescription"`
+		DrugSchedule       *string   `json:"drugSchedule"`
+		HSNCode            *string   `json:"hsnCode"`
 		Mrp                *int64    `json:"mrp"`
 		PackType           *string   `json:"packType"`
 		NetQty             *float64  `json:"netQty"`
@@ -487,7 +493,7 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 		NameTA: body.NameTA, DescriptionTA: body.DescriptionTA,
 		Translations:       translations,
 		TaxonomyCategoryID: body.TaxonomyCategoryID,
-		IsVeg:              body.IsVeg, IsPrescription: body.IsPrescription,
+		IsVeg:              body.IsVeg, IsPrescription: body.IsPrescription, DrugSchedule: body.DrugSchedule, HSNCode: body.HSNCode,
 		Mrp: body.Mrp, PackType: body.PackType, NetQty: body.NetQty,
 		NetUnit: body.NetUnit, GalleryKeys: body.GalleryKeys,
 		VariantGroupID: body.VariantGroupID, VariantLabel: body.VariantLabel, VariantOrder: body.VariantOrder,
@@ -888,6 +894,8 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		ImageAssetID       *string        `json:"imageAssetId"`
 		IsVeg              *bool          `json:"isVeg"`
 		IsPrescription     bool           `json:"isPrescription"`
+		DrugSchedule       string         `json:"drugSchedule"`
+		HSNCode            string         `json:"hsnCode"`
 		Attributes         map[string]any `json:"attributes"`
 		// Options is the inline multi-pack builder: one row per pack/option. Empty keeps the
 		// single-item legacy shape (the top-level pack/price/mrp/stock fields apply).
@@ -1055,11 +1063,19 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		VariantGroupID: body.VariantGroupID, VariantLabel: body.VariantLabel, VariantOrder: body.VariantOrder,
 		Unit: body.Unit, Emoji: body.Emoji,
 		ImageURL: imageURL, ImageKey: imageKey, ImageAssetID: imageAssetID,
-		IsVeg: body.IsVeg, IsPrescription: body.IsPrescription, Attributes: body.Attributes,
+		IsVeg: body.IsVeg, IsPrescription: body.IsPrescription, DrugSchedule: body.DrugSchedule, HSNCode: body.HSNCode, Attributes: body.Attributes,
 		InStock: body.InStock, Options: options, VariantOf: strings.TrimSpace(body.VariantOf),
 		AvailabilitySlots: createSlots,
 	})
 	if err != nil {
+		if errors.Is(err, ErrInvalidDrugSchedule) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "drugSchedule must be OTC, H, H1 or X")
+			return
+		}
+		if errors.Is(err, ErrInvalidHSNCode) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "hsnCode must be 4 to 8 digits")
+			return
+		}
 		if failDuplicateVariantLabel(w, err) {
 			return
 		}
@@ -1247,15 +1263,87 @@ func (h *Handler) setSellerInventory(w http.ResponseWriter, r *http.Request) {
 			"batchNo": body.BatchNo, "expiryDate": body.ExpiryDate})
 }
 
+// optionalCount records whether a JSON count field was present, so an explicit null clears the
+// stored limit instead of being mistaken for an omitted field.
+type optionalCount struct {
+	Set   bool
+	Value *int64
+}
+
+func (o *optionalCount) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	if string(b) == "null" {
+		o.Value = nil
+		return nil
+	}
+	var v int64
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	o.Value = &v
+	return nil
+}
+
 // setSellerStock flips one listing's In stock toggle (PATCH /seller/products/{productId}/stock).
-// Body: {inStock: true|false}. One-click Out of stock / In stock from the seller catalog list.
+// Body: {inStock: true|false} or any of {stockQty, lowStockThreshold, minQty, maxQty} where null
+// clears the limit. One-click Out of stock / In stock from the seller catalog list.
 func (h *Handler) setSellerStock(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "productId")
 	var body struct {
-		InStock *bool `json:"inStock"`
+		InStock           *bool         `json:"inStock"`
+		StockQty          optionalCount `json:"stockQty"`
+		LowStockThreshold optionalCount `json:"lowStockThreshold"`
+		MinQty            optionalCount `json:"minQty"`
+		MaxQty            optionalCount `json:"maxQty"`
 	}
-	if err := httpx.Decode(r, &body); err != nil || body.InStock == nil {
-		httpx.Fail(w, http.StatusBadRequest, "bad_request", "inStock (boolean) is required")
+	if err := httpx.Decode(r, &body); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid body")
+		return
+	}
+	hasCounts := body.StockQty.Set || body.LowStockThreshold.Set || body.MinQty.Set || body.MaxQty.Set
+	if body.InStock == nil && !hasCounts {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "inStock or a stock count field is required")
+		return
+	}
+	for _, c := range []optionalCount{body.StockQty, body.LowStockThreshold, body.MinQty, body.MaxQty} {
+		if c.Set && c.Value != nil && *c.Value < 0 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "stock counts must be non-negative")
+			return
+		}
+	}
+	for _, c := range []optionalCount{body.MinQty, body.MaxQty} {
+		if c.Set && c.Value != nil && *c.Value < 1 {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "minQty and maxQty must be at least 1")
+			return
+		}
+	}
+	if body.MinQty.Value != nil && body.MaxQty.Value != nil && *body.MinQty.Value > *body.MaxQty.Value {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "minQty must be less than or equal to maxQty")
+		return
+	}
+	if body.InStock == nil {
+		sellerID, _, scopeOK := managementScope(r)
+		if !scopeOK || sellerID == "" {
+			httpx.Fail(w, http.StatusForbidden, "forbidden", "no product scope on this account")
+			return
+		}
+		if h.rejectAdminLocked(w, r, id) {
+			return
+		}
+		if err := h.repo.SetSellerStockCounts(r.Context(), id, sellerID, SellerStockCounts{
+			StockQty:          OptionalCount{Set: body.StockQty.Set, Value: body.StockQty.Value},
+			LowStockThreshold: OptionalCount{Set: body.LowStockThreshold.Set, Value: body.LowStockThreshold.Value},
+			MinQty:            OptionalCount{Set: body.MinQty.Set, Value: body.MinQty.Value},
+			MaxQty:            OptionalCount{Set: body.MaxQty.Set, Value: body.MaxQty.Value},
+		}); err != nil {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "product not found")
+			return
+		}
+		h.log(r, "STOCK_COUNT_UPDATE", id, map[string]any{
+			"stockQty": body.StockQty.Value, "lowStockThreshold": body.LowStockThreshold.Value,
+			"minQty": body.MinQty.Value, "maxQty": body.MaxQty.Value,
+		})
+		httpx.JSON(w, http.StatusOK, map[string]any{"productId": id, "updated": true})
 		return
 	}
 	h.applyProductEdit(w, r, id, ProductEdit{InStock: body.InStock}, "IN_STOCK_TOGGLE",
@@ -1335,6 +1423,14 @@ func (h *Handler) applyProductEdit(w http.ResponseWriter, r *http.Request, id st
 	}
 	p, found, err := h.repo.UpdateProduct(r.Context(), id, sellerID, district, edit)
 	if err != nil {
+		if errors.Is(err, ErrInvalidDrugSchedule) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "drugSchedule must be OTC, H, H1 or X")
+			return
+		}
+		if errors.Is(err, ErrInvalidHSNCode) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "hsnCode must be 4 to 8 digits")
+			return
+		}
 		if failDuplicateVariantLabel(w, err) {
 			return
 		}

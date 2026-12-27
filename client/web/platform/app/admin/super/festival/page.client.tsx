@@ -3,6 +3,9 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
+import { FestivalCalendarPanel } from "@/components/admin/FestivalCalendarPanel";
+import { StoreOffersGovernance } from "@/components/admin/StoreOffersGovernance";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 import { KpiStrip } from "@/components/patterns/KpiCard";
@@ -89,8 +92,20 @@ function SuperFestival() {
     <div className="space-y-4">
       <SuperHubTabs hub="offers" />
 
-      <PageHeader title="Festival" description="Hard ceiling for state campaigns and seller opt-in." />
+      <PageHeader
+        title="Festival & Store Offers"
+        description="Campaign caps, surge envelopes and seller-offer governance."
+      />
 
+      <Tabs defaultValue="campaigns">
+        <TabsList className="flex h-auto w-full flex-wrap justify-start">
+          <TabsTrigger value="campaigns">Campaigns</TabsTrigger>
+          <TabsTrigger value="calendar">Calendar Envelopes</TabsTrigger>
+          <TabsTrigger value="offers">Store Offers Governance</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="campaigns" className="mt-4">
+      <div className="space-y-4">
       <KpiStrip
         items={[
           { label: "Campaigns", value: formatNumber(campaigns.length) },
@@ -346,6 +361,17 @@ function SuperFestival() {
       <SectionCard title="Opted-in GMV by sector" description="Last 30 days on products with an active opt-in">
         <CategoryBars data={uplift} />
       </SectionCard>
+      </div>
+        </TabsContent>
+
+        <TabsContent value="calendar" className="mt-4">
+          <FestivalCalendarPanel />
+        </TabsContent>
+
+        <TabsContent value="offers" className="mt-4">
+          <StoreOffersGovernance />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

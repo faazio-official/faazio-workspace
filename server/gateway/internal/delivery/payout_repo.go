@@ -390,7 +390,6 @@ func (r *Repo) AdminTips(ctx context.Context, district, state string, from, to *
 	return out, total, count, nil
 }
 
-
 // the rows in a limited list page). A legacy PAID row with no recorded paid_amount counts as settled.
 func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa, paidPaisa, codCollectedPaisa int64, err error) {
 	if err := r.ready(); err != nil {
@@ -407,35 +406,11 @@ func (r *Repo) PayoutSummary(ctx context.Context, riderID string) (pendingPaisa,
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	// Cash-in-hand: only actual physical cash (collected_mode='CASH' → COD_CASH) at the recorded
-	// collected_amount_paisa, grouped per customer order so a multi-store split is never counted twice.
-	// Wave 1 COD_REVERSAL adjustments, approved deposits, and COD already netted by a PAID payout
-	// batch are all subtracted so the rider only sees cash they actually still owe the hub.
-	err = r.pool.QueryRow(ctx, `
-		with cash as (
-			select d.customer_order_id, sum(d.collected_amount_paisa)::bigint as collected
-			  from delivery.delivery_orders d
-			 where d.rider_id=$1 and d.payment_received and d.collected_mode='CASH'
-			 group by d.customer_order_id
-		), rev as (
-			select d.customer_order_id, sum(abs(a.amount_paisa))::bigint as reversed
-			  from delivery.delivery_orders d
-			  join checkout.payment_adjustments a
-			    on a.order_id = d.customer_order_id and a.kind = 'COD_REVERSAL'
-			 where d.rider_id=$1
-			 group by d.customer_order_id
-		), gross as (
-			select coalesce(sum(greatest(0, c.collected - coalesce(r.reversed, 0))), 0)::bigint as v
-			  from cash c left join rev r on r.customer_order_id = c.customer_order_id
-		), deposits as (
-			select coalesce(sum(amount_paisa), 0)::bigint as v
-			  from delivery.cod_deposits where rider_id=$1 and status='APPROVED'
-		), netted as (
-			select coalesce(sum(held_cod_deducted_paisa), 0)::bigint as v
-			  from delivery.payout_batches where rider_id=$1 and status='PAID'
-		)
-		select greatest(0, g.v - d.v - n.v) from gross g, deposits d, netted n`, riderID).
-		Scan(&codCollectedPaisa)
+	// Floating obligation: physical cash (COD_CASH) + own-UPI-QR collections (COD_UPI), grouped per
+	// customer order so a multi-store split is never counted twice. Wave 1 COD_REVERSAL adjustments,
+	// approved deposits, and COD already netted by a PAID payout batch are all subtracted so the
+	// rider only sees what they still owe the hub.
+	_, _, codCollectedPaisa, err = r.riderHeldCODBreakdown(ctx, r.pool, riderID)
 	return pendingPaisa, paidPaisa, codCollectedPaisa, err
 }
 
@@ -566,7 +541,15 @@ func (r *Repo) MarkPaymentReceived(ctx context.Context, riderID, stopID, orderID
 		update delivery.delivery_orders
 		   set payment_received=true, payment_received_at=coalesce(payment_received_at, now()),
 		       collected_mode=coalesce(nullif($2, ''), collected_mode),
-		       collected_amount_paisa=case when $3 > 0 then $3 else collected_amount_paisa end,
+		       collected_amount_paisa=case
+		         when $3 > 0 then $3
+		         when $2 <> '' and collected_amount_paisa = 0 then coalesce(
+		           (select coalesce(c.total_charged_paisa, c.total_paisa, 0)
+		              from delivery.delivery_orders d
+		              join checkout.orders c on c.order_id = d.customer_order_id
+		             where d.order_id = delivery.delivery_orders.order_id), 0)
+		         else collected_amount_paisa
+		       end,
 		       updated_at=now()
 		 where order_id=$1`, rowOrderID, collectedMode, amountPaisa)
 	if err != nil {
@@ -575,13 +558,21 @@ func (r *Repo) MarkPaymentReceived(ctx context.Context, riderID, stopID, orderID
 	if tag.RowsAffected() == 0 {
 		return Order{}, ErrNotFound
 	}
+	// Dual COD buckets: the two collection modes stay separately auditable and always sum to the
+	// collected amount (exact integer paisa).
+	if _, err := tx.Exec(ctx, `
+		update delivery.delivery_orders
+		   set cod_cash_collected_paisa = case when collected_mode='CASH' then greatest(0, collected_amount_paisa) else 0 end,
+		       cod_upi_collected_paisa  = case when collected_mode='UPI_QR' then greatest(0, collected_amount_paisa) else 0 end
+		 where order_id=$1`, rowOrderID); err != nil {
+		return Order{}, err
+	}
 	// Keep the customer order's payment_mode truthful for COD: the console's GPay / COD-cash /
 	// COD-GPay split reads checkout.orders, not the delivery row.
 	if collectedMode != "" {
 		if _, err := tx.Exec(ctx, `
 			update checkout.orders o
-			   set payment_mode = case when $2 = 'CASH' then 'COD_CASH' else 'COD_UPI' end,
-			       updated_at = now()
+			   set payment_mode = case when $2 = 'CASH' then 'COD_CASH' else 'COD_UPI' end
 			  from delivery.delivery_orders d
 			 where d.order_id = $1 and o.order_id = d.customer_order_id
 			   and o.payment_mode::text in ('COD_CASH', 'COD_UPI')`, rowOrderID, collectedMode); err != nil {

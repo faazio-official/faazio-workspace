@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import AppText from '@/components/AppText';
-import { COCKPIT, CT_TYPE } from '../theme/tokens';
+import { type CockpitPalette, CT_TYPE } from '../theme/tokens';
+import { useCockpitColors } from '../theme/themeStore';
 
 interface Props {
   remaining: number;
@@ -14,13 +15,15 @@ interface Props {
 
 /** Circular SVG countdown driven by an absolute deadline, so backgrounding never pauses it. */
 export function CountdownRing({ remaining, total, size = 48, urgentAt = 8 }: Props) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const stroke = Math.max(3, size * 0.07);
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const safeTotal = Math.max(1, total);
   const progress = Math.max(0, Math.min(1, remaining / safeTotal));
   const offset = circumference * (1 - progress);
-  const color = remaining <= urgentAt ? COCKPIT.danger : COCKPIT.brand;
+  const color = remaining <= urgentAt ? C.danger : C.brand;
 
   return (
     <View style={[styles.wrap, { width: size, height: size }]}>
@@ -29,7 +32,7 @@ export function CountdownRing({ remaining, total, size = 48, urgentAt = 8 }: Pro
           cx={size / 2}
           cy={size / 2}
           r={radius}
-          stroke={COCKPIT.border}
+          stroke={C.border}
           strokeWidth={stroke}
           fill="none"
         />
@@ -51,6 +54,6 @@ export function CountdownRing({ remaining, total, size = 48, urgentAt = 8 }: Pro
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
   wrap: { alignItems: 'center', justifyContent: 'center' },
 });

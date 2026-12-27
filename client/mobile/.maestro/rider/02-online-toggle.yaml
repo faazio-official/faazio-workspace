@@ -5,7 +5,7 @@ appId: com.faazio.deliverypartner
 - launchApp:
     clearState: false
 - extendedWaitUntil:
-    visible: "Offers"
+    visible: "Feed"
     timeout: 30000
 - runFlow:
     when:

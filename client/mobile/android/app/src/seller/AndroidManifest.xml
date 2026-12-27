@@ -7,6 +7,14 @@
   <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove"/>
   <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" tools:node="remove"/>
   <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" tools:node="remove"/>
+  <!-- Seller-only order alarm: foreground service + wake lock + full-screen intent + DND read. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+  <uses-permission
+      android:name="android.permission.ACCESS_NOTIFICATION_POLICY"
+      tools:ignore="ProtectedPermissions"/>
   <!-- Seller-only: route FCM notification payloads through the high-importance order channel
        created in MainApplication (custom beep). Customer/delivery builds never merge this. -->
   <application
@@ -22,5 +30,19 @@
     <meta-data
       android:name="com.google.android.geo.API_KEY"
       tools:node="remove"/>
+    <!-- Native order alarm independent of WebView JS timers (starts within the FCM callback). -->
+    <service
+      android:name="com.faazio.customer.SellerAlarmService"
+      android:exported="false"
+      android:foregroundServiceType="mediaPlayback"/>
+    <!-- High-priority data FCM entry point; higher intent-filter priority than the RN Firebase
+         default service so a killed/backgrounded shell still starts the typed FGS immediately. -->
+    <service
+      android:name="com.faazio.customer.SellerAlertMessagingService"
+      android:exported="false">
+      <intent-filter android:priority="999">
+        <action android:name="com.google.firebase.MESSAGING_EVENT"/>
+      </intent-filter>
+    </service>
   </application>
 </manifest>

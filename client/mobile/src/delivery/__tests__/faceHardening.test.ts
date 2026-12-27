@@ -16,13 +16,21 @@ import {
   FACE_EMBEDDING_DIM,
   frameQualityHint,
   l2Normalize,
+  lumaPlaneToRgb,
   LAPLACIAN_BLUR_FLOOR,
   LIVENESS_THRESHOLD,
   MAX_LUMINANCE,
   meanLuminance,
   MIN_LUMINANCE,
 } from '../face/embedding';
-import { allowsNewOffers } from '../face/faceGate';
+import { decodeBase64, encodeBase64 } from '../face/frameCodec';
+import { buildLivenessTensor, liveProbabilityFromOutput } from '../face/embedding';
+const mockGetDeliveryFaceStatus = jest.fn();
+jest.mock('@/services/api/GatewayClient', () => ({
+  gateway: { getDeliveryFaceStatus: (...args: unknown[]) => mockGetDeliveryFaceStatus(...args) },
+}));
+
+import { allowsNewOffers, resolveFaceGateMode } from '../face/faceGate';
 import {
   readSimulationEmbedding,
   simulationAllowed,
@@ -239,5 +247,116 @@ describe('0241 face hardening — offer accept gate', () => {
 
   it('allows new offers for an enrolled, verified rider', () => {
     expect(allowsNewOffers({ registered: true, faceCheckRequired: false })).toBe(true);
+  });
+});
+
+describe('face gate resolution before cockpit entry', () => {
+  beforeEach(() => {
+    mockGetDeliveryFaceStatus.mockReset();
+  });
+
+  it('lets an enrolled rider with no armed check straight into the cockpit', async () => {
+    mockGetDeliveryFaceStatus.mockResolvedValue({ registered: true, faceCheckRequired: false });
+    await expect(resolveFaceGateMode()).resolves.toEqual({ kind: 'clear' });
+  });
+
+  it('gates an enrolled rider to VERIFY when the server arms a check', async () => {
+    mockGetDeliveryFaceStatus.mockResolvedValue({ registered: true, faceCheckRequired: true });
+    await expect(resolveFaceGateMode()).resolves.toEqual({ kind: 'gate', mode: 'VERIFY' });
+  });
+
+  it('gates an unenrolled rider to REGISTER whether or not a check is armed', async () => {
+    mockGetDeliveryFaceStatus.mockResolvedValue({ registered: false, faceCheckRequired: false });
+    await expect(resolveFaceGateMode()).resolves.toEqual({ kind: 'gate', mode: 'REGISTER' });
+    mockGetDeliveryFaceStatus.mockResolvedValue({ registered: false, faceCheckRequired: true });
+    await expect(resolveFaceGateMode()).resolves.toEqual({ kind: 'gate', mode: 'REGISTER' });
+  });
+
+  it('reports unreachable when the status read fails', async () => {
+    mockGetDeliveryFaceStatus.mockRejectedValue(new Error('offline'));
+    await expect(resolveFaceGateMode()).resolves.toEqual({ kind: 'unreachable' });
+  });
+});
+
+describe('luma plane to RGB frame conversion (YUV camera path)', () => {
+  it('expands a padded luma plane into 3 channels, dropping row padding', () => {
+    // 3x2 luma plane with a 5-byte row stride (2 padding bytes per row).
+    const stride = 5;
+    const src = new Uint8Array(stride * 2);
+    const rows = [
+      [10, 20, 30],
+      [40, 50, 60],
+    ];
+    rows.forEach((row, y) => row.forEach((v, x) => (src[y * stride + x] = v)));
+    const rgb = new Uint8Array(lumaPlaneToRgb(src.buffer, 3, 2, stride));
+    expect(rgb.length).toBe(3 * 2 * 3);
+    expect(Array.from(rgb)).toEqual([10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40, 50, 50, 50, 60, 60, 60]);
+  });
+
+  it('defaults the row stride to the width', () => {
+    const src = new Uint8Array([7, 8, 9, 10]);
+    const rgb = new Uint8Array(lumaPlaneToRgb(src.buffer, 2, 2, 0));
+    expect(Array.from(rgb.slice(0, 6))).toEqual([7, 7, 7, 8, 8, 8]);
+  });
+
+  it('rejects a buffer too small for the declared size', () => {
+    const src = new Uint8Array(10);
+    expect(() => lumaPlaneToRgb(src.buffer, 4, 3, 4)).toThrow(/too small/);
+  });
+});
+
+describe('liveness model I/O', () => {
+  it('packs the crop as NCHW BGR raw 0..255', () => {
+    const width = 4;
+    const height = 4;
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0; i < width * height; i += 1) {
+      rgb[i * 3] = 255; // R
+      rgb[i * 3 + 1] = 0; // G
+      rgb[i * 3 + 2] = 51; // B
+    }
+    const tensor = buildLivenessTensor(rgb.buffer, width, height, {
+      x: 1,
+      y: 1,
+      width: 2,
+      height: 2,
+    });
+    expect(tensor.length).toBe(80 * 80 * 3);
+    const plane = 80 * 80;
+    // Plane 0 = blue, plane 1 = green, plane 2 = red.
+    expect(tensor[0]).toBe(51);
+    expect(tensor[plane]).toBe(0);
+    expect(tensor[plane * 2]).toBe(255);
+  });
+
+  it('reads already-softmax output directly and softmaxes logits otherwise', () => {
+    expect(liveProbabilityFromOutput([0.1, 0.8, 0.1])).toBeCloseTo(0.8, 5);
+    expect(liveProbabilityFromOutput([0, 2, 0])).toBeCloseTo(
+      Math.exp(2) / (2 + Math.exp(2)),
+      5,
+    );
+  });
+
+  it('rejects a short output', () => {
+    expect(() => liveProbabilityFromOutput([0.9])).toThrow(/unexpected output/);
+  });
+});
+
+describe('frame base64 transfer', () => {
+  it('round-trips every byte across chunk boundaries and remainder lengths', () => {
+    for (const len of [0, 1, 2, 3, 4, 5, 6, 6143, 6144, 6145, 6147, 12289]) {
+      const src = new Uint8Array(len);
+      for (let i = 0; i < len; i += 1) src[i] = (i * 37 + 11) & 0xff;
+      const decoded = new Uint8Array(decodeBase64(encodeBase64(src)));
+      expect(decoded.length).toBe(len);
+      expect(Array.from(decoded)).toEqual(Array.from(src));
+    }
+  });
+
+  it('matches standard base64 encoding', () => {
+    const bytes = new Uint8Array([77, 97, 110, 77, 97, 110]);
+    expect(encodeBase64(bytes)).toBe('TWFuTWFu');
+    expect(encodeBase64(new Uint8Array([102]))).toBe('Zg==');
+    expect(encodeBase64(new Uint8Array([102, 111]))).toBe('Zm8=');
   });
 });

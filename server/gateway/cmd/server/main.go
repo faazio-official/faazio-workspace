@@ -128,6 +128,7 @@ func main() {
 		PrivateBucket: cfg.R2PrivateBucket,
 		CDNBase:       cfg.R2CDNBase,
 		PublicBase:    cfg.PublicBaseURL,
+		LocalDir:      cfg.LocalMediaDir,
 	})
 	mediaRepo := media.New(pool)
 	mediaGC := media.NewSweeper(mediaRepo, r2Signer, nil)

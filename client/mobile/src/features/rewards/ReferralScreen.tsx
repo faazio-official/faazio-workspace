@@ -18,6 +18,7 @@ import { hs, vs, ms } from '@/utils/responsive';
 import { GUTTER } from '@/theme/spacing';
 import { neutral, parentRamp, semantic, semanticTint } from '@/theme/brandTokens';
 import { gateway } from '@/services/api/GatewayClient';
+import { referralShareMessage } from '@/utils/sharePayloads';
 import type { MyReferralsView } from '@/services/api/GatewayClient';
 import type { RootStackParamList } from '@/navigation/types';
 
@@ -55,7 +56,7 @@ export function ReferralScreen({ navigation }: Props) {
     if (!view) return;
     setCopied(true);
     Share.share({
-      message: `Join me on Faazio — use my code ${view.referralCode} and we both earn ${view.rewardCoins} coins after your first delivered order.`,
+      message: referralShareMessage(view.referralCode, view.rewardCoins),
     }).catch(() => {
       // Share sheet cancellation or failure — nothing to surface.
     });

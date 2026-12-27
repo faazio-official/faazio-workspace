@@ -129,8 +129,8 @@ export function AdminNotificationsConsole() {
                     className={href ? "cursor-pointer hover:bg-muted/50" : undefined}
                   >
                     <TableCell className="max-w-[280px]">
-                      <p className="truncate font-medium">{n.title}</p>
-                      <p className="truncate text-[12px] text-muted-foreground">{n.body}</p>
+                      <p className="break-words font-medium">{n.title}</p>
+                      <p className="break-words text-[12px] text-muted-foreground">{n.body}</p>
                     </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-[12px] text-muted-foreground md:table-cell">
                       {n.kind}

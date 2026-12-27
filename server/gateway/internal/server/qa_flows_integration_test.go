@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/geo"
 	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/testenv"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +24,9 @@ type flowEnv struct {
 	sellerID  string
 	stateCode string
 	lat, lng  float64
+	zoneID    string
+	zoneLat   float64
+	zoneLng   float64
 }
 
 func newFlowEnv(t *testing.T, h http.Handler, pool *pgxpool.Pool) *flowEnv {
@@ -40,6 +44,17 @@ func newFlowEnv(t *testing.T, h http.Handler, pool *pgxpool.Pool) *flowEnv {
 	if _, err := pool.Exec(ctx, `update directory.stores set latitude=$2, longitude=$3 where id=$1 and (latitude is null or longitude is null)`, storeID, e.lat, e.lng); err != nil {
 		t.Fatalf("geocode store: %v", err)
 	}
+	// Auto-dispatch skips a store with no state code; give the seeded store the fixture state and
+	// restore NULL afterwards so the seed stays untouched.
+	var prevState *string
+	if err := pool.QueryRow(ctx, `select state_code from directory.stores where id=$1`, storeID).Scan(&prevState); err == nil && prevState == nil {
+		if _, err := pool.Exec(ctx, `update directory.stores set state_code=$2 where id=$1`, storeID, e.stateCode); err != nil {
+			t.Fatalf("stamp store state: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `update directory.stores set state_code=null where id=$1`, storeID)
+		})
+	}
 	return e
 }
 
@@ -49,24 +64,85 @@ func (e *flowEnv) seedRider(t *testing.T) (riderID, phone string) {
 	ctx := context.Background()
 	phone = fmt.Sprintf("+9196%08d", time.Now().UnixNano()%100000000)
 	riderID = fmt.Sprintf("rider-qa-%d", time.Now().UnixNano())
-	hubZone := ""
-	_ = e.pool.QueryRow(ctx, `select zone_code from delivery.zones where upper(state_code::text)=upper($1) and status in ('LIVE','SOFT_LAUNCH') limit 1`, e.stateCode).Scan(&hubZone)
+	hubZone := "QA Zone"
+	e.zoneID = seedZoneForCoords(t, e.pool, e.stateCode, e.lat, e.lng)
+	e.zoneLat, e.zoneLng = e.lat, e.lng
+	ist := time.FixedZone("IST", 5*3600+30*60)
+	nowIST := time.Now().In(ist)
 	if _, err := e.pool.Exec(ctx, `
 		insert into delivery.delivery_boys
 		  (rider_id, phone, full_name, state_code, hub_zone, city, pincode,
-		   vehicle_type, max_capacity, status, is_available, current_load, face_verified_at)
+		   vehicle_type, max_capacity, status, is_available, current_load, face_verified_at, zone_id)
 		values ($4, $1, 'QA Flow Rider', $2, $3, 'Bengaluru', '560001',
-		        'TWO_WHEELER', 2, 'ACTIVE', false, 0, now())
+		        'TWO_WHEELER', 2, 'ACTIVE', false, 0, now(), $5)
 		on conflict (rider_id) do update set phone=excluded.phone, hub_zone=excluded.hub_zone,
-		  status='ACTIVE', is_available=false, current_load=0, face_verified_at=now()`, phone, e.stateCode, hubZone, riderID); err != nil {
+		  status='ACTIVE', is_available=false, current_load=0, face_verified_at=now(), zone_id=excluded.zone_id`,
+		phone, e.stateCode, hubZone, riderID, e.zoneID); err != nil {
 		t.Fatalf("seed rider: %v", err)
 	}
+	if _, err := e.pool.Exec(ctx, `
+		insert into delivery.rider_slot_bookings (booking_id, rider_id, zone_id, slot_date, slot_hour, status)
+		values ($1, $2, $3, $4::date, $5, 'BOOKED')`,
+		"qa-booking-"+riderID, riderID, e.zoneID, nowIST.Format("2006-01-02"), nowIST.Hour()); err != nil {
+		t.Fatalf("seed rider gig: %v", err)
+	}
 	t.Cleanup(func() {
+		_, _ = e.pool.Exec(ctx, `delete from delivery.rider_slot_bookings where rider_id=$1`, riderID)
 		_, _ = e.pool.Exec(ctx, `delete from delivery.delivery_stops where delivery_order_id in (select order_id from delivery.delivery_orders where rider_id=$1)`, riderID)
 		_, _ = e.pool.Exec(ctx, `delete from delivery.delivery_orders where rider_id=$1`, riderID)
 		_, _ = e.pool.Exec(ctx, `delete from delivery.delivery_boys where rider_id=$1`, riderID)
 	})
 	return riderID, phone
+}
+
+// seedZoneForCoords creates a LIVE zone whose H3 cells cover the given point and registers its
+// removal after the test, so the go-online gate and zone dispatch both see a real zone row.
+func seedZoneForCoords(t *testing.T, pool *pgxpool.Pool, stateCode string, lat, lng float64) string {
+	t.Helper()
+	ctx := context.Background()
+	cell := geo.GeoCell(lat, lng)
+	var districtCode string
+	if err := pool.QueryRow(ctx, `
+		select dm.district_code
+		  from delivery.zones z
+		  join admins.district_master dm on dm.district_code = z.district_code
+		 where z.status = 'LIVE' and dm.is_active and dm.deleted_at is null
+		 limit 1`).Scan(&districtCode); err != nil {
+		t.Fatalf("find active district for test zone: %v", err)
+	}
+	zoneID := fmt.Sprintf("zn-qa-%d", time.Now().UnixNano())
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.zones
+		  (zone_id, zone_code, zone_name, district_code, state_code, h3_cells, status, is_active)
+		values ($1, $2, 'QA Zone', $3, $4, array[$5], 'LIVE', true)`,
+		zoneID, "QA-"+zoneID, districtCode, stateCode, cell); err != nil {
+		t.Fatalf("insert QA zone: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.zone_h3_cells (zone_id, h3_cell) values ($1, $2)`, zoneID, cell); err != nil {
+		t.Fatalf("insert QA zone cell: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `delete from delivery.zone_h3_cells where zone_id = $1`, zoneID)
+		_, _ = pool.Exec(context.Background(), `delete from delivery.zones where zone_id = $1`, zoneID)
+	})
+	return zoneID
+}
+
+// goOnlineForTest drives the real POST /delivery/go-online gate from inside the seeded zone.
+func (e *flowEnv) goOnlineForTest(t *testing.T, phone string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"latitude":%v,"longitude":%v}`, e.zoneLat, e.zoneLng)
+	res := simPost(t, e.h, "/delivery/go-online", body, "X-Dev-Phone: "+phone)
+	if res.Code != http.StatusOK {
+		t.Fatalf("rider go online: status = %d body = %s", res.Code, res.Body)
+	}
+	var out struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || out.Status != "READY" {
+		t.Fatalf("rider go online status = %q (err=%v) body = %s, want READY", out.Status, err, res.Body)
+	}
 }
 
 // placePaidOrder drives the customer app leg: place a DELIVERY order and settle it with COD.
@@ -105,6 +181,11 @@ func TestSellerRejectRefundsPaidOrder(t *testing.T) {
 	ctx := context.Background()
 	e := newFlowEnv(t, h, pool)
 	orderID := e.placePaidOrder(t)
+	// A Razorpay-captured UPI settlement is the only payment kind a refund applies to; COD orders
+	// are collected at the door and refund nothing on reject.
+	if _, err := pool.Exec(ctx, `update checkout.payments set method='UPI', razorpay_payment_id='pay_qa_reject_'||order_id where order_id=$1`, orderID); err != nil {
+		t.Fatalf("mark UPI payment: %v", err)
+	}
 
 	res := simPut(t, h, "/seller/orders/"+orderID+"/reject", `{"reason":"out_of_stock"}`,
 		"X-Dev-Role: SELLER", "X-Dev-Seller: "+e.sellerID)
@@ -160,11 +241,8 @@ func TestRiderRejectReleasesDispatchJob(t *testing.T) {
 	riderID, riderPhone := e.seedRider(t)
 	c.SetJSON(ctx, cache.DeliveryRouteLeg(e.lat, e.lng, e.lat, e.lng), map[string]any{"seconds": 60, "meters": 1000}, time.Hour)
 
-	res := simPut(t, h, "/delivery/availability", `{"available":true}`, "X-Dev-Phone: "+riderPhone)
-	if res.Code != http.StatusOK {
-		t.Fatalf("rider go online: status = %d body = %s", res.Code, res.Body)
-	}
-	res = simPost(t, h, "/delivery/heartbeat", fmt.Sprintf(`{"latitude":%v,"longitude":%v,"available":true}`, e.lat, e.lng), "X-Dev-Phone: "+riderPhone)
+	e.goOnlineForTest(t, riderPhone)
+	res := simPost(t, h, "/delivery/heartbeat", fmt.Sprintf(`{"latitude":%v,"longitude":%v,"available":true}`, e.lat, e.lng), "X-Dev-Phone: "+riderPhone)
 	if res.Code != http.StatusOK && res.Code != http.StatusNoContent {
 		t.Fatalf("rider heartbeat: status = %d body = %s", res.Code, res.Body)
 	}

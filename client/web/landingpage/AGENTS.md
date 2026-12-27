@@ -27,8 +27,8 @@ bun run build         # Nitro production build
 - `/help-centre` seller walkthrough is user-driven and chaptered: one open FAQ-style row per
   chapter, plays once, never loops; the stage is `aria-hidden`, the live caption carries the step
   text. `src/lib/tutorials/seller-onboarding.ts` must match
-  `docs/user-interaction-workflow/seller/onboarding/`; the rest of the journey
-  (`src/lib/tutorials/seller-journey.ts`) must match `docs/user-interaction-workflow/seller/help-centre.md`.
+  `docs/flows/` (seller onboarding specs); the rest of the journey
+  (`src/lib/tutorials/seller-journey.ts`) must match `docs/flows/INDEX.md` and `docs/MASTER_AUDIT.md`.
   `/tutorial` 301-redirects to `/help-centre` (`src/routes/tutorial.tsx`); every step names the
   control it presses (`step.control`).
 

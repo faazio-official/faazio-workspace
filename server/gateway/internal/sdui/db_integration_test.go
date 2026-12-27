@@ -1,28 +1,19 @@
 //go:build integration
 
 // Real-dependency suites for the SDUI control plane. They are compiled only under the `integration`
-// tag (go test -tags integration -run 'Integration|Mongo' ./internal/sdui/) and talk to a real
-// Postgres (DATABASE_URL) and a real MongoDB (MONGO_TEST_URI), so the hermetic `go test ./...` run
-// stays green on a machine with neither. Neither test skips: with the tag on, a missing DSN is a
-// failure, because a silently skipped integration run proves nothing.
+// tag (go test -tags integration ./internal/sdui/) and talk to a real Postgres (DATABASE_URL), so the
+// hermetic `go test ./...` run stays green on a machine with no database. No test skips: with the
+// tag on, a missing DSN is a failure, because a silently skipped integration run proves nothing.
 package sdui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
-	"net/http"
 	"os"
 	"testing"
-	"time"
 
-	"github.com/faazio/server/gateway/internal/platform/authtest"
-	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/db"
-	"github.com/faazio/server/gateway/internal/reco"
-	"github.com/go-chi/chi/v5"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 // TestControlStorePublishResolveRollback exercises the real Postgres tables (migration 0148).
@@ -134,36 +125,78 @@ func TestControlStorePublishResolveRollback(t *testing.T) {
 	}
 }
 
-// TestAdminHomeMongoRoundTrip drives the Studio read/write path against a real MongoDB.
-func TestAdminHomeMongoRoundTrip(t *testing.T) {
-	verifyInspectorRoundTrip(t, newMongoRoundTripRouter(t))
+// TestZeroItemProductRailPublishResolveRollback pins sdui-product-rail-zero-items: a productRail
+// with no pinned products publishes and resolves as an empty rail (no synthetic fallback cards),
+// an unpublished draft does not leak, and publish and rollback each advance the epoch.
+func TestZeroItemProductRailPublishResolveRollback(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Fatal("DATABASE_URL must be set for the integration suite")
+	}
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, url)
+	if err != nil || pool == nil {
+		t.Fatalf("connect: %v", err)
+	}
+	const vertical, screen = "mart", "category_landing"
+	store := NewStore(pool)
+	clearScope := func(when string) {
+		if _, err := pool.Exec(ctx, `delete from admins.sdui_layout_pointers where vertical = $1 and screen = $2`, vertical, screen); err != nil {
+			t.Errorf("%s: delete pointers: %v", when, err)
+		}
+		if _, err := pool.Exec(ctx, `delete from admins.sdui_layout_versions where vertical = $1 and screen = $2`, vertical, screen); err != nil {
+			t.Errorf("%s: delete versions: %v", when, err)
+		}
+	}
+	t.Cleanup(func() { pool.Close() })
+	t.Cleanup(func() { clearScope("cleanup") })
+	clearScope("setup")
+
+	raw := `{"schema_version":"1.2","header_theme":{"background_hex":"#0B5FFF","search_bar_bg_hex":"#0B5FFF","status_bar_style":"light"},"widgets":[],"sections":[{"id":"zeroRail","title":"Zero rail","accent":"#111827","kind":"productRail","fillMode":"pinned","limit":4}]}`
+	payload, verr := DecodePayload([]byte(raw))
+	if verr != nil {
+		t.Fatalf("zero-item product rail rejected: %v", verr.Errors)
+	}
+	if _, err := store.Resolve(ctx, vertical, screen, ""); !errors.Is(err, ErrVersionNotFound) {
+		t.Fatalf("unpublished draft leaked: resolve err = %v", err)
+	}
+
+	v1, err := store.Publish(ctx, PublishInput{Vertical: vertical, Screen: screen, Payload: payload, Note: "zero-item rail", Actor: "test"})
+	if err != nil {
+		t.Fatalf("publish zero-item rail: %v", err)
+	}
+	live, err := store.Resolve(ctx, vertical, screen, "")
+	if err != nil {
+		t.Fatalf("resolve zero-item rail: %v", err)
+	}
+	if live.VersionID != v1.ID || live.Epoch != 1 || live.VersionNum != 1 {
+		t.Fatalf("pointer after zero-item publish = %+v", live)
+	}
+	var served Payload
+	if err := json.Unmarshal(live.Payload, &served); err != nil {
+		t.Fatalf("served payload malformed: %v", err)
+	}
+	if len(served.Sections) != 1 || served.Sections[0].ID != "zeroRail" {
+		t.Fatalf("served sections = %+v, want the zero-item rail", served.Sections)
+	}
+	if len(served.Sections[0].ProductIDs) != 0 {
+		t.Fatalf("zero-item rail gained pinned products: %+v", served.Sections[0])
+	}
+
+	if _, err := store.Publish(ctx, PublishInput{Vertical: vertical, Screen: screen, Payload: payload, Note: "second", Actor: "test"}); err != nil {
+		t.Fatalf("publish v2: %v", err)
+	}
+	ptr, err := store.Rollback(ctx, vertical, screen, "", v1.ID, "test")
+	if err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if ptr.VersionID != v1.ID || ptr.Epoch != 3 {
+		t.Fatalf("rollback pointer = %+v, want v1 at epoch 3", ptr)
+	}
+	live, err = store.Resolve(ctx, vertical, screen, "")
+	if err != nil || live.VersionNum != 1 || live.Epoch != 3 {
+		t.Fatalf("resolve after rollback = %+v (%v)", live, err)
+	}
 }
 
-func newMongoRoundTripRouter(t *testing.T) http.Handler {
-	t.Helper()
-	uri := os.Getenv("MONGO_TEST_URI")
-	if uri == "" {
-		t.Fatal("MONGO_TEST_URI must be set for the integration suite")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dbName := fmt.Sprintf("faazio_sdui_http_test_%d", time.Now().UnixNano())
-	database := client.Database(dbName)
-	t.Cleanup(func() {
-		_ = database.Drop(context.Background())
-		_ = client.Disconnect(context.Background())
-	})
-	repo := reco.New(database)
-	c, err := cache.Connect(context.Background(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	r.Use(authtest.Middleware())
-	NewHandler(NewService(NewLayouts(repo), fakeProducts{}, fakeStores{}, c), nil).Register(r)
-	return r
-}
+

@@ -29,11 +29,26 @@ const RoadWindingFactor = 1.32
 // GeoCell returns the H3 resolution-7 zone id for a coordinate. An out-of-range coordinate
 // yields "" rather than a fabricated cell.
 func GeoCell(lat, lng float64) string {
+	return geoCellAt(lat, lng, ZoneResolution)
+}
+
+// GeoCellPair returns the resolution-7 and resolution-8 H3 cells containing a coordinate.
+// Delivery zones may be tiled at either resolution (seed-india-h3-zones uses res 7 for rural
+// districts and res 8 for dense urban ones), so any zone-cell membership check must test both.
+func GeoCellPair(lat, lng float64) (string, string) {
+	if math.IsNaN(lat) || math.IsNaN(lng) || math.IsInf(lat, 0) || math.IsInf(lng, 0) ||
+		lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+		return "", ""
+	}
+	return geoCellAt(lat, lng, ZoneResolution), geoCellAt(lat, lng, 8)
+}
+
+func geoCellAt(lat, lng float64, resolution int) string {
 	if math.IsNaN(lat) || math.IsNaN(lng) || math.IsInf(lat, 0) || math.IsInf(lng, 0) ||
 		lat < -90 || lat > 90 || lng < -180 || lng > 180 {
 		return ""
 	}
-	cell, err := h3.LatLngToCell(h3.NewLatLng(lat, lng), ZoneResolution)
+	cell, err := h3.LatLngToCell(h3.NewLatLng(lat, lng), resolution)
 	if err != nil {
 		return ""
 	}

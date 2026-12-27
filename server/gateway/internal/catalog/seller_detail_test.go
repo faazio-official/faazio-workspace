@@ -20,7 +20,7 @@ func TestSuperAdminCanReadSellerProductDetail(t *testing.T) {
 	var id string
 	if err := pool.QueryRow(context.Background(),
 		`select id from catalog.products where deleted_at is null limit 1`).Scan(&id); err != nil {
-		t.Skipf("no product rows to read: %v", err)
+		t.Fatalf("seed data missing: no product rows to read: %v", err)
 	}
 
 	r := chi.NewRouter()

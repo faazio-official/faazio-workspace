@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
+	"github.com/faazio/server/gateway/internal/platform/cache"
 )
 
 // The seller→rider pickup handover is a 4-digit code (0194), not a QR: the seller reads it out at the
@@ -40,6 +41,9 @@ var (
 	ErrPickupOTPExpired = errors.New("delivery: pickup OTP expired")
 	// ErrPickupOTPLocked is the 5-attempt cap for the stop.
 	ErrPickupOTPLocked = errors.New("delivery: pickup OTP locked")
+	// ErrPickupOTPUnavailable is returned when Valkey is down or unconfigured; the handover never
+	// falls back to Postgres.
+	ErrPickupOTPUnavailable = errors.New("delivery: pickup OTP store unavailable")
 )
 
 // IssuePickupHandover returns the seller's pickup code for the order's active delivery job. An
@@ -54,20 +58,22 @@ func (h *Handler) IssuePickupHandover(ctx context.Context, customerOrderID strin
 	if err != nil {
 		return contracts.PickupHandover{}, err
 	}
-	expires := time.Now().UTC().Add(pickupOTPTTL).Truncate(time.Second)
 	code, err := newPickupOTP()
 	if err != nil {
 		return contracts.PickupHandover{}, err
 	}
-	code, exp, err := h.repo.EnsurePickupOTP(ctx, stopID, code, expires)
+	rec, err := h.cache.IssuePickupOTP(ctx, stopID, code, hashOTP(code, stopID), pickupOTPTTL)
 	if err != nil {
+		if errors.Is(err, cache.ErrPickupOTPStoreUnavailable) {
+			return contracts.PickupHandover{}, ErrPickupOTPUnavailable
+		}
 		return contracts.PickupHandover{}, err
 	}
 	return contracts.PickupHandover{
 		CustomerOrderID: customerOrderID,
 		StopID:          stopID,
-		OTP:             code,
-		ExpiresAt:       exp.UTC(),
+		OTP:             rec.Code,
+		ExpiresAt:       rec.ExpiresAt.UTC(),
 	}, nil
 }
 

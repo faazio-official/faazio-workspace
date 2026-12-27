@@ -19,5 +19,4 @@ the repo root `make verify-probe` then `make verify-all` — a harness without a
 - [docs/README.md](docs/README.md) — index + reading order
 - [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md) — getting started
 - `data/DATA_CONTROL.md` — data ownership & status matrix
-- [SELLER_WORKFLOWS.md](SELLER_WORKFLOWS.md) — every seller workflow, its surface, writes and doc
-- [PAGE_CATALOG.md](PAGE_CATALOG.md) — every screen/path
+- [docs/MASTER_AUDIT.md](docs/MASTER_AUDIT.md) — single living cross-app feature, route, action and test audit

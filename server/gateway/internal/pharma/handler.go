@@ -161,6 +161,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.cache.Del(r.Context(), cache.Prescriptions(userID))
+	if h.notifier != nil && p.VendorID != "" {
+		if err := h.notifier.EnqueueSeller(r.Context(), []string{p.VendorID}, "RX_SUBMITTED",
+			"New prescription received",
+			"A customer submitted a prescription for you to quote.",
+			map[string]any{"prescriptionId": p.ID, "deepLink": "/seller/prescriptions"}); err != nil {
+			slog.Warn("pharma: prescription submitted notification failed", "prescription_id", p.ID, "err", err)
+		}
+	}
 	httpx.JSON(w, http.StatusCreated, p)
 }
 
@@ -267,7 +275,8 @@ func (h *Handler) upsertQuote(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
 		Items []struct {
-			Name     string `json:"name"`
+			ProductID string `json:"productId"`
+			Name      string `json:"name"`
 			Qty      int64  `json:"qty"`
 			MRP      int64  `json:"mrp"`
 			Price    int64  `json:"price"`
@@ -295,7 +304,12 @@ func (h *Handler) upsertQuote(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid quote item values")
 			return
 		}
-		items = append(items, QuoteItem{Name: name, Qty: it.Qty, MRP: it.MRP, Price: it.Price, Discount: it.Discount})
+		productID := strings.TrimSpace(it.ProductID)
+		if len(productID) > maxObjectLen {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid quote item product")
+			return
+		}
+		items = append(items, QuoteItem{ProductID: productID, Name: name, Qty: it.Qty, MRP: it.MRP, Price: it.Price, Discount: it.Discount})
 	}
 	role := auth.Role(r.Context())
 	sellerID, district, scopeOK := prescriptionScope(r)
@@ -305,6 +319,10 @@ func (h *Handler) upsertQuote(w http.ResponseWriter, r *http.Request) {
 	}
 	p, ok, err := h.repo.UpsertQuote(r.Context(), id, sellerID, district, actorID(r), role, items)
 	if err != nil {
+		if errors.Is(err, ErrQuoteProductNotOwned) {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "quote product does not belong to this store")
+			return
+		}
 		httpx.Fail(w, http.StatusInternalServerError, "quote_failed", "could not save quote")
 		return
 	}
@@ -352,6 +370,9 @@ func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrEmptyQuote):
 		httpx.Fail(w, http.StatusBadRequest, "empty_quote", "add at least one quoted item before marking ready")
+		return
+	case errors.Is(err, ErrPharmacistRequired):
+		httpx.Fail(w, http.StatusConflict, "pharmacist_required", "add the dispensing pharmacist's name and registration number before marking ready")
 		return
 	case err != nil:
 		httpx.Fail(w, http.StatusInternalServerError, "prescription_failed", "could not update prescription")

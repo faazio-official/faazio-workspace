@@ -71,24 +71,43 @@ func TestFoodCrossAppSimulation(t *testing.T) {
 	if _, err := pool.Exec(ctx, `update directory.stores set latitude=$2, longitude=$3 where id=$1 and (latitude is null or longitude is null)`, storeID, simLat, simLng); err != nil {
 		t.Fatalf("geocode store: %v", err)
 	}
+	// Auto-dispatch skips a store with no state code; stamp the fixture state and restore NULL.
+	var prevState *string
+	if err := pool.QueryRow(ctx, `select state_code from directory.stores where id=$1`, storeID).Scan(&prevState); err == nil && prevState == nil {
+		if _, err := pool.Exec(ctx, `update directory.stores set state_code=$2 where id=$1`, storeID, stateCode); err != nil {
+			t.Fatalf("stamp store state: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `update directory.stores set state_code=null where id=$1`, storeID)
+		})
+	}
 
 	riderPhone := fmt.Sprintf("+9196%08d", time.Now().UnixNano()%100000000)
 	riderID := fmt.Sprintf("rider-sim-%d", time.Now().UnixNano())
 	// A rider is dispatchable only inside a live zone of the order's state; seat it in one.
-	hubZone := ""
-	_ = pool.QueryRow(ctx, `select zone_code from delivery.zones where upper(state_code::text)=upper($1) and status in ('LIVE','SOFT_LAUNCH') limit 1`, stateCode).Scan(&hubZone)
+	hubZone := "QA Zone"
+	zoneID := seedZoneForCoords(t, pool, stateCode, simLat, simLng)
 	if _, err := pool.Exec(ctx, `
 		insert into delivery.delivery_boys
 		  (rider_id, phone, full_name, state_code, hub_zone, city, pincode,
-		   vehicle_type, max_capacity, status, is_available, current_load, face_verified_at)
+		   vehicle_type, max_capacity, status, is_available, current_load, face_verified_at, zone_id)
 		values ($4, $1, 'Simulation Rider', $2, $3, 'Bengaluru', '560001',
-		        'TWO_WHEELER', 2, 'ACTIVE', false, 0, now())
+		        'TWO_WHEELER', 2, 'ACTIVE', false, 0, now(), $5)
 		on conflict (rider_id) do update set phone=excluded.phone, hub_zone=excluded.hub_zone,
-		  status='ACTIVE', is_available=false, current_load=0, face_verified_at=now()`, riderPhone, stateCode, hubZone, riderID); err != nil {
+		  status='ACTIVE', is_available=false, current_load=0, face_verified_at=now(), zone_id=excluded.zone_id`,
+		riderPhone, stateCode, hubZone, riderID, zoneID); err != nil {
 		t.Fatalf("seed rider: %v", err)
+	}
+	nowIST := time.Now().In(time.FixedZone("IST", 5*3600+30*60))
+	if _, err := pool.Exec(ctx, `
+		insert into delivery.rider_slot_bookings (booking_id, rider_id, zone_id, slot_date, slot_hour, status)
+		values ($1, $2, $3, $4::date, $5, 'BOOKED')`,
+		"sim-booking-"+riderID, riderID, zoneID, nowIST.Format("2006-01-02"), nowIST.Hour()); err != nil {
+		t.Fatalf("seed rider gig: %v", err)
 	}
 	t.Cleanup(func() {
 		// pgx extended protocol rejects multi-statement Exec, so delete in dependency order.
+		_, _ = pool.Exec(ctx, `delete from delivery.rider_slot_bookings where rider_id=$1`, riderID)
 		_, _ = pool.Exec(ctx, `delete from delivery.delivery_stops where delivery_order_id in (select order_id from delivery.delivery_orders where rider_id=$1)`, riderID)
 		_, _ = pool.Exec(ctx, `delete from delivery.delivery_orders where rider_id=$1`, riderID)
 		_, _ = pool.Exec(ctx, `delete from delivery.delivery_boys where rider_id=$1`, riderID)
@@ -118,7 +137,7 @@ func TestFoodCrossAppSimulation(t *testing.T) {
 	c.SetJSON(ctx, cache.DeliveryRouteLeg(simLat, simLng, simLat, simLng), map[string]any{"seconds": 60, "meters": 1000}, time.Hour)
 
 	// --- Rider app: go online (heartbeat supplies the dispatch location) BEFORE dispatch ---
-	res = simPut(t, h, "/delivery/availability", `{"available":true}`, "X-Dev-Phone: "+riderPhone)
+	res = simPost(t, h, "/delivery/go-online", fmt.Sprintf(`{"latitude":%v,"longitude":%v}`, simLat, simLng), "X-Dev-Phone: "+riderPhone)
 	if res.Code != http.StatusOK {
 		t.Fatalf("rider go online: status = %d body = %s", res.Code, res.Body)
 	}

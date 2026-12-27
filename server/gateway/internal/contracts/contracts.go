@@ -856,6 +856,21 @@ type StockWriter interface {
 	EnsureInStock(ctx context.Context, q Querier, productID string) (ok bool, err error)
 }
 
+// StockReserveItem is one line requested for FEFO stock reservation at checkout.
+type StockReserveItem struct {
+	ProductID string
+	Qty       int64
+}
+
+// LowStockAlert is one SKU whose stock_qty is at/below its threshold after reservation.
+type LowStockAlert struct {
+	StoreID   string `json:"storeId"`
+	ProductID string `json:"productId"`
+	Name      string `json:"name"`
+	StockQty  int64  `json:"stockQty"`
+	Threshold int64  `json:"threshold"`
+}
+
 // PurchaseGate derives rating eligibility from order history (implemented by
 // internal/checkout, db-schema §7.7). Never a stored flag.
 type PurchaseGate interface {
@@ -1115,11 +1130,12 @@ type OrderOwnership interface {
 
 // PrescriptionQuoteLine is one priced line of a seller's prescription quote (money in whole rupees).
 type PrescriptionQuoteLine struct {
-	Name     string
-	Qty      int64
-	MRP      int64
-	Price    int64
-	Discount int64
+	ProductID string
+	Name      string
+	Qty       int64
+	MRP       int64
+	Price     int64
+	Discount  int64
 }
 
 // PrescriptionQuote is the server-verified quote behind a customer accepting a prescription. The
@@ -1133,6 +1149,8 @@ type PrescriptionQuote struct {
 	AddressID        string
 	Status           string
 	QuotedTotalPaisa int64
+	PharmacistName   string
+	PharmacistRegNo  string
 	Lines            []PrescriptionQuoteLine
 }
 

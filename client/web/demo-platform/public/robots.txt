@@ -1,0 +1,3 @@
+# Private partner console — never indexed (metadata.robots: noindex, nofollow).
+User-agent: *
+Disallow: /

@@ -743,6 +743,9 @@ func Connect(ctx context.Context, url string) (*Cache, error) {
 // Enabled reports whether a Valkey client is attached.
 func (c *Cache) Enabled() bool { return c != nil && c.rdb != nil }
 
+// Client exposes the underlying Redis client for admin/test operations only.
+func (c *Cache) Client() *redis.Client { return c.rdb }
+
 // Ping is the /health dependency probe. Returns nil for a disabled cache (not a failure — the
 // gateway is designed to run without Valkey; it just skips read-through).
 func (c *Cache) Ping(ctx context.Context) error {

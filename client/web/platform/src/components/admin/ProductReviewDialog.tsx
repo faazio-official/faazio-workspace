@@ -369,11 +369,11 @@ export function ProductReviewDialog({
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex min-h-[44px] items-center gap-2 text-sm sm:min-h-0">
                 <Checkbox checked={isVeg} onCheckedChange={(v) => setIsVeg(v === true)} />
                 Vegetarian
               </label>
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex min-h-[44px] items-center gap-2 text-sm sm:min-h-0">
                 <Checkbox
                   checked={isPrescription}
                   onCheckedChange={(v) => setIsPrescription(v === true)}

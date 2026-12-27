@@ -41,6 +41,15 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/admin/tax/category-gst-rates/{id}", h.upsertCategoryGSTRate)
 		g.Get("/admin/tax/order-pricing", h.orderPricing)
 		g.Put("/admin/tax/order-pricing", h.updateOrderPricing)
+		g.Get("/admin/tax/settings", h.settings)
+		g.Put("/admin/tax/settings", h.updateSettings)
+		g.Get("/admin/tax/rule-versions", h.listTaxRuleVersions)
+		g.Post("/admin/tax/rule-versions", h.createTaxRuleVersion)
+		g.Put("/admin/tax/rule-versions/{id}", h.updateTaxRuleVersion)
+		g.Post("/admin/tax/rule-versions/{id}/publish", h.publishTaxRuleVersion)
+		g.Post("/admin/tax/simulate", h.simulate)
+		// Registered so a wrong-method probe still hits the role guard instead of a bare 405.
+		g.Get("/admin/tax/simulate", h.simulateMethodNotAllowed)
 	})
 }
 
@@ -208,8 +217,15 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.PlatformGSTPct < 0 || req.PlatformGSTPct > 40 || req.TCSPct < 0 || req.TCSPct > 10 ||
-		req.TDSPct < 0 || req.TDSPct > 10 || req.DeliveryFeePaisa < 0 {
+		req.TDSPct < 0 || req.TDSPct > 10 || req.DeliveryFeePaisa < 0 || req.MinOrderValuePaisa < 0 {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "rates are out of range")
+		return
+	}
+	if strings.TrimSpace(req.PharmaRxPaymentMode) == "" {
+		req.PharmaRxPaymentMode = "ONLINE_ONLY"
+	}
+	if !ValidRxPaymentMode(req.PharmaRxPaymentMode) {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "pharmaRxPaymentMode must be ONLINE_ONLY or COD_ALLOWED")
 		return
 	}
 	s, err := h.repo.UpdateSettings(r.Context(), req, auth.UserID(r.Context()))

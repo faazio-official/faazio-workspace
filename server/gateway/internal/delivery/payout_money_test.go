@@ -71,7 +71,7 @@ func seedWave2A(t *testing.T, pool *pgxpool.Pool) (riderID, userID, coID, delive
 		{`insert into delivery.delivery_boys (rider_id, user_id, phone, full_name, state_code, hub_zone, city, pincode, vehicle_type, max_capacity, status, is_available)
 		  values ($1,$2,'+919000000002','W2A Rider','KA','HUB','Bengaluru','560001','TWO_WHEELER',2,'ACTIVE',true)`, []any{riderID, userID}},
 		{`insert into checkout.orders (order_id, order_number, user_id, placed_at, status, total_paisa, payment_mode)
-		  values ($1,$2,$3,now(),'DELIVERED',50000,'COD_CASH')`, []any{coID, "ORD-" + sfx, userID}},
+		  values ($1,$2,$3,now(),'Delivered',50000,'COD_CASH')`, []any{coID, "ORD-" + sfx, userID}},
 		{`insert into delivery.delivery_orders (order_id, customer_order_id, store_id, rider_id, status, route_sequence, payment_method, payment_required, payment_received, completed_at)
 		  values ($1,$2,'store-w2a',$3,'ROUTE_COMPLETE','[]'::jsonb,'COD',true,true,now())`, []any{deliveryOrderID, coID, riderID}},
 	}
@@ -106,10 +106,21 @@ func TestWave2ACodDepositCapAndPayoutBatch(t *testing.T) {
 		 where order_id=$1`, deliveryOrderID); err != nil {
 		t.Fatalf("mark cash: %v", err)
 	}
-	// Global cap for this test rider is set via zone override so parallel tests are unaffected.
-	if _, err := pool.Exec(ctx, `update delivery.zones set max_cod_cash_paisa=100000 where zone_id='__w2a_missing__'`); err != nil {
+	// Cap for this test rider is set via zone override so parallel tests are unaffected.
+	var zoneID string
+	var prevOverride *int64
+	if err := pool.QueryRow(ctx, `select zone_id, max_cod_cash_paisa from delivery.zones order by zone_id limit 1`).Scan(&zoneID, &prevOverride); err != nil {
 		t.Fatalf("zone probe: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `update delivery.delivery_boys set zone_id=$2 where rider_id=$1`, riderID, zoneID); err != nil {
+		t.Fatalf("assign rider zone: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `update delivery.zones set max_cod_cash_paisa=100000 where zone_id=$1`, zoneID); err != nil {
+		t.Fatalf("set zone cap: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `update delivery.zones set max_cod_cash_paisa=$2 where zone_id=$1`, zoneID, prevOverride)
+	})
 	held, _, limit, err := repo.RiderCodExposure(ctx, riderID)
 	if err != nil {
 		t.Fatalf("exposure: %v", err)

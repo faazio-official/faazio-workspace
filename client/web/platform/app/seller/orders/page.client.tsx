@@ -1,9 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ClipboardList, Clock, Copy, Receipt, Search } from "lucide-react";
-import { OrdersHeaderIcons, OrdersTopBar } from "@/components/sellers/shells";
+import { OrdersTopBar } from "@/components/sellers/shells";
 import { ShopStatusStrip } from "@/components/sellers/ShopStatusStrip";
 import { useVisibleViewport } from "@/components/sellers/useVisibleViewport";
 import { EmptyState, PillTabs, RadioRow, SectorBadge, Sheet } from "@/components/sellers/kit";
@@ -46,7 +46,7 @@ const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string }>> = {
 function pickupOtpRemaining(expiresAt: string, now: number): string {
   const ms = new Date(expiresAt).getTime() - now;
   if (!Number.isFinite(ms)) return "Read this code to the rider at pickup.";
-  if (ms <= 0) return "This code has expired. Tap the pickup icon again for a fresh one.";
+  if (ms <= 0) return "This code has expired. Close this sheet and open Pickup OTP from the order card again.";
   const mins = Math.floor(ms / 60000);
   const secs = Math.floor((ms % 60000) / 1000);
   return `Valid for ${mins}:${String(secs).padStart(2, "0")} — share only with the rider at the counter.`;
@@ -56,7 +56,7 @@ function pickupOtpRemaining(expiresAt: string, now: number): string {
 const TAB_STATUSES: Record<TabKey, OrderStatus[]> = {
   NEW: ["NEW"],
   PACKED: ["ACCEPTED", "PACKED"],
-  SHIPPED: ["SHIPPED"],
+  SHIPPED: ["SHIPPED", "OUT_FOR_DELIVERY"],
   DELIVERED: ["DELIVERED"],
 };
 
@@ -176,6 +176,26 @@ function OrderCard({
             </span>
             <span className="font-semibold">{formatINR(o.amountPaisa)}</span>
           </div>
+          {o.priceBreakdown ? (
+            <div className="space-y-0.5 pl-5 text-[11px] text-muted-foreground">
+              <div className="flex justify-between">
+                <span>Items (incl. tax)</span>
+                <span>{formatINR(o.priceBreakdown.itemsPaisa)}</span>
+              </div>
+              {o.priceBreakdown.platformFeePaisa + o.priceBreakdown.platformGstPaisa > 0 ? (
+                <div className="flex justify-between">
+                  <span>Platform fee</span>
+                  <span>{formatINR(o.priceBreakdown.platformFeePaisa + o.priceBreakdown.platformGstPaisa)}</span>
+                </div>
+              ) : null}
+              {o.priceBreakdown.deliveryFeePaisa > 0 ? (
+                <div className="flex justify-between">
+                  <span>Delivery fee</span>
+                  <span>{formatINR(o.priceBreakdown.deliveryFeePaisa)}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {o.tipPaisa ? (
             <div className="flex justify-between">
               <span className="flex items-center gap-2">
@@ -201,8 +221,10 @@ function OrderCard({
             </div>
           ) : null}
         </div>
-        {o.lineItems && o.lineItems.length > 0 ? (
-          <div className="mt-2 space-y-1.5 border-t border-dashed border-border pt-2 text-xs">
+      </Link>
+      {o.lineItems && o.lineItems.length > 0 ? (
+        <div className="px-4 pb-3">
+          <div className="space-y-1.5 border-t border-dashed border-border pt-2 text-xs">
             {o.lineItems.map((line, i) => {
               const id = line.productId;
               const out = id ? (oos[id] ?? false) : false;
@@ -232,7 +254,7 @@ function OrderCard({
                         );
                       }}
                       className={cn(
-                        "shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold",
+                        "inline-flex min-h-11 shrink-0 items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold sm:min-h-0",
                         out ? "border-border bg-card text-foreground" : "border-border bg-muted text-muted-foreground",
                       )}
                     >
@@ -243,8 +265,8 @@ function OrderCard({
               );
             })}
           </div>
-        ) : null}
-      </Link>
+        </div>
+      ) : null}
       {o.status === "NEW" || next ? (
         <div className="flex items-center gap-2 border-t border-border bg-muted/50 px-4 py-2.5">
           <span className="flex flex-1 items-center gap-1 text-[11px] text-muted-foreground">
@@ -261,7 +283,7 @@ function OrderCard({
                     onClick={() => setPrep(minutes)}
                     aria-pressed={prep === minutes}
                     className={cn(
-                      "rounded-md border px-2 py-1 text-[11px] font-semibold",
+                      "inline-flex min-h-11 items-center rounded-md border px-2 py-1 text-[11px] font-semibold sm:min-h-0",
                       prep === minutes
                         ? "border-foreground bg-foreground text-background"
                         : "border-border bg-card",
@@ -275,14 +297,14 @@ function OrderCard({
                 <button
                   onClick={onReject}
                   disabled={busy}
-                  className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+                  className="inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40 sm:min-h-0"
                 >
                   Reject
                 </button>
                 <button
                   onClick={() => onAdvance(prep)}
                   disabled={busy}
-                  className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40"
+                  className="inline-flex min-h-11 items-center rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40 sm:min-h-0"
                 >
                   {busy ? "Saving…" : `Accept · ${prep}m`}
                 </button>
@@ -294,7 +316,7 @@ function OrderCard({
                 <button
                   onClick={onBump}
                   disabled={busy}
-                  className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+                  className="inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold disabled:opacity-40 sm:min-h-0"
                 >
                   +5 min
                 </button>
@@ -302,7 +324,7 @@ function OrderCard({
               {o.status === "PACKED" ? (
                 <button
                   onClick={onShowOtp}
-                  className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold"
+                  className="inline-flex min-h-11 items-center rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold sm:min-h-0"
                 >
                   Pickup OTP
                 </button>
@@ -310,7 +332,7 @@ function OrderCard({
               <button
                 onClick={() => onAdvance()}
                 disabled={busy}
-                className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40"
+                className="inline-flex min-h-11 items-center rounded-lg bg-foreground px-3 py-1.5 text-xs font-semibold text-background disabled:opacity-40 sm:min-h-0"
               >
                 {busy ? "Saving…" : o.status === "ACCEPTED" ? "Ready · Mark packed" : next.label}
               </button>
@@ -338,17 +360,23 @@ function SellerOrders() {
   const rejectReasons = REJECT_BY_SECTOR[sector ?? "DEFAULT"] ?? REJECT_BY_SECTOR["DEFAULT"]!;
   const [reason, setReason] = useState<string>(rejectReasons[0]!);
 
+  const otpRequest = useRef(0);
   const openPickupOtp = async (order: OrderRecord) => {
+    const request = ++otpRequest.current;
     setOtpFor(order);
     setPickupOtp(null);
     setOtpError(null);
     setOtpLoading(true);
     try {
-      setPickupOtp(await fetchSellerPickupOtp(order.orderId));
+      const next = await fetchSellerPickupOtp(order.orderId);
+      // A slower response for an earlier card must never replace the OTP of the card opened last.
+      if (request !== otpRequest.current) return;
+      setPickupOtp(next);
     } catch (err) {
+      if (request !== otpRequest.current) return;
       setOtpError(err instanceof Error ? err.message : "Could not load the pickup OTP.");
     } finally {
-      setOtpLoading(false);
+      if (request === otpRequest.current) setOtpLoading(false);
     }
   };
 
@@ -360,6 +388,7 @@ function SellerOrders() {
   }, [otpFor]);
 
   const closePickupOtp = () => {
+    otpRequest.current += 1;
     setOtpFor(null);
     setPickupOtp(null);
     setOtpError(null);
@@ -425,22 +454,12 @@ function SellerOrders() {
 
   return (
     <>
-      <OrdersTopBar
-        extra={
-          <OrdersHeaderIcons
-            onScan={() => {
-              const packed = sorted.find((o) => o.status === "PACKED");
-              if (packed) void openPickupOtp(packed);
-              else toast.info("No packed orders ready for pickup");
-            }}
-          />
-        }
-      />
+      <OrdersTopBar />
       <div className="space-y-3 px-4 pt-3">
         <ShopStatusStrip />
         <div
           className={cn(
-            "flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2",
+            "flex min-h-11 items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 sm:min-h-0",
             lifted && "fixed inset-x-4 z-40",
           )}
           style={liftStyle}
@@ -454,7 +473,7 @@ function SellerOrders() {
             onBlur={() => setSearching(false)}
             placeholder="Search by order ID or customer name"
             aria-label="Search orders"
-            className="w-full bg-transparent text-[16px] outline-none md:text-sm"
+            className="min-h-[44px] w-full bg-transparent text-[16px] outline-none md:min-h-0 md:text-sm"
           />
         </div>
         <PillTabs tabs={tabs} value={tab} onChange={setTab} />
@@ -493,11 +512,11 @@ function SellerOrders() {
                   className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3 text-sm"
                 >
                   <span className="min-w-0">
-                    <span className="block truncate font-semibold">#{o.orderId}</span>
+                    <span className="block break-words font-semibold">#{o.orderId}</span>
                     <span className="block text-[11px] text-muted-foreground">{o.customerName}</span>
                   </span>
                   <span className="flex min-w-0 items-center gap-3">
-                    <span className="truncate text-[11px] text-muted-foreground">
+                    <span className="whitespace-normal text-right text-[11px] text-muted-foreground">
                       Cancelled · {formatINR(o.amountPaisa)}
                     </span>
                     <span className="shrink-0 rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold uppercase text-warning">
@@ -546,7 +565,7 @@ function SellerOrders() {
                       .then(() => toast.success("Pickup OTP copied"))
                       .catch(() => toast.error("Could not copy the pickup OTP"));
                   }}
-                  className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold sm:min-h-0"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   Copy code
@@ -577,7 +596,7 @@ function SellerOrders() {
               Back
             </button>
             <button
-              className="flex-1 rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
+              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-foreground px-4 py-3 text-sm font-semibold text-background disabled:opacity-40"
               disabled={reject.pending}
               onClick={() => {
                 if (!rejecting) return;

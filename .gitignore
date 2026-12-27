@@ -56,3 +56,19 @@ e2e/node_modules/
 # Playwright artifacts (platform-local)
 client/web/platform/test-results/
 client/web/platform/playwright-report/
+
+# Local E2E artifacts (env, logs, videos, maestro output)
+e2e/artifacts/
+e2e/.tools/
+
+# Face QA fixtures (downloaded models/datasets, never committed)
+e2e/fixtures/faces/
+
+# E2E story videos (binary; Video Guide.md + .gitkeep tracked)
+e2e/videos/**/*.webm
+e2e/videos/**/*.mp4
+e2e/videos/Broken Clips Only/*
+!e2e/videos/Broken Clips Only/.gitkeep
+
+# Local E2E database connection env (never commit)
+pg.env

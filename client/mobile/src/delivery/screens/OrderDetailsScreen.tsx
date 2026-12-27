@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -18,18 +17,20 @@ import {
   MapPin,
   Navigation,
   PackageCheck,
-  Phone,
   ShieldAlert,
   Store,
   User,
 } from 'lucide-react-native';
 import AppText from '@/components/AppText';
+import { DirectCallButton } from '@/components/shared/DirectCallButton';
 import { gateway, type DeliveryOrder, type DeliveryStop } from '@/services/api/GatewayClient';
 import type { DeliveryPartnerStackParamList } from '@/features/delivery-partner/navigation';
 import { formatRupees } from '@/features/delivery-partner/format';
 import { useCockpitStore } from '@/state/deliveryCockpitStore';
 import { TripMap } from '../components/TripMap';
 import { navigateToStop } from '@/features/delivery-partner/components/navigateToStop';
+import { PickupOtpSheet } from '@/features/delivery-partner/screens/PickupOtpSheet';
+import { refreshDeliveryHeartbeat } from '@/features/delivery-partner/availability';
 import { ProgressStepper } from '../components/ProgressStepper';
 import { SwipeAction } from '../components/SwipeAction';
 import { VerificationModal, type CollectedMode } from '../components/VerificationModal';
@@ -44,19 +45,26 @@ import {
   type DeliveryStage,
 } from '../stage';
 import {
-  COCKPIT as BASE_COCKPIT,
+  type CockpitPalette,
   CT_RADIUS as BASE_RADIUS,
   CT_SHADOW as BASE_SHADOW,
   CT_TYPE as BASE_TYPE,
   NUMERAL,
 } from '../theme/tokens';
+import { useCockpitColors } from '../theme/themeStore';
 import { ms, vs } from '@/utils/responsive';
+
+function stopCoord(stop: DeliveryStop | null | undefined) {
+  if (!stop || typeof stop.latitude !== 'number' || typeof stop.longitude !== 'number') return null;
+  return { latitude: stop.latitude, longitude: stop.longitude };
+}
 
 /* Cockpit-local aliases: the trip sheet names surfaces and type roles the shared token file keeps
  * under its own keys, so the screen never hardcodes a colour or a font size. */
-const COCKPIT = { ...BASE_COCKPIT, surface: BASE_COCKPIT.card, muted: BASE_COCKPIT.inkMuted };
+type TripPalette = CockpitPalette & { surface: string; muted: string };
+const tripPalette = (C: CockpitPalette): TripPalette => ({ ...C, surface: C.card, muted: C.inkMuted });
 const CT_RADIUS = { ...BASE_RADIUS, sheet: BASE_RADIUS.xl };
-const CT_SHADOW = { level1: BASE_SHADOW.card, level2: BASE_SHADOW.raised };
+const CT_SHADOW = { level1: BASE_SHADOW.floating, level2: BASE_SHADOW.floating };
 const CT_TYPE = {
   ...BASE_TYPE,
   kicker: BASE_TYPE.micro,
@@ -95,6 +103,9 @@ const RTO_REASONS = [
 export function OrderDetailsScreen({ navigation, route }: Props) {
   const { orderId } = route.params;
   const insets = useSafeAreaInsets();
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(tripPalette(C)), [C]);
+  const P = useMemo(() => tripPalette(C), [C]);
   const orders = useCockpitStore((s) => s.orders);
   const setOrders = useCockpitStore((s) => s.setOrders);
 
@@ -103,6 +114,8 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sealed, setSealed] = useState(false);
+  const [pickupOtpOpen, setPickupOtpOpen] = useState(false);
+  const [pickupOtpError, setPickupOtpError] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [rtoOpen, setRtoOpen] = useState(false);
@@ -168,14 +181,6 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
     [accept],
   );
 
-  const call = useCallback((stop: DeliveryStop | undefined) => {
-    if (!stop?.phone) {
-      Alert.alert('No number', 'No contact number for this stop.');
-      return;
-    }
-    void Linking.openURL(`tel:${stop.phone}`).catch(() => undefined);
-  }, []);
-
   /** Handover: COD cash-vs-GPay confirmation, then the 4-digit code, then the DELIVERED stop. */
   const submitHandover = useCallback(
     (otp: string, collected: CollectedMode | null) => {
@@ -185,7 +190,7 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           await gateway.markDeliveryPaymentReceived(order.orderId, drop.stopId, collected);
         }
         if (needsHandoverOtp(order)) {
-          await gateway.verifyDeliveryOtp(drop.stopId, otp);
+          return gateway.verifyDeliveryOtp(drop.stopId, otp);
         }
         return gateway.updateDeliveryStop(drop.stopId, 'DELIVERED');
       });
@@ -193,10 +198,30 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
     [drop, order, run],
   );
 
+  /** Pickup is OTP-only: the seller's 4-digit code completes the PICKUP stop server-side. */
+  const submitPickupOtp = useCallback(
+    async (code: string) => {
+      if (!pickup) return;
+      setBusy(true);
+      setPickupOtpError(null);
+      try {
+        await refreshDeliveryHeartbeat();
+        const updated = await gateway.verifyDeliveryPickup(pickup.stopId, code);
+        setPickupOtpOpen(false);
+        accept(updated);
+      } catch (err) {
+        setPickupOtpError(err instanceof Error ? err.message : 'Could not verify the pickup OTP.');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [accept, pickup],
+  );
+
   if (loading && !order) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator color={COCKPIT.brand} />
+        <ActivityIndicator color={P.brand} />
         <AppText style={styles.loadingText}>Loading trip…</AppText>
       </View>
     );
@@ -226,9 +251,9 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
     <View style={styles.root}>
       <View style={styles.mapWrap}>
         <TripMap
-          pickup={pickup}
-          drop={drop}
-          target={target}
+          pickup={stopCoord(pickup)}
+          drop={stopCoord(drop)}
+          target={stopCoord(target)}
           polyline={order.polyline}
           rider={null}
           style={styles.map}
@@ -240,24 +265,16 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
             style={styles.toolButton}
             onPress={() => navigation.goBack()}
           >
-            <ArrowLeft size={ms(20)} color={COCKPIT.ink} />
+            <ArrowLeft size={ms(20)} color={P.ink} />
           </Pressable>
           <View style={styles.toolSpacer} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Call ${stage === 'assigned' || stage === 'at_store' ? 'store' : 'customer'}`}
-            style={styles.toolButton}
-            onPress={() => call(target)}
-          >
-            <Phone size={ms(19)} color={COCKPIT.ink} />
-          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Navigate to stop"
             style={[styles.toolButton, styles.toolPrimary]}
             onPress={() => navigateToStop(target)}
           >
-            <Navigation size={ms(19)} color={COCKPIT.onBrand} />
+            <Navigation size={ms(19)} color={P.onBrand} />
           </Pressable>
         </View>
       </View>
@@ -322,7 +339,6 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           stop={pickup}
           done={Boolean(pickup && isDoneStop(pickup))}
           icon="store"
-          onCall={() => call(pickup)}
           onNavigate={() => navigateToStop(pickup)}
         />
         <StopCard
@@ -330,7 +346,6 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           stop={drop}
           done={Boolean(drop && drop.status === 'DELIVERED')}
           icon="drop"
-          onCall={() => call(drop)}
           onNavigate={() => navigateToStop(drop)}
         />
 
@@ -342,13 +357,13 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
             onPress={() => setSealed((value) => !value)}
           >
             <View style={[styles.sealBox, sealed && styles.sealBoxOn]}>
-              {sealed ? <Check size={ms(14)} color={COCKPIT.onBrand} strokeWidth={3} /> : null}
+              {sealed ? <Check size={ms(14)} color={P.onBrand} strokeWidth={3} /> : null}
             </View>
             <View style={styles.sealBody}>
               <AppText style={styles.sealTitle}>Sealed package collected</AppText>
               <AppText style={styles.sealHint}>Confirm at the counter</AppText>
             </View>
-            <PackageCheck size={ms(18)} color={sealed ? COCKPIT.success : COCKPIT.inkSubtle} />
+            <PackageCheck size={ms(18)} color={sealed ? P.success : P.inkSubtle} />
           </Pressable>
         ) : null}
 
@@ -365,13 +380,17 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           ) : null}
 
           {stage === 'at_store' ? (
-            <SwipeAction
-              label="Swipe to confirm pickup"
-              tone="success"
-              disabled={!sealed || busy}
-              disabledReason="Confirm package first"
-              onConfirm={() => pickup && void run(() => gateway.updateDeliveryStop(pickup.stopId, 'PICKED_UP'))}
-            />
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              style={[styles.primary, busy && styles.disabled]}
+              onPress={() => {
+                setPickupOtpError(null);
+                setPickupOtpOpen(true);
+              }}
+            >
+              <AppText style={styles.primaryText}>Enter seller pickup OTP</AppText>
+            </Pressable>
           ) : null}
 
           {stage === 'picked_up' ? (
@@ -408,7 +427,7 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
                   setRtoOpen(true);
                 }}
               >
-                <ShieldAlert size={ms(16)} color={COCKPIT.danger} />
+                <ShieldAlert size={ms(16)} color={P.danger} />
                 <AppText style={styles.ghostText}>Customer unreachable?</AppText>
               </Pressable>
             </>
@@ -439,7 +458,7 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
               style={styles.ghost}
               onPress={() => navigateToStop(target)}
             >
-              <Navigation size={ms(15)} color={COCKPIT.brand} />
+              <Navigation size={ms(15)} color={P.brand} />
               <AppText style={styles.ghostLink}>Navigate to store</AppText>
             </Pressable>
           ) : null}
@@ -456,6 +475,16 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           error={verifyError}
           onClose={() => setVerifyOpen(false)}
           onSubmit={submitHandover}
+        />
+      ) : null}
+
+      {order ? (
+        <PickupOtpSheet
+          visible={pickupOtpOpen}
+          busy={busy}
+          error={pickupOtpError}
+          onClose={() => setPickupOtpOpen(false)}
+          onSubmit={(code) => void submitPickupOtp(code)}
         />
       ) : null}
 
@@ -476,12 +505,16 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
                 <AppText style={styles.rtoOptionText}>{reason}</AppText>
               </Pressable>
             ))}
-            <Pressable style={styles.rtoCall} onPress={() => call(drop)}>
-              <Phone size={ms(16)} color={COCKPIT.ink} />
-              <AppText style={styles.rtoCallText}>
-                {drop?.phone ? `Call ${drop.customerName || 'customer'}` : 'No number on file'}
-              </AppText>
-            </Pressable>
+            {drop ? (
+              <DirectCallButton
+                contact={drop.customerContact}
+                phone={drop.customerPhone}
+                peerLabel="Customer"
+                name={drop.customerName}
+                accentColor={P.brand}
+                onAccentColor={P.onBrand}
+              />
+            ) : null}
             <Pressable
               accessibilityRole="button"
               disabled={busy}
@@ -507,16 +540,17 @@ function StopCard({
   stop,
   done,
   icon,
-  onCall,
   onNavigate,
 }: {
   kicker: string;
   stop: DeliveryStop | undefined;
   done: boolean;
   icon: 'store' | 'drop';
-  onCall: () => void;
   onNavigate: () => void;
 }) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(tripPalette(C)), [C]);
+  const P = useMemo(() => tripPalette(C), [C]);
   if (!stop) return null;
   const Icon = icon === 'store' ? Store : User;
   const title = icon === 'store' ? stop.label || 'Store' : stop.customerName || 'Customer';
@@ -524,7 +558,7 @@ function StopCard({
     <View style={[styles.stop, done && styles.stopDone]}>
       <View style={styles.stopHead}>
         <View style={styles.stopIcon}>
-          <Icon size={ms(16)} color={done ? COCKPIT.success : COCKPIT.brand} />
+          <Icon size={ms(16)} color={done ? P.success : P.brand} />
         </View>
         <View style={styles.stopBody}>
           <AppText style={styles.stopKicker}>{kicker}</AppText>
@@ -537,26 +571,25 @@ function StopCard({
             </AppText>
           ) : null}
         </View>
-        {done ? <Check size={ms(18)} color={COCKPIT.success} /> : <ChevronRight size={ms(16)} color={COCKPIT.inkSubtle} />}
+        {done ? <Check size={ms(18)} color={P.success} /> : <ChevronRight size={ms(16)} color={P.inkSubtle} />}
       </View>
       {done ? null : (
         <View style={styles.stopActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={icon === 'store' ? 'Call store' : 'Call customer'}
-            style={styles.stopAction}
-            onPress={onCall}
-          >
-            <Phone size={ms(15)} color={COCKPIT.ink} />
-            <AppText style={styles.stopActionText}>{icon === 'store' ? 'Call store' : 'Call customer'}</AppText>
-          </Pressable>
+          <DirectCallButton
+            contact={icon === 'store' ? stop.shopContact : stop.customerContact}
+            phone={icon === 'store' ? stop.shopPhone : stop.customerPhone}
+            peerLabel={icon === 'store' ? 'Shop' : 'Customer'}
+            name={icon === 'store' ? stop.label : stop.customerName}
+            accentColor={P.brand}
+            onAccentColor={P.onBrand}
+          />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Navigate"
             style={styles.stopAction}
             onPress={onNavigate}
           >
-            <MapPin size={ms(15)} color={COCKPIT.ink} />
+            <MapPin size={ms(15)} color={P.ink} />
             <AppText style={styles.stopActionText}>Navigate</AppText>
           </Pressable>
         </View>
@@ -565,8 +598,8 @@ function StopCard({
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COCKPIT.canvas },
+const makeStyles = (P: TripPalette) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: P.canvas },
   mapWrap: { height: `${MAP_RATIO * 100}%` },
   map: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   mapTools: {
@@ -582,66 +615,59 @@ const styles = StyleSheet.create({
     width: ms(44),
     height: ms(44),
     borderRadius: CT_RADIUS.pill,
-    backgroundColor: COCKPIT.surface,
+    backgroundColor: P.surface,
     alignItems: 'center',
     justifyContent: 'center',
     ...CT_SHADOW.level2,
   },
-  toolPrimary: { backgroundColor: COCKPIT.brand },
+  toolPrimary: { backgroundColor: P.brand },
   sheet: {
     flex: 1,
     marginTop: -vs(22),
-    backgroundColor: COCKPIT.canvas,
+    backgroundColor: P.canvas,
     borderTopLeftRadius: CT_RADIUS.sheet,
     borderTopRightRadius: CT_RADIUS.sheet,
   },
   sheetContent: { padding: ms(16), gap: vs(12) },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: ms(12) },
   headText: { flex: 1, gap: vs(2) },
-  kicker: { ...CT_TYPE.kicker, color: COCKPIT.muted },
-  title: { ...CT_TYPE.title, color: COCKPIT.ink },
+  kicker: { ...CT_TYPE.kicker, color: P.muted },
+  title: { ...CT_TYPE.title, color: P.ink },
   payoutChip: {
     alignItems: 'flex-end',
     paddingHorizontal: ms(12),
     paddingVertical: vs(6),
     borderRadius: CT_RADIUS.md,
-    backgroundColor: COCKPIT.brandSoft,
+    backgroundColor: P.brandSoft,
   },
-  payoutValue: { ...CT_TYPE.numeral, ...NUMERAL, color: COCKPIT.brand },
-  payoutLabel: { ...CT_TYPE.kicker, color: COCKPIT.brand },
+  payoutValue: { ...CT_TYPE.numeral, ...NUMERAL, color: P.brand },
+  payoutLabel: { ...CT_TYPE.kicker, color: P.brand },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: ms(6) },
   chip: {
     paddingHorizontal: ms(9),
     paddingVertical: vs(4),
     borderRadius: CT_RADIUS.pill,
-    backgroundColor: COCKPIT.surface,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
+    backgroundColor: P.surface,
   },
-  chipOk: { backgroundColor: COCKPIT.successSoft, borderColor: COCKPIT.successSoft },
-  chipWarn: { backgroundColor: COCKPIT.warningSoft, borderColor: COCKPIT.warningSoft },
-  chipText: { ...CT_TYPE.micro, color: COCKPIT.muted },
-  chipTextOk: { color: COCKPIT.successStrong },
-  chipTextWarn: { color: COCKPIT.warning },
+  chipOk: { backgroundColor: P.successSoft },
+  chipWarn: { backgroundColor: P.warningSoft },
+  chipText: { ...CT_TYPE.micro, color: P.muted },
+  chipTextOk: { color: P.successStrong },
+  chipTextWarn: { color: P.warning },
   banner: {
     paddingHorizontal: ms(12),
     paddingVertical: vs(10),
     borderRadius: CT_RADIUS.md,
-    borderWidth: 1,
   },
-  bannerWarn: { backgroundColor: COCKPIT.warningSoft, borderColor: COCKPIT.warning },
-  bannerOk: { backgroundColor: COCKPIT.successSoft, borderColor: COCKPIT.successSoft },
+  bannerWarn: { backgroundColor: P.warningSoft },
+  bannerOk: { backgroundColor: P.successSoft },
   bannerText: { ...CT_TYPE.strong, ...NUMERAL },
-  bannerTextWarn: { color: COCKPIT.warning },
-  bannerTextOk: { color: COCKPIT.successStrong },
+  bannerTextWarn: { color: P.warning },
+  bannerTextOk: { color: P.successStrong },
   stop: {
     padding: ms(12),
     gap: vs(10),
     borderRadius: CT_RADIUS.md,
-    backgroundColor: COCKPIT.surface,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
-    ...CT_SHADOW.level1,
   },
   stopDone: { opacity: 0.7 },
   stopHead: { flexDirection: 'row', alignItems: 'center', gap: ms(10) },
@@ -649,15 +675,15 @@ const styles = StyleSheet.create({
     width: ms(34),
     height: ms(34),
     borderRadius: CT_RADIUS.sm,
-    backgroundColor: COCKPIT.brandSoft,
+    backgroundColor: P.brandSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stopBody: { flex: 1, gap: vs(1) },
-  stopKicker: { ...CT_TYPE.kicker, color: COCKPIT.muted },
-  stopTitle: { ...CT_TYPE.strong, color: COCKPIT.ink },
-  stopAddress: { ...CT_TYPE.caption, color: COCKPIT.muted },
-  stopActions: { flexDirection: 'row', gap: ms(8) },
+  stopKicker: { ...CT_TYPE.kicker, color: P.muted },
+  stopTitle: { ...CT_TYPE.strong, color: P.ink },
+  stopAddress: { ...CT_TYPE.caption, color: P.muted },
+  stopActions: { gap: ms(8) },
   stopAction: {
     flex: 1,
     flexDirection: 'row',
@@ -666,44 +692,39 @@ const styles = StyleSheet.create({
     gap: ms(6),
     height: vs(38),
     borderRadius: CT_RADIUS.sm,
-    backgroundColor: COCKPIT.canvas,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
+    backgroundColor: P.canvas,
   },
-  stopActionText: { ...CT_TYPE.label, color: COCKPIT.ink },
+  stopActionText: { ...CT_TYPE.label, color: P.ink },
   sealCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: ms(10),
     padding: ms(12),
     borderRadius: CT_RADIUS.md,
-    backgroundColor: COCKPIT.surface,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
+    backgroundColor: P.surface,
   },
-  sealCardOn: { borderColor: COCKPIT.success, backgroundColor: COCKPIT.successSoft },
+  sealCardOn: { backgroundColor: P.successSoft },
   sealBox: {
     width: ms(22),
     height: ms(22),
     borderRadius: ms(6),
-    borderWidth: 1.5,
-    borderColor: COCKPIT.border,
+    backgroundColor: P.canvas,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sealBoxOn: { backgroundColor: COCKPIT.success, borderColor: COCKPIT.success },
+  sealBoxOn: { backgroundColor: P.success },
   sealBody: { flex: 1, gap: vs(1) },
-  sealTitle: { ...CT_TYPE.strong, color: COCKPIT.ink },
-  sealHint: { ...CT_TYPE.caption, color: COCKPIT.muted },
+  sealTitle: { ...CT_TYPE.strong, color: P.ink },
+  sealHint: { ...CT_TYPE.caption, color: P.muted },
   footer: { gap: vs(10) },
   primary: {
     height: vs(50),
     borderRadius: CT_RADIUS.sm,
-    backgroundColor: COCKPIT.brand,
+    backgroundColor: P.brand,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryText: { ...CT_TYPE.button, color: COCKPIT.onBrand },
+  primaryText: { ...CT_TYPE.button, color: P.onBrand },
   ghost: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -711,41 +732,39 @@ const styles = StyleSheet.create({
     gap: ms(6),
     height: vs(42),
     borderRadius: CT_RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
-    backgroundColor: COCKPIT.surface,
+    backgroundColor: P.surface,
   },
-  ghostText: { ...CT_TYPE.label, color: COCKPIT.danger },
-  ghostLink: { ...CT_TYPE.label, color: COCKPIT.brand },
+  ghostText: { ...CT_TYPE.label, color: P.danger },
+  ghostLink: { ...CT_TYPE.label, color: P.brand },
   disabled: { opacity: 0.45 },
-  errorText: { ...CT_TYPE.body, color: COCKPIT.danger, textAlign: 'center' },
+  errorText: { ...CT_TYPE.body, color: P.danger, textAlign: 'center' },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: vs(10), padding: ms(24) },
-  loadingText: { ...CT_TYPE.body, color: COCKPIT.muted },
-  emptyTitle: { ...CT_TYPE.title, color: COCKPIT.ink },
-  emptyBody: { ...CT_TYPE.body, color: COCKPIT.muted, textAlign: 'center' },
+  loadingText: { ...CT_TYPE.body, color: P.muted },
+  emptyTitle: { ...CT_TYPE.title, color: P.ink },
+  emptyBody: { ...CT_TYPE.body, color: P.muted, textAlign: 'center' },
   emptyButton: {
     marginTop: vs(8),
     paddingHorizontal: ms(18),
     paddingVertical: vs(12),
     borderRadius: CT_RADIUS.sm,
-    backgroundColor: COCKPIT.brand,
+    backgroundColor: P.brand,
   },
-  emptyButtonText: { ...CT_TYPE.button, color: COCKPIT.onBrand },
+  emptyButtonText: { ...CT_TYPE.button, color: P.onBrand },
   rtoBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'flex-end',
   },
   rtoSheet: {
-    backgroundColor: COCKPIT.surface,
+    backgroundColor: P.surface,
     borderTopLeftRadius: CT_RADIUS.sheet,
     borderTopRightRadius: CT_RADIUS.sheet,
     padding: ms(18),
     paddingBottom: vs(28),
     gap: vs(10),
   },
-  rtoTitle: { ...CT_TYPE.title, color: COCKPIT.ink },
-  rtoBody: { ...CT_TYPE.caption, color: COCKPIT.muted },
+  rtoTitle: { ...CT_TYPE.title, color: P.ink },
+  rtoBody: { ...CT_TYPE.caption, color: P.muted },
   rtoOption: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -753,19 +772,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: ms(12),
     paddingVertical: vs(11),
     borderRadius: CT_RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
   },
-  rtoOptionOn: { borderColor: COCKPIT.brand, backgroundColor: COCKPIT.brandSoft },
+  rtoOptionOn: { backgroundColor: P.brandSoft },
   rtoDot: {
     width: ms(14),
     height: ms(14),
     borderRadius: ms(7),
-    borderWidth: 1.5,
-    borderColor: COCKPIT.border,
+    backgroundColor: P.border,
   },
-  rtoDotOn: { borderColor: COCKPIT.brand, backgroundColor: COCKPIT.brand },
-  rtoOptionText: { ...CT_TYPE.label, color: COCKPIT.ink },
+  rtoDotOn: { backgroundColor: P.brand },
+  rtoOptionText: { ...CT_TYPE.label, color: P.ink },
   rtoCall: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -773,18 +789,16 @@ const styles = StyleSheet.create({
     gap: ms(6),
     height: vs(42),
     borderRadius: CT_RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
   },
-  rtoCallText: { ...CT_TYPE.label, color: COCKPIT.ink },
+  rtoCallText: { ...CT_TYPE.label, color: P.ink },
   rtoConfirm: {
     height: vs(50),
     borderRadius: CT_RADIUS.sm,
-    backgroundColor: COCKPIT.danger,
+    backgroundColor: P.danger,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rtoConfirmText: { ...CT_TYPE.button, color: COCKPIT.onBrand },
+  rtoConfirmText: { ...CT_TYPE.button, color: P.onBrand },
   rtoCancel: { alignItems: 'center', paddingVertical: vs(8) },
-  rtoCancelText: { ...CT_TYPE.label, color: COCKPIT.muted },
+  rtoCancelText: { ...CT_TYPE.label, color: P.muted },
 });

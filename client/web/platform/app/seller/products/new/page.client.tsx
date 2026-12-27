@@ -199,6 +199,8 @@ export function ProductFormView({
   const [unit, setUnit] = useState("1 unit");
   const [image, setImage] = useState<string | null>(null);
   const [isPrescription, setIsPrescription] = useState(false);
+  const [drugSchedule, setDrugSchedule] = useState("OTC");
+  const [hsnCode, setHsnCode] = useState("");
   // Compact pack rows: row 1 is the listing's own pack; rows 2+ become variant-group options.
   const [packRows, setPackRows] = useState<PackRowValue[]>(() => [{ ...emptyPackRow(), sameAsPrice: false }]);
   // Selling windows (0195): empty = inherit the picked store's open/close hours.
@@ -241,6 +243,8 @@ export function ProductFormView({
       },
     ]);
     setIsPrescription(sourceProduct.isPrescription);
+    setDrugSchedule(sourceProduct.drugSchedule ?? "OTC");
+    setHsnCode(sourceProduct.hsnCode ?? "");
     setVariantLabel(sourceProduct.variantLabel ?? "");
     setUnit(sourceProduct.unit);
   }, [activeStore?.storeId, sourceProduct, storeId, stores, storesLoading]);
@@ -462,7 +466,9 @@ export function ProductFormView({
         // A seller listing is never a Food dish (Food shops list dishes in Menu), so only the
         // pharmacy's Rx flag is authored here and a Mart product is never created as vegetarian.
         isVeg: false,
-        isPrescription: sector === "PHARMA" ? isPrescription : false,
+        isPrescription: sector === "PHARMA" ? isPrescription || drugSchedule !== "OTC" : false,
+        ...(sector === "PHARMA" ? { drugSchedule } : {}),
+        ...(hsnCode.trim() ? { hsnCode: hsnCode.trim() } : {}),
         ...(slots.length > 0 ? { availabilitySlots: slots } : {}),
         status: "PENDING_REVIEW",
       });
@@ -624,11 +630,38 @@ export function ProductFormView({
               )}
             </div>
             {sector === "PHARMA" && (
-              <div className="flex items-center justify-between border-t border-border py-3 last:border-0">
-                <span className="text-sm font-medium">Prescription required</span>
-                <Toggle label="Prescription required" checked={isPrescription} onChange={setIsPrescription} />
-              </div>
+              <>
+                <div className="flex items-center justify-between border-t border-border py-3 last:border-0">
+                  <span className="text-sm font-medium">Prescription required</span>
+                  <Toggle label="Prescription required" checked={isPrescription} onChange={setIsPrescription} />
+                </div>
+                <label className="block border-t border-border py-3">
+                  <span className="mb-1 block text-xs font-medium text-muted-foreground">Drug schedule</span>
+                  <select
+                    value={drugSchedule}
+                    onChange={(e) => setDrugSchedule(e.target.value)}
+                    className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm outline-none focus:border-info"
+                  >
+                    <option value="OTC">OTC</option>
+                    <option value="H">H</option>
+                    <option value="H1">H1</option>
+                    <option value="X">X</option>
+                  </select>
+                </label>
+              </>
             )}
+            <label className="block border-t border-border py-3">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                HSN code (GST, 4-8 digits)
+              </span>
+              <input
+                value={hsnCode}
+                onChange={(e) => setHsnCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+                inputMode="numeric"
+                placeholder="e.g. 3004"
+                className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm outline-none focus:border-info"
+              />
+            </label>
           </Card>
         </Section>
 

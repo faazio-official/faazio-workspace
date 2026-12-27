@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar, StyleSheet, View } from 'react-native';
 import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import OverlayHost from '@/components/shared/OverlayHost';
 import { DeliveryPartnerNavigator } from './features/delivery-partner/DeliveryPartnerNavigator';
 import { deliveryNavigationRef } from './features/delivery-partner/navigationRef';
@@ -18,17 +19,18 @@ import { useRiderLanguageStore } from './state/riderLanguageStore';
 import { useAppFonts, resolveFontFamily } from './theme/fonts';
 import { useBottomInset } from './utils/responsive';
 import { installGlobalErrorHandlers } from './services/crashReporting';
+import { CALLING_ENABLED } from './lib/config';
 import { installLocalizedAlert } from './lib/i18n';
 import { probePlayServicesAvailability } from './services/playServices';
-import { DELIVERY } from './theme/deliveryTokens';
+import { GoOnlineGateSheet } from './delivery/components/GoOnlineGateSheet';
+import { useCockpitColors, useCockpitTheme } from './delivery/theme/themeStore';
+import { gateway } from './services/api/GatewayClient';
 
 // Release crash observability for the delivery partner app (see services/crashReporting.ts).
 installGlobalErrorHandlers('delivery');
 installLocalizedAlert();
 
-const navigationTheme = {
-  ...DefaultTheme,
-  colors: { ...DefaultTheme.colors, background: DELIVERY.surface },
+const navigationFonts = {
   fonts: {
     regular: { fontFamily: resolveFontFamily('400'), fontWeight: '400' as const },
     medium: { fontFamily: resolveFontFamily('500'), fontWeight: '500' as const },
@@ -67,6 +69,37 @@ export default function DeliveryPartnerApp({ children }: Props) {
   // frame is already in the rider's language instead of flashing English. It is read from its own
   // AsyncStorage key, so a rider who also shops never shares the shopper's choice.
   const hydrateRiderLanguage = useRiderLanguageStore((s) => s.hydrate);
+  const hydrateTheme = useCockpitTheme((s) => s.hydrate);
+  const cockpitDark = useCockpitTheme((s) => s.dark);
+  const C = useCockpitColors();
+  const navigationTheme = useMemo(
+    () => ({
+      ...DefaultTheme,
+      dark: cockpitDark,
+      colors: {
+        ...DefaultTheme.colors,
+        background: C.canvas,
+        card: C.card,
+        text: C.ink,
+        border: C.hairline,
+        primary: C.brand,
+      },
+      ...navigationFonts,
+    }),
+    [C, cockpitDark],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void hydrateTheme()
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setReady(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hydrateTheme]);
 
   useEffect(() => {
     let active = true;
@@ -77,6 +110,22 @@ export default function DeliveryPartnerApp({ children }: Props) {
       active = false;
     };
   }, [hydrateAuth, hydrateRiderLanguage]);
+
+  // The server preference is the source of truth across devices once the rider is signed in; a
+  // failed read keeps the local AsyncStorage choice.
+  useEffect(() => {
+    if (!ready || !isAuthenticated) return undefined;
+    let active = true;
+    void gateway
+      .getDeliveryPreferences()
+      .then((prefs) => {
+        if (active) void hydrateTheme(prefs.darkTheme);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [ready, isAuthenticated, hydrateTheme]);
 
   // Warm the Play Services verdict under the layer-2 splash, in parallel with auth hydration.
   // Auto-retrieval is optional; a missing Play Services falls back to manual OTP silently.
@@ -91,6 +140,7 @@ export default function DeliveryPartnerApp({ children }: Props) {
   // rider's call.
   const wasAuthenticated = useRef(isAuthenticated);
   useEffect(() => {
+    if (!CALLING_ENABLED) return;
     if (ready && isAuthenticated) void bootstrapCalling();
     else if (wasAuthenticated.current && !isAuthenticated) void shutdownCalling();
     wasAuthenticated.current = isAuthenticated;
@@ -101,10 +151,11 @@ export default function DeliveryPartnerApp({ children }: Props) {
   }
 
   return (
-    <SafeAreaProvider>
-      <OverlayHost>
+    <GestureHandlerRootView style={[styles.container, { backgroundColor: C.canvas }]}>
+      <SafeAreaProvider>
+        <OverlayHost>
         <Layout>
-          <StatusBar barStyle="dark-content" />
+          <StatusBar barStyle={cockpitDark ? 'light-content' : 'dark-content'} />
           <NavigationContainer
             ref={deliveryNavigationRef}
             theme={navigationTheme}
@@ -116,13 +167,15 @@ export default function DeliveryPartnerApp({ children }: Props) {
             <DeliveryPartnerNavigator />
           </NavigationContainer>
         </Layout>
+        <GoOnlineGateSheet />
         {/* Host-level children portal through this `OverlayHost` and read this `SafeAreaProvider`. */}
         {children}
-      </OverlayHost>
-    </SafeAreaProvider>
+        </OverlayHost>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: DELIVERY.surface },
+  container: { flex: 1 },
 });

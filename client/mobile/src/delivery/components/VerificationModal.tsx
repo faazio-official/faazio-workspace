@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Banknote, QrCode, ShieldCheck, X } from 'lucide-react-native';
 import AppText from '@/components/AppText';
@@ -6,7 +6,8 @@ import type { DeliveryOrder } from '@/services/api/GatewayClient';
 import { codDuePaisa, isCod, needsHandoverOtp } from '../stage';
 import { headlineRupees } from '@/features/delivery-partner/format';
 import { CallCustomerButton } from '@/features/delivery-partner/components/CallCustomerButton';
-import { COCKPIT, CT_RADIUS, CT_TYPE, NUMERAL } from '../theme/tokens';
+import { type CockpitPalette, CT_RADIUS, CT_TYPE, NUMERAL } from '../theme/tokens';
+import { useCockpitColors } from '../theme/themeStore';
 import { hs, ms, vs } from '@/utils/responsive';
 
 interface Props {
@@ -22,6 +23,8 @@ export type CollectedMode = 'CASH' | 'UPI_QR';
 
 /** Handover verification: customer OTP and/or the COD cash-vs-GPay confirmation gate. No item list. */
 export function VerificationModal({ visible, order, busy = false, error, onClose, onSubmit }: Props) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const [otp, setOtp] = useState('');
   const [collected, setCollected] = useState<CollectedMode | null>(null);
   const cod = isCod(order);
@@ -47,7 +50,7 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
               <AppText style={styles.title}>Verify handover</AppText>
             </View>
             <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close">
-              <X size={ms(20)} color={COCKPIT.inkMuted} />
+              <X size={ms(20)} color={C.inkMuted} />
             </Pressable>
           </View>
 
@@ -66,7 +69,7 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
                 keyboardType="number-pad"
                 maxLength={4}
                 placeholder="0000"
-                placeholderTextColor={COCKPIT.inkSubtle}
+                placeholderTextColor={C.inkSubtle}
                 style={styles.otpInput}
                 autoFocus
                 editable={!busy}
@@ -99,7 +102,7 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
             </View>
           ) : (
             <View style={styles.prepaid}>
-              <ShieldCheck size={ms(15)} color={COCKPIT.success} strokeWidth={2.2} />
+              <ShieldCheck size={ms(15)} color={C.success} strokeWidth={2.2} />
               <AppText style={styles.prepaidText}>Paid online · no cash to collect</AppText>
             </View>
           )}
@@ -107,7 +110,10 @@ export function VerificationModal({ visible, order, busy = false, error, onClose
           {error ? <AppText style={styles.error}>{error}</AppText> : null}
 
           <CallCustomerButton
-            orderId={order.orderId}
+            customerPhone={
+              order.stops.find((s) => s.stopType === 'DROP' && s.status !== 'DELIVERED')
+                ?.customerPhone
+            }
             peerLabel="Customer"
             style={styles.call}
           />
@@ -139,6 +145,8 @@ function ModeChoice({
   selected: boolean;
   onPress: () => void;
 }) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   return (
     <Pressable
       onPress={onPress}
@@ -146,28 +154,26 @@ function ModeChoice({
       accessibilityState={{ selected }}
       style={[styles.modeChoice, selected ? styles.modeChoiceOn : null]}
     >
-      <Icon size={ms(16)} color={selected ? COCKPIT.onBrand : COCKPIT.inkMuted} strokeWidth={2.2} />
+      <Icon size={ms(16)} color={selected ? C.onBrand : C.inkMuted} strokeWidth={2.2} />
       <AppText style={[styles.modeText, selected ? styles.modeTextOn : null]}>{label}</AppText>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
   scrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: COCKPIT.card, borderTopLeftRadius: CT_RADIUS.xl, borderTopRightRadius: CT_RADIUS.xl, padding: hs(20), paddingBottom: vs(24) },
+  sheet: { backgroundColor: C.card, borderTopLeftRadius: CT_RADIUS.xl, borderTopRightRadius: CT_RADIUS.xl, padding: hs(20), paddingBottom: vs(24) },
   head: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
-  kicker: { ...CT_TYPE.micro, color: COCKPIT.brand },
-  title: { ...CT_TYPE.title, color: COCKPIT.ink, marginTop: vs(3) },
-  subtitle: { ...CT_TYPE.body, color: COCKPIT.inkMuted, marginTop: vs(8) },
+  kicker: { ...CT_TYPE.micro, color: C.brand },
+  title: { ...CT_TYPE.title, color: C.ink, marginTop: vs(3) },
+  subtitle: { ...CT_TYPE.body, color: C.inkMuted, marginTop: vs(8) },
   otpWrap: { marginTop: vs(16) },
-  otpLabel: { ...CT_TYPE.micro, color: COCKPIT.inkMuted, marginBottom: vs(6) },
+  otpLabel: { ...CT_TYPE.micro, color: C.inkMuted, marginBottom: vs(6) },
   otpInput: {
     ...CT_TYPE.code,
-    color: COCKPIT.ink,
-    backgroundColor: COCKPIT.canvas,
+    color: C.ink,
+    backgroundColor: C.canvas,
     borderRadius: CT_RADIUS.md,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
     paddingHorizontal: hs(16),
     paddingVertical: vs(10),
     letterSpacing: hs(10),
@@ -176,13 +182,13 @@ const styles = StyleSheet.create({
   },
   cashBlock: {
     marginTop: vs(16),
-    backgroundColor: COCKPIT.warningSoft,
+    backgroundColor: C.warningSoft,
     borderRadius: CT_RADIUS.md,
     padding: hs(12),
   },
   cashHead: { marginBottom: vs(10) },
-  cashTitle: { ...CT_TYPE.label, color: '#92400E' },
-  cashHint: { ...CT_TYPE.micro, color: '#92400E', marginTop: vs(3) },
+  cashTitle: { ...CT_TYPE.label, color: C.warningInk },
+  cashHint: { ...CT_TYPE.micro, color: C.warningInk, marginTop: vs(3) },
   modeRow: { flexDirection: 'row', gap: hs(8) },
   modeChoice: {
     flex: 1,
@@ -192,18 +198,16 @@ const styles = StyleSheet.create({
     gap: hs(6),
     height: ms(42),
     borderRadius: CT_RADIUS.md,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
   },
-  modeChoiceOn: { backgroundColor: COCKPIT.success, borderColor: COCKPIT.success },
-  modeText: { ...CT_TYPE.label, color: COCKPIT.inkMuted },
-  modeTextOn: { color: COCKPIT.onBrand },
-  prepaid: { flexDirection: 'row', alignItems: 'center', gap: hs(7), marginTop: vs(16), backgroundColor: COCKPIT.successSoft, borderRadius: CT_RADIUS.md, padding: hs(12) },
-  prepaidText: { ...CT_TYPE.label, color: COCKPIT.successStrong },
-  error: { ...CT_TYPE.caption, color: COCKPIT.danger, marginTop: vs(10) },
+  modeChoiceOn: { backgroundColor: C.success },
+  modeText: { ...CT_TYPE.label, color: C.inkMuted },
+  modeTextOn: { color: C.onBrand },
+  prepaid: { flexDirection: 'row', alignItems: 'center', gap: hs(7), marginTop: vs(16), backgroundColor: C.successSoft, borderRadius: CT_RADIUS.md, padding: hs(12) },
+  prepaidText: { ...CT_TYPE.label, color: C.successStrong },
+  error: { ...CT_TYPE.caption, color: C.danger, marginTop: vs(10) },
   call: { marginTop: vs(14) },
-  verify: { marginTop: vs(12), height: ms(50), borderRadius: CT_RADIUS.md, backgroundColor: COCKPIT.success, alignItems: 'center', justifyContent: 'center' },
-  verifyOff: { backgroundColor: COCKPIT.inkSubtle },
-  verifyText: { ...CT_TYPE.strong, color: COCKPIT.onBrand },
+  verify: { marginTop: vs(12), height: ms(50), borderRadius: CT_RADIUS.md, backgroundColor: C.success, alignItems: 'center', justifyContent: 'center' },
+  verifyOff: { backgroundColor: C.inkSubtle },
+  verifyText: { ...CT_TYPE.strong, color: C.onBrand },
 });

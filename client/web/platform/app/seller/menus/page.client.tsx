@@ -1177,7 +1177,7 @@ function SellerMenus() {
             <Link
               href="/seller/stores"
               aria-label="Store hours and FSSAI"
-              className="rounded-full p-2 text-muted-foreground hover:bg-muted"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground hover:bg-muted sm:h-8 sm:w-8"
             >
               <Store className="h-4 w-4" />
             </Link>

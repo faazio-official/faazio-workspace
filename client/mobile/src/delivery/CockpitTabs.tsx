@@ -6,15 +6,15 @@ import { CockpitTabBar } from './Shell';
 import { IncomingOfferHost } from './IncomingOfferHost';
 import { FeedScreen } from './screens/FeedScreen';
 import { PocketScreen } from './screens/PocketScreen';
-import { MoreScreen } from './screens/MoreScreen';
+import { GigsScreen } from './screens/GigsScreen';
 
 const Tab = createBottomTabNavigator<DeliveryTabParamList>();
 
 /**
- * The rider cockpit shell: three persistent destinations (Feed · Pocket · More) behind one tab
- * bar that also carries the live active-order HUD. It is hosted by the `Main` stack screen so the
- * bar stays mounted across tab switches, while trip, zone and account surfaces push above it
- * without the bar.
+ * The rider cockpit shell: three persistent destinations (Feed · Pocket · Gigs) behind one flat
+ * bottom bar that also carries the live active-order HUD. It is hosted by the `Main` stack
+ * screen so the bar stays mounted across tab switches, while trip, zone and account surfaces push
+ * above it without the bar.
  */
 export function CockpitTabs() {
   return (
@@ -25,7 +25,7 @@ export function CockpitTabs() {
       >
         <Tab.Screen name="Feed" component={FeedScreen} />
         <Tab.Screen name="Pocket" component={PocketScreen} />
-        <Tab.Screen name="More" component={MoreScreen} />
+        <Tab.Screen name="Gigs" component={GigsScreen} />
       </Tab.Navigator>
       {/* Dispatch offers arrive anywhere in the tab shell; the sheet is the only global overlay. */}
       <IncomingOfferHost />

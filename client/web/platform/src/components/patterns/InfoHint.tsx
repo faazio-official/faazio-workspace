@@ -30,7 +30,7 @@ export function InfoHint({
           aria-label={label}
           onClick={() => setOpen((value) => !value)}
           className={cn(
-            "focus-ringed inline-flex size-5 shrink-0 cursor-help items-center justify-center self-center rounded-full text-muted-foreground/60 transition-colors hover:text-foreground",
+            "focus-ringed inline-flex size-[44px] shrink-0 cursor-help items-center justify-center self-center rounded-full text-muted-foreground/60 transition-colors hover:text-foreground sm:size-5",
             className,
           )}
         >

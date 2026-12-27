@@ -5,7 +5,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import AppText from '@/components/AppText';
 import AppTextInput from '@/components/AppTextInput';
 import { DPPage, DPButton, DPSectionCard } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { useCockpitColors, type DeliveryTheme } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import {
   consumeAutoVerifiedOtp,
   sendOtp,
@@ -41,6 +43,8 @@ function profileErrorMessage(err: unknown): string {
 }
 
 export function OtpVerifyScreen({ navigation, route }: Props) {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
   const { phone } = route.params;
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -434,26 +438,24 @@ export function OtpVerifyScreen({ navigation, route }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: DeliveryTheme) => StyleSheet.create({
   body: { paddingTop: vs(16) },
   label: {
     ...DP_TYPE.micro,
-    color: DELIVERY.inkMuted,
+    color: C.inkMuted,
     marginBottom: vs(6),
   },
   otpField: {
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
-    minHeight: Math.max(DELIVERY.touch.min, vs(48)),
+    minHeight: Math.max(C.touch.min, vs(48)),
     paddingVertical: vs(8),
-    borderRadius: DELIVERY.radius.md,
-    borderWidth: 1,
-    borderColor: DELIVERY.border,
-    backgroundColor: DELIVERY.card,
+    borderRadius: C.radius.md,
+    backgroundColor: C.card,
     marginBottom: vs(12),
   },
-  otpFieldError: { borderColor: DELIVERY.danger },
+  otpFieldError: { backgroundColor: C.dangerTint },
   hiddenOtpInput: {
     position: 'absolute',
     top: 0,
@@ -471,16 +473,16 @@ const styles = StyleSheet.create({
   },
   segmentColumn: { alignItems: 'center', width: Math.max(36, ms(38)) },
   segmentDigitContainer: { height: vs(40), justifyContent: 'center', alignItems: 'center' },
-  segmentDigit: { ...DP_TYPE.code, color: DELIVERY.ink },
-  segmentDot: { ...DP_TYPE.micro, fontWeight: '600', color: DELIVERY.border },
+  segmentDigit: { ...DP_TYPE.code, color: C.ink },
+  segmentDot: { ...DP_TYPE.micro, fontWeight: '600', color: C.border },
   segmentTrack: { height: vs(5), borderRadius: ms(3), width: '100%', marginTop: vs(2) },
-  segmentTrackDefault: { backgroundColor: DELIVERY.border, opacity: 0.7 },
-  segmentTrackCurrent: { backgroundColor: DELIVERY.brand },
-  segmentTrackFilled: { backgroundColor: DELIVERY.brand },
-  segmentTrackError: { backgroundColor: DELIVERY.danger },
-  error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(12) },
-  resend: { minHeight: DELIVERY.touch.min, alignItems: 'center', justifyContent: 'center', marginTop: vs(8) },
-  resendText: { ...DP_TYPE.label, fontWeight: '600', color: DELIVERY.brand },
-  back: { minHeight: DELIVERY.touch.min, alignItems: 'center', justifyContent: 'center', marginTop: vs(12) },
-  backText: { ...DP_TYPE.caption, fontWeight: '500', color: DELIVERY.inkMuted },
+  segmentTrackDefault: { backgroundColor: C.border, opacity: 0.7 },
+  segmentTrackCurrent: { backgroundColor: C.brand },
+  segmentTrackFilled: { backgroundColor: C.brand },
+  segmentTrackError: { backgroundColor: C.danger },
+  error: { ...DP_TYPE.caption, color: C.danger, marginBottom: vs(12) },
+  resend: { minHeight: C.touch.min, alignItems: 'center', justifyContent: 'center', marginTop: vs(8) },
+  resendText: { ...DP_TYPE.label, fontWeight: '600', color: C.brand },
+  back: { minHeight: C.touch.min, alignItems: 'center', justifyContent: 'center', marginTop: vs(12) },
+  backText: { ...DP_TYPE.caption, fontWeight: '500', color: C.inkMuted },
 });

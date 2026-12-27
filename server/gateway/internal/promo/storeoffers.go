@@ -23,30 +23,37 @@ var ErrNotFound = errors.New("promo: not found")
 
 // StoreOffer is one seller store offer as the console sees it.
 type StoreOffer struct {
-	CouponID         string  `json:"couponId"`
-	Code             string  `json:"code"`
-	Title            string  `json:"title"`
-	StoreID          string  `json:"storeId"`
-	SellerID         string  `json:"sellerId"`
-	ValuePercent     int     `json:"valuePercent"`
-	MaxDiscountPaisa int64   `json:"maxDiscountPaisa"`
-	MinOrderPaisa    int64   `json:"minOrderPaisa"`
-	ValidTill        string  `json:"validTill"`
-	Active           bool    `json:"active"`
-	CurrentUses      int     `json:"currentUses"`
-	MaxTotalUses     int     `json:"maxTotalUses"`
+	CouponID         string `json:"couponId"`
+	Code             string `json:"code"`
+	Title            string `json:"title"`
+	StoreID          string `json:"storeId"`
+	SellerID         string `json:"sellerId"`
+	ValuePercent     int    `json:"valuePercent"`
+	MaxDiscountPaisa int64  `json:"maxDiscountPaisa"`
+	MinOrderPaisa    int64  `json:"minOrderPaisa"`
+	ValidTill        string `json:"validTill"`
+	Active           bool   `json:"active"`
+	CurrentUses      int    `json:"currentUses"`
+	MaxTotalUses     int    `json:"maxTotalUses"`
+	SellerShareBps   int    `json:"sellerShareBps"`
+	PlatformShareBps int    `json:"platformShareBps"`
+	StackingPolicy   string `json:"stackingPolicy"`
+	BudgetCapPaisa   int64  `json:"budgetCapPaisa"`
+	SpentPaisa       int64  `json:"spentPaisa"`
+	ApprovalStatus   string `json:"approvalStatus"`
+	FestivalID       string `json:"festivalId,omitempty"`
 }
 
 type storeOfferBody struct {
-	Title            string `json:"title"`
-	Code             string `json:"code"`
-	StoreID          string `json:"storeId"`
-	ValuePercent     int    `json:"valuePercent"`
-	MaxDiscountRupees int64 `json:"maxDiscountRupees"`
-	MinOrderRupees   int64  `json:"minOrderRupees"`
-	ValidTill        string `json:"validTill"`
-	Active           *bool  `json:"active"`
-	MaxTotalUses     int    `json:"maxTotalUses"`
+	Title             string `json:"title"`
+	Code              string `json:"code"`
+	StoreID           string `json:"storeId"`
+	ValuePercent      int    `json:"valuePercent"`
+	MaxDiscountRupees int64  `json:"maxDiscountRupees"`
+	MinOrderRupees    int64  `json:"minOrderRupees"`
+	ValidTill         string `json:"validTill"`
+	Active            *bool  `json:"active"`
+	MaxTotalUses      int    `json:"maxTotalUses"`
 }
 
 func (b storeOfferBody) validate() error {
@@ -72,7 +79,10 @@ func (r *Repo) StoreOffers(ctx context.Context, sellerID string, limit int) ([]S
 	rows, err := r.pool.Query(ctx, `
 		select c.coupon_id, c.code, c.title, c.store_id, coalesce(s.seller_id, ''),
 		       c.value_percent, c.max_discount_paisa, c.min_order_paisa,
-		       c.valid_till::text, c.active, c.current_uses, coalesce(c.max_total_uses, 0)
+		       c.valid_till::text, c.active, c.current_uses, coalesce(c.max_total_uses, 0),
+		       c.seller_share_bps, c.platform_share_bps, c.stacking_policy,
+		       coalesce(c.budget_cap_paisa, 0), c.spent_paisa, coalesce(c.approval_status, 'ACTIVE'),
+		       coalesce(c.festival_id, '')
 		  from promo.coupons c
 		  left join directory.stores s on s.id = c.store_id
 		 where c.created_by_role = 'SELLER'
@@ -87,7 +97,9 @@ func (r *Repo) StoreOffers(ctx context.Context, sellerID string, limit int) ([]S
 		var o StoreOffer
 		if err := rows.Scan(&o.CouponID, &o.Code, &o.Title, &o.StoreID, &o.SellerID,
 			&o.ValuePercent, &o.MaxDiscountPaisa, &o.MinOrderPaisa,
-			&o.ValidTill, &o.Active, &o.CurrentUses, &o.MaxTotalUses); err != nil {
+			&o.ValidTill, &o.Active, &o.CurrentUses, &o.MaxTotalUses,
+			&o.SellerShareBps, &o.PlatformShareBps, &o.StackingPolicy,
+			&o.BudgetCapPaisa, &o.SpentPaisa, &o.ApprovalStatus, &o.FestivalID); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
@@ -128,15 +140,21 @@ func (r *Repo) CreateStoreOffer(ctx context.Context, sellerID, storeID string, b
 	err = r.pool.QueryRow(ctx, `
 		insert into promo.coupons
 		  (coupon_id, code, title, scope, state_code, sector, value_percent, max_discount_paisa,
-		   min_order_paisa, free_delivery, valid_till, active, store_id, created_by_role, max_total_uses)
+		   min_order_paisa, free_delivery, valid_till, active, store_id, created_by_role, max_total_uses,
+		   seller_share_bps, platform_share_bps, stacking_policy, approval_status)
 		values ('cpn-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 12), $1, $2, 'STORE'::campaign_scope,
-		        '', null, $3, $4, $5, false, $6::timestamptz, coalesce($7, true), $8, 'SELLER', nullif($9, 0))
+		        null, null, $3, $4, $5, false, $6::timestamptz, coalesce($7, true), $8, 'SELLER', nullif($9, 0),
+		        10000, 0, 'EXCLUSIVE', 'PENDING_REVIEW')
 		returning coupon_id, code, title, store_id, $10, value_percent, max_discount_paisa, min_order_paisa,
-		          valid_till::text, active, current_uses, coalesce(max_total_uses, 0)`,
+		          valid_till::text, active, current_uses, coalesce(max_total_uses, 0),
+		          seller_share_bps, platform_share_bps, stacking_policy, coalesce(budget_cap_paisa, 0),
+		          spent_paisa, coalesce(approval_status, 'ACTIVE'), coalesce(festival_id, '')`,
 		code, strings.TrimSpace(b.Title), b.ValuePercent, b.MaxDiscountRupees*100, b.MinOrderRupees*100,
 		till, b.Active, storeID, b.MaxTotalUses, sellerID).
 		Scan(&out.CouponID, &out.Code, &out.Title, &out.StoreID, &out.SellerID, &out.ValuePercent,
-			&out.MaxDiscountPaisa, &out.MinOrderPaisa, &out.ValidTill, &out.Active, &out.CurrentUses, &out.MaxTotalUses)
+			&out.MaxDiscountPaisa, &out.MinOrderPaisa, &out.ValidTill, &out.Active, &out.CurrentUses, &out.MaxTotalUses,
+			&out.SellerShareBps, &out.PlatformShareBps, &out.StackingPolicy,
+			&out.BudgetCapPaisa, &out.SpentPaisa, &out.ApprovalStatus, &out.FestivalID)
 	if err != nil {
 		return StoreOffer{}, err
 	}
@@ -167,11 +185,16 @@ func (r *Repo) UpdateStoreOffer(ctx context.Context, sellerID, couponID string, 
 		returning c.coupon_id, c.code, c.title, c.store_id,
 		          (select coalesce(seller_id, '') from directory.stores where id = c.store_id),
 		          c.value_percent, c.max_discount_paisa, c.min_order_paisa,
-		          c.valid_till::text, c.active, c.current_uses, coalesce(c.max_total_uses, 0)`,
+		          c.valid_till::text, c.active, c.current_uses, coalesce(c.max_total_uses, 0),
+		          c.seller_share_bps, c.platform_share_bps, c.stacking_policy,
+		          coalesce(c.budget_cap_paisa, 0), c.spent_paisa, coalesce(c.approval_status, 'ACTIVE'),
+		          coalesce(c.festival_id, '')`,
 		couponID, strings.TrimSpace(b.Title), b.ValuePercent, b.MaxDiscountRupees*100,
 		b.MinOrderRupees*100, till, b.Active, b.MaxTotalUses, sellerID).
 		Scan(&out.CouponID, &out.Code, &out.Title, &out.StoreID, &out.SellerID, &out.ValuePercent,
-			&out.MaxDiscountPaisa, &out.MinOrderPaisa, &out.ValidTill, &out.Active, &out.CurrentUses, &out.MaxTotalUses)
+			&out.MaxDiscountPaisa, &out.MinOrderPaisa, &out.ValidTill, &out.Active, &out.CurrentUses, &out.MaxTotalUses,
+			&out.SellerShareBps, &out.PlatformShareBps, &out.StackingPolicy,
+			&out.BudgetCapPaisa, &out.SpentPaisa, &out.ApprovalStatus, &out.FestivalID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StoreOffer{}, ErrNotFound
 	}

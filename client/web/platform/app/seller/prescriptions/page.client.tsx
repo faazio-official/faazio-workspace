@@ -13,7 +13,7 @@ import {
   setPrescriptionReady,
   setPrescriptionStatus,
 } from "@/lib/api";
-import { usePortalLoading, useSellerScope } from "@/lib/api/hooks";
+import { usePortalLoading, useProducts, useSellerScope } from "@/lib/api/hooks";
 import { remoteConfigured } from "@/lib/config";
 import { usePortalStore } from "@/lib/api/store";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ const STATUS_PILL: Record<PrescriptionStatus, string> = {
 };
 
 interface DraftRow {
+  productId: string;
   name: string;
   qty: string;
   mrp: string;
@@ -37,12 +38,13 @@ interface DraftRow {
 }
 
 function emptyRow(): DraftRow {
-  return { name: "", qty: "1", mrp: "", price: "", discount: "0" };
+  return { productId: "", name: "", qty: "1", mrp: "", price: "", discount: "0" };
 }
 
 function toDraft(rx: PrescriptionRecord): DraftRow[] {
   if (!rx.quote || rx.quote.length === 0) return [emptyRow()];
   return rx.quote.map((q) => ({
+    productId: q.productId ?? "",
     name: q.name,
     qty: String(q.qty),
     mrp: String(q.mrpPaisa / 100),
@@ -56,6 +58,7 @@ const inputCls =
 
 function SellerPrescriptions() {
   const { sellerId, storeId, activeStore } = useSellerScope();
+  const products = useProducts({ sellerId, storeId });
   const loading = usePortalLoading();
   const prescriptions = usePortalStore((s) => s.prescriptions);
   const rows = useMemo(
@@ -99,6 +102,7 @@ function SellerPrescriptions() {
     const items = draft
       .filter((r) => r.name.trim() !== "")
       .map((r) => ({
+        ...(r.productId ? { productId: r.productId } : {}),
         name: r.name.trim(),
         qty: Math.min(99, Math.max(1, Number(r.qty) || 1)),
         mrpPaisa: parseRupeesToPaisa(r.mrp),
@@ -142,7 +146,7 @@ function SellerPrescriptions() {
           />
           <Link
             href="/seller/stores"
-            className="block rounded-xl bg-info-soft px-4 py-2.5 text-center text-xs font-semibold text-info"
+            className="flex min-h-[44px] items-center justify-center rounded-xl bg-info-soft px-4 py-2.5 text-center text-xs font-semibold text-info sm:min-h-0"
           >
             View your stores →
           </Link>
@@ -287,6 +291,33 @@ function SellerPrescriptions() {
               <div className="mt-2 space-y-2">
                 {draft.map((row, i) => (
                   <div key={i} className="rounded-xl border border-border bg-card p-2">
+                    <select
+                      aria-label="Link catalog product"
+                      value={row.productId}
+                      onChange={(e) => {
+                        const pid = e.target.value;
+                        const p = products.find((x) => x.productId === pid);
+                        setRow(
+                          i,
+                          pid && p
+                            ? {
+                                productId: pid,
+                                name: p.name,
+                                mrp: String((p.mrpPaisa ?? p.pricePaisa) / 100),
+                                price: String(p.pricePaisa / 100),
+                              }
+                            : { productId: "" },
+                        );
+                      }}
+                      className={cn(inputCls, "mb-1.5")}
+                    >
+                      <option value="">Custom item (no stock link)</option>
+                      {products.map((p) => (
+                        <option key={p.productId} value={p.productId}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
                     <div className="flex items-center gap-1.5">
                       <input
                         placeholder="Item name"

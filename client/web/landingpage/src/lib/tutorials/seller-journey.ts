@@ -44,7 +44,7 @@ export type SellerJourneyScreen =
   | "orders-detail"
   | "orders-reject"
   | "order-history"
-  | "pickup-qr"
+  | "pickup-otp"
   | "notifications"
   | "payouts"
   | "settings"
@@ -553,7 +553,7 @@ export const SELLER_JOURNEY_CHAPTERS: readonly SellerJourneyChapter[] = [
   {
     id: "orders",
     title: "Take and fulfil orders",
-    subtitle: "Accept, hand over with the pickup QR, and close the order.",
+    subtitle: "Accept, hand over with the pickup OTP, and close the order.",
     steps: [
       {
         id: "orders-board",
@@ -589,25 +589,25 @@ export const SELLER_JOURNEY_CHAPTERS: readonly SellerJourneyChapter[] = [
         holdMs: 2200,
       },
       {
-        id: "orders-qr",
+        id: "orders-otp",
         screen: "orders-board",
-        target: "order-qr",
+        target: "order-otp",
         action: "tap",
-        control: "Pickup QR",
-        title: "Show the pickup QR",
+        control: "Pickup OTP",
+        title: "Show the pickup OTP",
         detail:
-          "A packed order gets a Pickup QR button on its card. The rider scans the code at handover.",
+          "A packed order gets a Pickup OTP button on its card. The seller reads the 4-digit code to the rider at handover.",
         holdMs: 2000,
       },
       {
-        id: "orders-scan",
-        screen: "pickup-qr",
-        target: "qr-code",
-        action: "scan",
-        control: "QR code",
-        title: "The rider scans it",
+        id: "orders-otp-entry",
+        screen: "pickup-otp",
+        target: "otp-code",
+        action: "type",
+        control: "Pickup OTP",
+        title: "The rider enters it",
         detail:
-          "The scan completes the pickup. The code is short-lived, so a stale QR is refused at the door.",
+          "The rider types the 4-digit code at the store, which completes the pickup. The code is single-use and expires, so a stale code is refused at the door.",
         holdMs: 2200,
       },
       {

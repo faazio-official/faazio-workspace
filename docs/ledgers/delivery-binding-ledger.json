@@ -1,0 +1,482 @@
+{
+  "schemaVersion": 1,
+  "description": "Single source of truth for Delivery cross-layer binding slices. Strict JSON: update only id/batch/capability/layer_refs/status/binary_gate/evidence/locked_rule. Generator flips FAILING -> NEEDS_EVAL; only the read-only Evaluator (fresh OpenCode session, verify-delivery-slice skill) may set VERIFIED.",
+  "allowedBatches": [
+    "B1_FACE_ONBOARDING",
+    "B2_VALHALLA_H3_ZONES",
+    "B3_ENTERPRISE_SAFETY"
+  ],
+  "allowedStatuses": [
+    "FAILING",
+    "BLOCKED",
+    "NEEDS_EVAL",
+    "VERIFIED",
+    "EXCLUDED_BY_DESIGN"
+  ],
+  "handoffRule": "Generator may set status to FAILING, BLOCKED or NEEDS_EVAL only and must leave evidence null. Evaluator copies the gate command, exit code and observed count into evidence, then sets VERIFIED; any failure returns the item to FAILING with the exact failing line.",
+  "items": [
+    {
+      "id": "B1-01",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "riders.manage",
+      "layer_refs": {
+        "mobile": [],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery/e2e_face_kyc_hardening_test.go:185-195"
+        ],
+        "db": [
+          "server/supabase/migrations/0245_delivery_zones.sql",
+          "server/supabase/migrations/0246_zones_h3_partitioning.sql"
+        ],
+        "seed": [
+          "e2e/seed/seed_e2e_rich.sh",
+          "e2e/seed/seed_e2e_matrix.sql"
+        ],
+        "test": [
+          "server/gateway/internal/delivery/e2e_face_kyc_hardening_test.go:337",
+          "server/gateway/internal/delivery/e2e_face_kyc_hardening_test.go:364"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"^(TestE2EForeignDocumentKeyRejected|TestE2EDuplicateCredentialAndFace)$\"'",
+      "evidence": null,
+      "locked_rule": "e2e/seed must provide a LIVE delivery.zones row for district TTC with non-empty H3 cells so TestE2EForeignDocumentKeyRejected and TestE2EDuplicateCredentialAndFace never skip or fail on missing zone config."
+    },
+    {
+      "id": "B1-02",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "riders.blacklist",
+      "layer_refs": {
+        "mobile": [],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/platform/authz/authz.go"
+        ],
+        "db": [
+          "server/supabase/migrations/0015_partner_control.sql"
+        ],
+        "seed": [
+          "e2e/seed/seed_e2e_rich.sh:134-135"
+        ],
+        "test": [
+          "server/gateway/internal/delivery/e2e_slots_health_test.go:377",
+          "server/gateway/internal/delivery/e2e_slots_health_test.go:410",
+          "server/gateway/internal/delivery/e2e_slots_health_test.go:450",
+          "server/gateway/internal/delivery/e2e_slots_health_test.go:481",
+          "server/gateway/internal/delivery/e2e_slots_health_test.go:498",
+          "server/gateway/internal/delivery/e2e_slots_health_test.go:515"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"^(TestE2EOverrideAbuseRecords100RupeePenalty|TestE2EBlackmarkLowersHealthAndBlocks|TestE2EAdminControlsBlockAndRestrict)$\"'",
+      "evidence": null,
+      "locked_rule": "District Admin e2e fixtures (D1/D2 in e2e/seed/seed_e2e_rich.sh:134-135) must explicitly grant riders.blacklist; tests assert real allowed-path outcomes and are never relaxed or skipped on 403."
+    },
+    {
+      "id": "B1-03",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "riders.manage",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/delivery/face/faceGate.ts",
+          "client/mobile/src/delivery/face/embedding.ts"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery/face.go:714-731"
+        ],
+        "db": [
+          "server/supabase/migrations"
+        ],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery/e2e_face_kyc_hardening_test.go"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"Face|TestE2E(Verify|DuplicateCredential|Nonce|FakeVector)\"'",
+      "evidence": null,
+      "locked_rule": "Global face embedding replay protection must reject a previously registered embedding across REGISTER+VERIFY, verified by a perturbed unit vector test that fails on the old code."
+    },
+    {
+      "id": "B1-04",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "audit.read",
+      "layer_refs": {
+        "mobile": [],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery/e2e_face_kyc_hardening_test.go:860-875"
+        ],
+        "db": [
+          "server/supabase/migrations/0015_partner_control.sql:236"
+        ],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery/e2e_face_kyc_hardening_test.go:869"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"^TestE2EApprovalAndReversibleLifecycle$\"'",
+      "evidence": null,
+      "locked_rule": "No silent swallow on audit reads: e2e_face_kyc_hardening_test.go:870 must query and assert rows in admins.audit_logs (ops.audit_log does not exist) and fail the test on any SQL error."
+    },
+    {
+      "id": "B1-05",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "catalog.read",
+      "layer_refs": {
+        "mobile": [],
+        "web": [],
+        "gateway": [
+          "server/gateway/cmd/dbcheck/main.go:75"
+        ],
+        "db": [
+          "server/supabase/migrations/0196_product_variant_group_integrity.sql"
+        ],
+        "seed": [
+          "server/supabase/seed/0001_seed.sql:246",
+          "server/supabase/seed/0001_seed.sql:348",
+          "server/supabase/seed/0001_seed.sql:450",
+          "server/supabase/seed/0001_seed.sql:552",
+          "server/supabase/seed/0001_seed.sql:654",
+          "e2e/seed/seed_e2e_matrix.sql:56"
+        ],
+        "test": [
+          "server/gateway/cmd/dbcheck/main.go"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh make verify-db",
+      "evidence": null,
+      "locked_rule": "The 0196 dbcheck probe (live catalog.products rows carry variant_group_id) must pass after seed: add an additive DB default/trigger and update every product seed INSERT that omits variant_group_id."
+    },
+    {
+      "id": "B1-06",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "delivery.read",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/data/delivery/previewController.ts:494"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery/lifecycle_hardening_test.go:100",
+          "server/gateway/cmd/dbcheck/main.go:165"
+        ],
+        "db": [
+          "server/supabase/migrations/0269_delivery_partner_parity.sql:26",
+          "server/supabase/migrations/0269_delivery_partner_parity.sql:36",
+          "server/supabase/migrations/0269_delivery_partner_parity.sql:38"
+        ],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery/lifecycle_hardening_test.go"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "node scripts/scan-bindings.mjs --strict --out docs/ledgers/bindings-inventory.json",
+      "evidence": null,
+      "locked_rule": "Locked rule: no go-online zone QR gate. Remove stale 'regenerate the QR' pickup-OTP copy and audit migration 0269 qr_scan_required references so the scanner reports zero stale_qr_copy / qr_scan_required_ref findings."
+    },
+    {
+      "id": "B1-07",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "riders.manage",
+      "layer_refs": {
+        "mobile": [],
+        "web": [
+          "client/web/platform/app/admin/super/delivery-boys",
+          "client/web/platform/app/admin/district/delivery-boys"
+        ],
+        "gateway": [
+          "server/gateway/internal/delivery/face.go",
+          "server/gateway/internal/delivery"
+        ],
+        "db": [
+          "server/supabase/migrations"
+        ],
+        "seed": [
+          "e2e/seed/seed_e2e_rich.sh"
+        ],
+        "test": [
+          "e2e/tests/admin-kyc-face-review.spec.ts",
+          "e2e/helpers/geometryAudit.ts"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd e2e && npx playwright test tests/admin-kyc-face-review.spec.ts --reporter=line'",
+      "evidence": null,
+      "locked_rule": "Super Admin KYC review flow must be proven end-to-end: reject 1 document, re-upload, approve, Reset Face Enrollment, with 5-viewport geometryAudit.ts green on :3100."
+    },
+    {
+      "id": "B1-08",
+      "batch": "B1_FACE_ONBOARDING",
+      "capability": "riders.manage",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/android",
+          "client/mobile/src/delivery"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery"
+        ],
+        "db": [],
+        "seed": [
+          "e2e/seed/seed_e2e_rich.sh"
+        ],
+        "test": [
+          ".github/workflows/android-debug.yml"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "bash -lc 'branch=$(git branch --show-current); gh workflow run android-debug.yml --ref \"$branch\" && sleep 5 && gh run watch --exit-status'",
+      "evidence": null,
+      "locked_rule": "AGENTS.md forbids local Gradle; Delivery APK is verified only in CI. Check DEVICE DEFNW19112015428 (JKM-LX1) runtime UI in Light and Dark; HW_MANUAL_REQUIRED is strictly limited to physical photo/screen spoof verification."
+    },
+    {
+      "id": "B2-01",
+      "batch": "B2_VALHALLA_H3_ZONES",
+      "capability": "delivery.dispatch",
+      "layer_refs": {
+        "mobile": [],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/platform/config/config.go:165",
+          "server/gateway/internal/delivery/dispatch.go:128-136"
+        ],
+        "db": [],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"Matrix|Dispatch|Route\"'",
+      "evidence": null,
+      "locked_rule": "Self-hosted Valhalla (Tamil Nadu OSM extract, motorcycle costing, polyline6, /trace_attributes map-snap, RAM footprint check) replaces the missing GOOGLE_ROUTES_API_KEY hard failure in config.go:165 and dispatch.go:128-136."
+    },
+    {
+      "id": "B2-02",
+      "batch": "B2_VALHALLA_H3_ZONES",
+      "capability": "delivery.dispatch",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/features/delivery-partner/screens/RouteScreen.tsx"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery/handler.go:2509",
+          "server/gateway/internal/delivery/dispatch.go:558-575"
+        ],
+        "db": [],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"Polyline|Route|Dispatch\"'",
+      "evidence": null,
+      "locked_rule": "Replace straight stop-to-stop EncodePolyline(order.Stops) with real road-snapped geometry plus turn steps; a 2-point straight-line fallback must fail, not silently degrade."
+    },
+    {
+      "id": "B2-03",
+      "batch": "B2_VALHALLA_H3_ZONES",
+      "capability": "districts.manage",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/delivery/screens/FeedScreen.tsx:233-234"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery/zone.go:17"
+        ],
+        "db": [
+          "server/supabase/migrations/0245_delivery_zones.sql",
+          "server/supabase/migrations/0246_zones_h3_partitioning.sql"
+        ],
+        "seed": [
+          "e2e/seed"
+        ],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"Zone|H3\"'",
+      "evidence": null,
+      "locked_rule": "Pilot delivery.zones must move from PAUSED (308/308) to LIVE with real H3 cells and render the zone H3 boundary in FeedScreen.tsx in both Light and Dark themes."
+    },
+    {
+      "id": "B2-04",
+      "batch": "B2_VALHALLA_H3_ZONES",
+      "capability": "districts.manage",
+      "layer_refs": {
+        "mobile": [],
+        "web": [
+          "client/web/platform/app/admin/super/zones/page.client.tsx"
+        ],
+        "gateway": [
+          "server/gateway/internal/delivery/zones_admin.go:1020",
+          "server/gateway/internal/delivery/zones_admin.go:1043-1054"
+        ],
+        "db": [],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run Zone'",
+      "evidence": null,
+      "locked_rule": "Relax the zones_admin.go zoom gate so H3 zone outlines render at district overview zoom on /admin/super/zones."
+    },
+    {
+      "id": "B2-05",
+      "batch": "B2_VALHALLA_H3_ZONES",
+      "capability": "delivery.dispatch",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/delivery"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery"
+        ],
+        "db": [
+          "server/supabase/migrations"
+        ],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run \"Demand|Surge|Heatmap\"'",
+      "evidence": null,
+      "locked_rule": "Expose delivery.unserved_h3_demand plus manual surge through a rider demand/surge H3 heatmap endpoint and render the rider map layer from real DB data."
+    },
+    {
+      "id": "B3-01",
+      "batch": "B3_ENTERPRISE_SAFETY",
+      "capability": "delivery.read",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/delivery/Shell.tsx:224-229"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery"
+        ],
+        "db": [
+          "server/supabase/migrations"
+        ],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run SOS'",
+      "evidence": null,
+      "locked_rule": "Replace dial-only SOS in Shell.tsx:224-229 with a real /delivery/sos incident handler, DB persistence and rider safety/insurance flow."
+    },
+    {
+      "id": "B3-02",
+      "batch": "B3_ENTERPRISE_SAFETY",
+      "capability": "delivery.dispatch",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/features/delivery-partner/screens/RouteScreen.tsx:100-103",
+          "client/mobile/src/features/delivery-partner/screens/RouteScreen.tsx:711-720"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery"
+        ],
+        "db": [],
+        "seed": [],
+        "test": [
+          "client/mobile/src/features/delivery-partner/__tests__"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd client/mobile && npx jest src/features/delivery-partner --silent'",
+      "evidence": null,
+      "locked_rule": "Drop-photo proof is mandatory to complete a drop; failed/missing photo cannot silently fall through to delivered."
+    },
+    {
+      "id": "B3-03",
+      "batch": "B3_ENTERPRISE_SAFETY",
+      "capability": "delivery.dispatch",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/features/delivery-partner/screens/RouteScreen.tsx"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery"
+        ],
+        "db": [
+          "server/supabase/migrations"
+        ],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run Wait'",
+      "evidence": null,
+      "locked_rule": "Wait-time timer and fee calculation are computed server-side from real stop arrival timestamps and persisted, never hardcoded client-side."
+    },
+    {
+      "id": "B3-04",
+      "batch": "B3_ENTERPRISE_SAFETY",
+      "capability": "riders.blacklist",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/src/delivery/screens/MoreScreen.tsx"
+        ],
+        "web": [],
+        "gateway": [
+          "server/gateway/internal/delivery"
+        ],
+        "db": [],
+        "seed": [],
+        "test": [
+          "server/gateway/internal/delivery"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd server/gateway && go test -count=1 ./internal/delivery/ -run Blackmark'",
+      "evidence": null,
+      "locked_rule": "Rider-facing GET /delivery/me/blackmarks endpoint and UI render the rider's own blackmark history with no admin-only data leak."
+    },
+    {
+      "id": "B3-05",
+      "batch": "B3_ENTERPRISE_SAFETY",
+      "capability": "delivery.dispatch",
+      "layer_refs": {
+        "mobile": [
+          "client/mobile/android/app/src/main/AndroidManifest.xml",
+          "client/mobile/src/features/delivery-partner"
+        ],
+        "web": [],
+        "gateway": [],
+        "db": [],
+        "seed": [],
+        "test": [
+          "client/mobile/src/features/delivery-partner/__tests__"
+        ]
+      },
+      "status": "FAILING",
+      "binary_gate": "scripts/verify-local.sh bash -lc 'cd client/mobile && npx jest src/features/delivery-partner --silent'",
+      "evidence": null,
+      "locked_rule": "Foreground-service killed-app/boot recovery restores the active delivery tracking state within the foreground-only Android manifest rule (no background/always-location permission added)."
+    }
+  ]
+}

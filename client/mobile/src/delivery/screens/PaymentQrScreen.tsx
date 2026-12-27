@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -16,7 +16,8 @@ import AppText from '@/components/AppText';
 import { gateway } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import type { DeliveryPartnerStackParamList } from '@/features/delivery-partner/navigation';
-import { COCKPIT, CT_RADIUS, CT_SHADOW, CT_TYPE } from '../theme/tokens';
+import { type CockpitPalette, CT_RADIUS, CT_TYPE } from '../theme/tokens';
+import { useCockpitColors } from '../theme/themeStore';
 import { initials } from '../stage';
 import { ms, vs } from '@/utils/responsive';
 
@@ -29,6 +30,8 @@ type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'PaymentQr'>;
  */
 export function PaymentQrScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const rider = useDeliveryPartnerStore((s) => s.rider);
   const setRider = useDeliveryPartnerStore((s) => s.setRider);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
@@ -88,7 +91,7 @@ export function PaymentQrScreen({ navigation }: Props) {
           style={styles.iconButton}
           onPress={() => navigation.goBack()}
         >
-          <ArrowLeft size={ms(20)} color={COCKPIT.ink} />
+          <ArrowLeft size={ms(20)} color={C.ink} />
         </Pressable>
         <AppText style={styles.headerTitle}>Payment QR</AppText>
         <View style={styles.iconButtonGhost} />
@@ -104,7 +107,7 @@ export function PaymentQrScreen({ navigation }: Props) {
 
           <View style={styles.qrFrame}>
             {loading && !ownQr ? (
-              <ActivityIndicator color={COCKPIT.brand} />
+              <ActivityIndicator color={C.brand} />
             ) : shownQr ? (
               <Image source={{ uri: shownQr }} style={styles.qr} resizeMode="contain" />
             ) : (
@@ -118,7 +121,7 @@ export function PaymentQrScreen({ navigation }: Props) {
           </View>
 
           <View style={styles.note}>
-            <ShieldCheck size={ms(16)} color={COCKPIT.success} />
+            <ShieldCheck size={ms(16)} color={C.success} />
             <AppText style={styles.noteText}>
               {ownQr
                 ? 'Scan with any UPI app. The amount is entered by the customer.'
@@ -132,7 +135,7 @@ export function PaymentQrScreen({ navigation }: Props) {
               style={styles.share}
               onPress={() => void Linking.openURL(shownQr).catch(() => undefined)}
             >
-              <Share2 size={ms(17)} color={COCKPIT.onBrand} />
+              <Share2 size={ms(17)} color={C.onBrand} />
               <AppText style={styles.shareText}>Open QR image</AppText>
             </Pressable>
           ) : null}
@@ -144,10 +147,10 @@ export function PaymentQrScreen({ navigation }: Props) {
             onPress={onUploadQr}
           >
             {uploading ? (
-              <ActivityIndicator color={COCKPIT.brand} />
+              <ActivityIndicator color={C.brand} />
             ) : (
               <>
-                <Upload size={ms(16)} color={COCKPIT.brand} />
+                <Upload size={ms(16)} color={C.brand} />
                 <AppText style={styles.uploadText}>
                   {ownQr ? 'Replace my QR' : 'Upload my QR'}
                 </AppText>
@@ -162,8 +165,8 @@ export function PaymentQrScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COCKPIT.canvas },
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.canvas },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -171,16 +174,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: ms(16),
     paddingBottom: vs(10),
   },
-  headerTitle: { ...CT_TYPE.title, color: COCKPIT.ink },
+  headerTitle: { ...CT_TYPE.title, color: C.ink },
   iconButton: {
     width: ms(44),
     height: ms(44),
     borderRadius: CT_RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COCKPIT.card,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
+    backgroundColor: C.card,
   },
   iconButtonGhost: { width: ms(44), height: ms(44) },
   body: { padding: ms(16) },
@@ -189,28 +190,23 @@ const styles = StyleSheet.create({
     gap: vs(10),
     padding: ms(20),
     borderRadius: CT_RADIUS.lg,
-    backgroundColor: COCKPIT.card,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
-    ...CT_SHADOW.card,
+    backgroundColor: C.card,
   },
   avatar: {
     width: ms(56),
     height: ms(56),
     borderRadius: CT_RADIUS.pill,
-    backgroundColor: COCKPIT.brandSoft,
+    backgroundColor: C.brandSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { ...CT_TYPE.title, color: COCKPIT.brand },
-  name: { ...CT_TYPE.title, color: COCKPIT.ink },
-  phone: { ...CT_TYPE.body, color: COCKPIT.inkMuted },
+  avatarText: { ...CT_TYPE.title, color: C.brand },
+  name: { ...CT_TYPE.title, color: C.ink },
+  phone: { ...CT_TYPE.body, color: C.inkMuted },
   qrFrame: {
     width: ms(232),
     height: ms(232),
     borderRadius: CT_RADIUS.md,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
@@ -218,16 +214,16 @@ const styles = StyleSheet.create({
   },
   qr: { width: '88%', height: '88%' },
   qrFallback: { alignItems: 'center', gap: vs(8) },
-  fallbackText: { ...CT_TYPE.body, color: COCKPIT.inkMuted },
+  fallbackText: { ...CT_TYPE.body, color: C.inkMuted },
   retry: {
     paddingHorizontal: ms(14),
     paddingVertical: vs(8),
     borderRadius: CT_RADIUS.sm,
-    backgroundColor: COCKPIT.brandSoft,
+    backgroundColor: C.brandSoft,
   },
-  retryText: { ...CT_TYPE.label, color: COCKPIT.brand },
+  retryText: { ...CT_TYPE.label, color: C.brand },
   note: { flexDirection: 'row', alignItems: 'center', gap: ms(8), paddingHorizontal: ms(4) },
-  noteText: { ...CT_TYPE.caption, color: COCKPIT.inkMuted, flex: 1 },
+  noteText: { ...CT_TYPE.caption, color: C.inkMuted, flex: 1 },
   share: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -236,10 +232,10 @@ const styles = StyleSheet.create({
     height: vs(48),
     alignSelf: 'stretch',
     borderRadius: CT_RADIUS.sm,
-    backgroundColor: COCKPIT.brand,
+    backgroundColor: C.brand,
     marginTop: vs(4),
   },
-  shareText: { ...CT_TYPE.strong, color: COCKPIT.onBrand },
+  shareText: { ...CT_TYPE.strong, color: C.onBrand },
   upload: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -248,10 +244,8 @@ const styles = StyleSheet.create({
     height: vs(44),
     alignSelf: 'stretch',
     borderRadius: CT_RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
-    backgroundColor: COCKPIT.brandSoft,
+    backgroundColor: C.brandSoft,
   },
-  uploadText: { ...CT_TYPE.label, color: COCKPIT.brand },
-  error: { ...CT_TYPE.caption, color: COCKPIT.danger, textAlign: 'center' },
+  uploadText: { ...CT_TYPE.label, color: C.brand },
+  error: { ...CT_TYPE.caption, color: C.danger, textAlign: 'center' },
 });

@@ -13,7 +13,10 @@ import {
   DPFilterChip,
   DPButton,
 } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { gateway, type DeliveryVehicleType } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -45,6 +48,8 @@ function storedZone(rider: { hubZone: string; stateCode: string } | null): Resol
  * details stay admin-owned and are shown read-only.
  */
 export function EditProfileScreen({ navigation }: Props) {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
   const rider = useDeliveryPartnerStore((s) => s.rider);
   const setRider = useDeliveryPartnerStore((s) => s.setRider);
 
@@ -176,7 +181,7 @@ export function EditProfileScreen({ navigation }: Props) {
           <DPButton
             label="Decrease capacity"
             iconOnly
-            icon={<Minus size={ms(16)} color={DELIVERY.brand} strokeWidth={2} />}
+            icon={<Minus size={ms(16)} color={C.brand} strokeWidth={2} />}
             size="sm"
             variant="outline"
             fullWidth={false}
@@ -191,7 +196,7 @@ export function EditProfileScreen({ navigation }: Props) {
           <DPButton
             label="Increase capacity"
             iconOnly
-            icon={<Plus size={ms(16)} color={DELIVERY.brand} strokeWidth={2} />}
+            icon={<Plus size={ms(16)} color={C.brand} strokeWidth={2} />}
             size="sm"
             variant="outline"
             fullWidth={false}
@@ -215,12 +220,13 @@ export function EditProfileScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  card: { marginBottom: vs(12) },
-  fieldLabel: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(4) },
-  chips: { flexDirection: 'row', gap: hs(8), flexWrap: 'wrap', marginTop: vs(8) },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: hs(12), marginTop: vs(8) },
-  stepValue: { ...DP_TYPE.title, color: DELIVERY.ink, minWidth: hs(28), textAlign: 'center' },
-  saveError: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(8) },
-  saved: { ...DP_TYPE.caption, color: DELIVERY.success, marginTop: vs(8) },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    card: { marginBottom: vs(12) },
+    fieldLabel: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(4) },
+    chips: { flexDirection: 'row', gap: hs(8), flexWrap: 'wrap', marginTop: vs(8) },
+    stepper: { flexDirection: 'row', alignItems: 'center', gap: hs(12), marginTop: vs(8) },
+    stepValue: { ...DP_TYPE.title, color: C.ink, minWidth: hs(28), textAlign: 'center' },
+    saveError: { ...DP_TYPE.caption, color: C.danger, marginTop: vs(8) },
+    saved: { ...DP_TYPE.caption, color: C.success, marginTop: vs(8) },
+  });

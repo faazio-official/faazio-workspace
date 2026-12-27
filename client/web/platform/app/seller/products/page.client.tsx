@@ -21,14 +21,22 @@ import {
 import { toast } from "sonner";
 import { PageHeader, Card, EmptyState, Sheet, Toggle } from "@/components/sellers/kit";
 import {
+  CountsSheet,
   LotSheet,
   OosSheet,
   RESTOCK_ETA_MINUTES,
   isExpired,
+  type CountsItem,
   type LotItem,
   type OosItem,
 } from "@/components/sellers/inventory/stock-sheets";
-import { deleteProduct, deleteProductGroup, updateGroupStock, updateStock } from "@/lib/api";
+import {
+  deleteProduct,
+  deleteProductGroup,
+  updateGroupStock,
+  updateStock,
+  updateStockCounts,
+} from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import { remoteConfigured } from "@/lib/config";
 import { refreshSellerProducts } from "@/lib/api/sync";
@@ -60,7 +68,7 @@ const STATUS_PILL: Record<ProductStatus, string> = {
 type StockRow = ReturnType<typeof useStock>[number];
 
 const chipCls =
-  "flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-muted-foreground";
+  "flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-muted-foreground sm:min-h-0";
 
 function SellerProducts() {
   const { sellerId, storeId, activeStore } = useSellerScope();
@@ -72,6 +80,7 @@ function SellerProducts() {
   const [limit, setLimit] = useState(10);
   const [oos, setOos] = useState<OosItem>(null);
   const [lot, setLot] = useState<LotItem>(null);
+  const [counts, setCounts] = useState<CountsItem>(null);
 
   // The list is always the active shop's sector: the shop sells in one vertical and the StoreSwitcher
   // is what changes scope, so the page never offers a sector pill for a row the shop cannot carry.
@@ -190,7 +199,7 @@ function SellerProducts() {
             onClick={() => setOnlyOut((v) => !v)}
             aria-pressed={onlyOut}
             className={cn(
-              "flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium",
+              "flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium sm:min-h-0",
               onlyOut
                 ? "border-foreground bg-foreground text-background"
                 : "border-border bg-card",
@@ -224,6 +233,7 @@ function SellerProducts() {
                 stockById={stockById}
                 onOos={setOos}
                 onLot={setLot}
+                onCounts={setCounts}
               />
             ))}
           </div>
@@ -299,6 +309,14 @@ function SellerProducts() {
         }}
         onClose={() => setLot(null)}
       />
+      <CountsSheet
+        item={counts}
+        onSave={(productId, c) => {
+          updateStockCounts(productId, c);
+          toast.success("Stock counts saved");
+        }}
+        onClose={() => setCounts(null)}
+      />
 
       {/* The one way to list a new product: a rounded pill floating bottom-right, clear of the
           mobile nav bar (the same offsets every seller action bar uses) and pinned bottom-right
@@ -321,11 +339,13 @@ function ProductRow({
   stockById,
   onOos,
   onLot,
+  onCounts,
 }: {
   group: VariantGroup<ProductRecord>;
   stockById: Map<string, StockRow>;
   onOos: (item: Exclude<OosItem, null>) => void;
   onLot: (item: Exclude<LotItem, null>) => void;
+  onCounts: (item: Exclude<CountsItem, null>) => void;
 }) {
   const primary = group.primary;
   const image = productImage(primary);
@@ -455,7 +475,7 @@ function ProductRow({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3 py-2 text-[11px] font-semibold">
           {primary.adminLockedDisabled ? (
             <span
-              className="flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-[11px] font-semibold text-destructive"
+              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-[11px] font-semibold text-destructive sm:min-h-0"
               title={primary.adminLockReason || undefined}
             >
               <Lock className="h-3 w-3" />
@@ -495,6 +515,22 @@ function ProductRow({
               >
                 <Layers className="h-3 w-3" />
                 Lot
+              </button>
+              <button
+                onClick={() =>
+                  onCounts({
+                    productId: primary.productId,
+                    name: primary.name,
+                    stockQty: stockRow?.stockQty,
+                    lowStockThreshold: stockRow?.lowStockThreshold,
+                    minQty: stockRow?.minQty,
+                    maxQty: stockRow?.maxQty,
+                  })
+                }
+                className="flex items-center gap-1 text-muted-foreground"
+              >
+                <Package className="h-3 w-3" />
+                Counts
               </button>
             </>
           ) : (

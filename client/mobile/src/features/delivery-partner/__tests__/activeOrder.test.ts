@@ -1,5 +1,5 @@
 import type { DeliveryOrder } from '@/services/api/GatewayClient';
-import { activeOrderFrom } from '../activeOrder';
+import { activeOrderFrom, canFail, carriedOrders, mergeRoute, nextAction } from '../activeOrder';
 
 const order = (over: Partial<DeliveryOrder>): DeliveryOrder => over as unknown as DeliveryOrder;
 
@@ -65,5 +65,78 @@ describe('rider-facing order contract', () => {
     });
     expect(Object.keys(parcel)).not.toContain('items');
     expect(JSON.stringify(parcel)).not.toContain('"items"');
+  });
+});
+
+const stop = (over: Record<string, unknown>) =>
+  ({
+    stopId: 's1',
+    deliveryOrderId: 'o1',
+    stopType: 'PICKUP',
+    status: 'PENDING',
+    sequence: 1,
+    label: 'Store',
+    address: '1 Store St',
+    ...over,
+  }) as never;
+
+describe('stacked orders', () => {
+  it('carries accepted jobs and RTO returns, dropping completed and cancelled ones', () => {
+    const jobs = [
+      order({ orderId: 'a', status: 'ACCEPTED' }),
+      order({ orderId: 'r', status: 'RTO' }),
+      order({ orderId: 'd', status: 'DELIVERED' }),
+      order({ orderId: 'c', status: 'CANCELLED' }),
+    ];
+    expect(carriedOrders(jobs).map((j) => j.orderId)).toEqual(['a', 'r']);
+  });
+
+  it('merges stops of every accepted job by global sequence with a stable stop-id tiebreak', () => {
+    const jobs = [
+      order({
+        orderId: 'o1',
+        status: 'ACCEPTED',
+        stops: [stop({ stopId: 's-b', sequence: 2, deliveryOrderId: 'o1' })] as never,
+      }),
+      order({
+        orderId: 'o2',
+        status: 'ACCEPTED',
+        stops: [
+          stop({ stopId: 's-a', sequence: 2, deliveryOrderId: 'o2' }),
+          stop({ stopId: 's-c', sequence: 1, deliveryOrderId: 'o2' }),
+        ] as never,
+      }),
+      order({
+        orderId: 'o3',
+        status: 'RTO',
+        stops: [stop({ stopId: 's-z', sequence: 0, deliveryOrderId: 'o3' })] as never,
+      }),
+    ];
+    expect(mergeRoute(jobs).map((s) => s.stopId)).toEqual(['s-c', 's-a', 's-b']);
+  });
+
+  it('offers arrive-at-store only for a pending pickup and arrive-at-customer for an open drop', () => {
+    expect(nextAction(stop({ stopType: 'PICKUP', status: 'PENDING' }))).toEqual({
+      label: 'Arrived at store',
+      status: 'AT_PICKUP',
+    });
+    expect(nextAction(stop({ stopType: 'PICKUP', status: 'AT_PICKUP' }))).toBeNull();
+    expect(nextAction(stop({ stopType: 'DROP', status: 'PENDING' }))).toEqual({
+      label: 'Arrived at customer',
+      status: 'AT_CUSTOMER',
+    });
+    expect(nextAction(stop({ stopType: 'DROP', status: 'AT_CUSTOMER' }))).toBeNull();
+    expect(nextAction(stop({ stopType: 'DROP', status: 'DELIVERED' }))).toBeNull();
+    expect(nextAction(stop({ stopType: 'PICKUP', status: 'FAILED' }))).toBeNull();
+  });
+
+  it('gates failing a drop on the job being picked up, while pickups can always be failed before pickup', () => {
+    const pickedUp = new Set(['o1']);
+    expect(canFail(stop({ stopType: 'PICKUP', status: 'PENDING' }), new Set())).toBe(true);
+    expect(canFail(stop({ stopType: 'PICKUP', status: 'AT_PICKUP' }), new Set())).toBe(true);
+    expect(canFail(stop({ stopType: 'DROP', status: 'PENDING', deliveryOrderId: 'o1' }), pickedUp)).toBe(true);
+    expect(canFail(stop({ stopType: 'DROP', status: 'AT_CUSTOMER', deliveryOrderId: 'o1' }), pickedUp)).toBe(true);
+    expect(canFail(stop({ stopType: 'DROP', status: 'PENDING', deliveryOrderId: 'o2' }), pickedUp)).toBe(false);
+    expect(canFail(stop({ stopType: 'DROP', status: 'DELIVERED', deliveryOrderId: 'o1' }), pickedUp)).toBe(false);
   });
 });

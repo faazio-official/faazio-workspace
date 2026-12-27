@@ -174,7 +174,7 @@ export default function SduiLayoutsPage() {
               {versions.map((row) => (
                 <TableRow key={row.id} className="h-12">
                   <TableCell className="num font-medium">v{row.versionNum}</TableCell>
-                  <TableCell className="max-w-[280px] truncate text-muted-foreground">
+                  <TableCell className="max-w-[280px] whitespace-normal break-words text-muted-foreground">
                     {row.note || "—"}
                   </TableCell>
                   <TableCell className="num text-xs text-muted-foreground">

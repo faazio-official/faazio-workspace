@@ -1,18 +1,17 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { MapPin, Package, Store } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { hs, ms, vs } from '@/utils/responsive';
 
 export type DPRouteStopKind = 'pickup' | 'drop' | 'stop';
 
 export interface DPRouteRailStop {
-  /** Short place label shown under the node, e.g. "Store" or "Customer". */
   label: string;
-  /** Force-complete a node regardless of `activeIndex`. */
   done?: boolean;
-  /** What the stop is, so the node carries a meaningful icon. */
   kind?: DPRouteStopKind;
 }
 
@@ -30,17 +29,14 @@ function iconForStop(stop: DPRouteRailStop, index: number, total: number): typeo
 
 interface DPRouteRailProps {
   stops: DPRouteRailStop[];
-  /** 0-based index of the stop in progress; stops before it read as done. */
   activeIndex?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-/**
- * The delivery app's signature: one pickup → drop → …N route line with an icon
- * per stop, reused on the offer card, the active-route card and the Route
- * screen. Brand fills completed legs; a tinted ring marks the current stop.
- */
+/** Route progress rail: a thin route line with one stop marker per leg. */
 export function DPRouteRail({ stops, activeIndex = 0, style }: DPRouteRailProps) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   if (stops.length === 0) return null;
   return (
     <View
@@ -61,7 +57,7 @@ export function DPRouteRail({ stops, activeIndex = 0, style }: DPRouteRailProps)
               <View
                 style={[
                   styles.halfLine,
-                  { backgroundColor: leftDone ? DELIVERY.brand : DELIVERY.border },
+                  { backgroundColor: leftDone ? C.brand : C.hairline },
                   index === 0 && styles.hidden,
                 ]}
               />
@@ -69,21 +65,21 @@ export function DPRouteRail({ stops, activeIndex = 0, style }: DPRouteRailProps)
                 style={[
                   styles.node,
                   reached
-                    ? { backgroundColor: DELIVERY.brand, borderColor: DELIVERY.brand }
-                    : { backgroundColor: DELIVERY.surfaceAlt, borderColor: DELIVERY.border },
+                    ? { backgroundColor: C.brand }
+                    : { backgroundColor: C.hudSoft },
                   isCurrent && styles.nodeCurrent,
                 ]}
               >
                 <StopIcon
                   size={ms(13)}
-                  color={reached ? DELIVERY.onBrand : DELIVERY.inkMuted}
+                  color={reached ? C.onBrand : C.inkMuted}
                   strokeWidth={1.8}
                 />
               </View>
               <View
                 style={[
                   styles.halfLine,
-                  { backgroundColor: rightDone ? DELIVERY.brand : DELIVERY.border },
+                  { backgroundColor: rightDone ? C.brand : C.hairline },
                   index === stops.length - 1 && styles.hidden,
                 ]}
               />
@@ -101,22 +97,21 @@ export function DPRouteRail({ stops, activeIndex = 0, style }: DPRouteRailProps)
 const NODE = ms(24);
 const LINE = Math.max(2, vs(2));
 
-const styles = StyleSheet.create({
-  rail: { flexDirection: 'row', alignItems: 'flex-start' },
-  cell: { flex: 1 },
-  dotRow: { flexDirection: 'row', alignItems: 'center' },
-  halfLine: { flex: 1, height: LINE, borderRadius: LINE / 2, marginHorizontal: hs(2) },
-  node: {
-    width: NODE,
-    height: NODE,
-    borderRadius: NODE / 2,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  nodeCurrent: { borderWidth: ms(2), borderColor: DELIVERY.brandTint },
-  hidden: { opacity: 0 },
-  label: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(8), textAlign: 'center' },
-  labelActive: { color: DELIVERY.ink },
-});
-
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    rail: { flexDirection: 'row', alignItems: 'flex-start' },
+    cell: { flex: 1 },
+    dotRow: { flexDirection: 'row', alignItems: 'center' },
+    halfLine: { flex: 1, height: LINE, borderRadius: LINE / 2, marginHorizontal: hs(2) },
+    node: {
+      width: NODE,
+      height: NODE,
+      borderRadius: NODE / 2,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    nodeCurrent: { borderWidth: ms(2), borderColor: C.brandSoft },
+    hidden: { opacity: 0 },
+    label: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(8), textAlign: 'center' },
+    labelActive: { color: C.ink },
+  });

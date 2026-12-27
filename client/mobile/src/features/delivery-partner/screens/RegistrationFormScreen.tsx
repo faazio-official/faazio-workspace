@@ -12,7 +12,9 @@ import {
   DPFilterChip,
   DPStatusPill,
 } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { useCockpitColors, type DeliveryTheme } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import DocumentCapture from '@/components/shared/DocumentCapture';
 import {
   GatewayHttpError,
@@ -109,6 +111,8 @@ interface CapturedDoc {
 const NO_LOCATION: LiveLocation = { address: '', city: '', pincode: '' };
 
 export function RegistrationFormScreen({ navigation }: Props) {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
   const user = useAuthStore((s) => s.user);
   const storedPhone = useDeliveryPartnerStore((s) => s.phone);
   const setRider = useDeliveryPartnerStore((s) => s.setRider);
@@ -378,9 +382,9 @@ export function RegistrationFormScreen({ navigation }: Props) {
           ) : (
             <View style={styles.thumbEmpty}>
               {busy ? (
-                <ActivityIndicator color={DELIVERY.brand} />
+                <ActivityIndicator color={C.brand} />
               ) : (
-                <Camera size={ms(20)} color={DELIVERY.inkSubtle} strokeWidth={2} />
+                <Camera size={ms(20)} color={C.inkSubtle} strokeWidth={2} />
               )}
             </View>
           )}
@@ -397,7 +401,7 @@ export function RegistrationFormScreen({ navigation }: Props) {
                 {flagged ? (
                   <AppText style={styles.checkMark}>!</AppText>
                 ) : (
-                  <Check size={ms(12)} color={DELIVERY.onBrand} strokeWidth={3} />
+                  <Check size={ms(12)} color={C.onBrand} strokeWidth={3} />
                 )}
               </View>
             ) : null}
@@ -418,7 +422,7 @@ export function RegistrationFormScreen({ navigation }: Props) {
 
       {loading ? (
         <View style={styles.loading}>
-          <ActivityIndicator color={DELIVERY.brand} />
+          <ActivityIndicator color={C.brand} />
         </View>
       ) : null}
 
@@ -475,7 +479,7 @@ export function RegistrationFormScreen({ navigation }: Props) {
           <DPButton
             label="Decrease capacity"
             iconOnly
-            icon={<Minus size={ms(16)} color={DELIVERY.brand} strokeWidth={2} />}
+            icon={<Minus size={ms(16)} color={C.brand} strokeWidth={2} />}
             size="sm"
             variant="outline"
             fullWidth={false}
@@ -486,7 +490,7 @@ export function RegistrationFormScreen({ navigation }: Props) {
           <DPButton
             label="Increase capacity"
             iconOnly
-            icon={<Plus size={ms(16)} color={DELIVERY.brand} strokeWidth={2} />}
+            icon={<Plus size={ms(16)} color={C.brand} strokeWidth={2} />}
             size="sm"
             variant="outline"
             fullWidth={false}
@@ -568,35 +572,33 @@ export function RegistrationFormScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: DeliveryTheme) => StyleSheet.create({
   section: { marginBottom: vs(14) },
   loading: { alignItems: 'center', paddingVertical: vs(12) },
   returned: { marginBottom: vs(14), gap: vs(6) },
-  returnedNote: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
+  returnedNote: { ...DP_TYPE.caption, color: C.inkMuted },
   chips: { flexDirection: 'row', gap: hs(8), flexWrap: 'wrap' },
-  capacityLabel: { ...DP_TYPE.label, color: DELIVERY.ink, flex: 1 },
+  capacityLabel: { ...DP_TYPE.label, color: C.ink, flex: 1 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: hs(10), marginTop: vs(12) },
-  stepValue: { ...DP_TYPE.title, color: DELIVERY.ink, minWidth: hs(24), textAlign: 'center' },
+  stepValue: { ...DP_TYPE.title, color: C.ink, minWidth: hs(24), textAlign: 'center' },
   group: { marginBottom: vs(14) },
-  groupLabel: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginBottom: vs(8) },
+  groupLabel: { ...DP_TYPE.caption, color: C.inkMuted, marginBottom: vs(8) },
   grid: { flexDirection: 'row', gap: hs(10) },
   gridSingle: { flexDirection: 'row' },
   tileWrap: { flex: 1 },
   tile: {
-    borderWidth: 1,
-    borderColor: DELIVERY.border,
-    borderRadius: DELIVERY.radius.md,
-    backgroundColor: DELIVERY.surfaceAlt,
+    borderRadius: C.radius.md,
+    backgroundColor: C.surfaceAlt,
     overflow: 'hidden',
   },
-  tileFlagged: { borderColor: DELIVERY.warning, backgroundColor: DELIVERY.warningTint },
-  tileVerified: { borderColor: DELIVERY.success, backgroundColor: DELIVERY.successTint },
-  thumb: { width: '100%', height: vs(84), backgroundColor: DELIVERY.card },
+  tileFlagged: { backgroundColor: C.warningTint },
+  tileVerified: { backgroundColor: C.successTint },
+  thumb: { width: '100%', height: vs(84), backgroundColor: C.card },
   thumbEmpty: {
     height: vs(84),
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: DELIVERY.card,
+    backgroundColor: C.card,
   },
   tileFooter: {
     flexDirection: 'row',
@@ -605,18 +607,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(10),
     paddingVertical: vs(8),
   },
-  tileSide: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
+  tileSide: { ...DP_TYPE.label, color: C.ink, fontWeight: '600' },
   check: {
     width: ms(18),
     height: ms(18),
     borderRadius: ms(9),
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: DELIVERY.brand,
+    backgroundColor: C.brand,
   },
-  checkFlagged: { backgroundColor: DELIVERY.warning },
-  checkVerified: { backgroundColor: DELIVERY.success },
-  checkMark: { ...DP_TYPE.micro, color: DELIVERY.onBrand, fontWeight: '600' },
-  note: { ...DP_TYPE.caption, color: DELIVERY.warning, marginTop: vs(6) },
-  error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },
+  checkFlagged: { backgroundColor: C.warning },
+  checkVerified: { backgroundColor: C.success },
+  checkMark: { ...DP_TYPE.micro, color: C.onBrand, fontWeight: '600' },
+  note: { ...DP_TYPE.caption, color: C.warning, marginTop: vs(6) },
+  error: { ...DP_TYPE.caption, color: C.danger, marginBottom: vs(10) },
 });

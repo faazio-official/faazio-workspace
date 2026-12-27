@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import AppText from '@/components/AppText';
 import SlideUpSheet from '@/components/shared/SlideUpSheet';
 import { DPButton, DPField } from '@/components/shared/dp';
 import { Check } from 'lucide-react-native';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { hs, ms, vs } from '@/utils/responsive';
 
 interface Props {
@@ -21,6 +23,8 @@ interface Props {
  * gateway binds it to this stop, caps the attempts and completes the PICKUP stop on a match.
  */
 export function PickupOtpSheet({ visible, busy = false, error = null, onClose, onSubmit }: Props) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const [otp, setOtp] = useState('');
   const [sealed, setSealed] = useState(false);
   const wasVisible = useRef(false);
@@ -69,7 +73,7 @@ export function PickupOtpSheet({ visible, busy = false, error = null, onClose, o
           style={styles.checkRow}
         >
           <View style={[styles.checkbox, sealed && styles.checkboxOn]}>
-            {sealed ? <Check size={ms(14)} color="#ffffff" strokeWidth={2.5} /> : null}
+            {sealed ? <Check size={ms(14)} color={C.onBrand} strokeWidth={2.5} /> : null}
           </View>
           <AppText style={styles.checkLabel}>Bag sealed &amp; item count checked</AppText>
         </Pressable>
@@ -89,28 +93,29 @@ export function PickupOtpSheet({ visible, busy = false, error = null, onClose, o
   );
 }
 
-const styles = StyleSheet.create({
-  body: { width: '100%', minHeight: vs(300), paddingBottom: vs(4) },
-  footer: { marginTop: 'auto', paddingTop: vs(12), gap: vs(8) },
-  title: { ...DP_TYPE.title, color: DELIVERY.ink, marginBottom: vs(4) },
-  subtitle: { ...DP_TYPE.body, color: DELIVERY.inkMuted, marginBottom: vs(16) },
-  input: { fontSize: ms(22), letterSpacing: hs(8), fontVariant: ['tabular-nums'] },
-  checkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: hs(10),
-    paddingVertical: vs(10),
-    marginBottom: vs(4),
-  },
-  checkbox: {
-    width: ms(22),
-    height: ms(22),
-    borderRadius: ms(6),
-    borderWidth: 2,
-    borderColor: DELIVERY.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxOn: { backgroundColor: DELIVERY.brand },
-  checkLabel: { ...DP_TYPE.body, color: DELIVERY.ink, flex: 1 },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    body: { width: '100%', minHeight: vs(300), paddingBottom: vs(4) },
+    footer: { marginTop: 'auto', paddingTop: vs(12), gap: vs(8) },
+    title: { ...DP_TYPE.title, color: C.ink, marginBottom: vs(4) },
+    subtitle: { ...DP_TYPE.body, color: C.inkMuted, marginBottom: vs(16) },
+    input: { fontSize: ms(22), letterSpacing: hs(8), fontVariant: ['tabular-nums'] },
+    checkRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: hs(10),
+      paddingVertical: vs(10),
+      marginBottom: vs(4),
+      minHeight: 48,
+    },
+    checkbox: {
+      width: ms(22),
+      height: ms(22),
+      borderRadius: ms(6),
+      backgroundColor: C.hudSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkboxOn: { backgroundColor: C.brand },
+    checkLabel: { ...DP_TYPE.body, color: C.ink, flex: 1 },
+  });

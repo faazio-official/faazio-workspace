@@ -92,3 +92,24 @@ func TestItemWindowErrorSkipsUnknownRows(t *testing.T) {
 		t.Fatalf("unknown row must not refuse the add, got %v", got)
 	}
 }
+
+// assertSellableNow returns windowErr: a sellable item must produce a real nil error, or the
+// handler treats the typed nil *ItemWindowError as unavailable and panics in unavailableMessage.
+func TestWindowErrAllowedIsUntypedNil(t *testing.T) {
+	now := time.Now()
+	if err := windowErr("sku-1", sellableItem{}, now); err != nil {
+		t.Fatalf("allowed item must return nil, got %#v", err)
+	}
+	ist, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatalf("load Asia/Kolkata: %v", err)
+	}
+	closed := sellableItem{Name: "Poha", OpenTime: "07:00", CloseTime: "10:30"}
+	err = windowErr("sku-1", closed, time.Date(2026, 12, 10, 20, 0, 0, 0, ist))
+	if !errors.Is(err, ErrItemUnavailable) {
+		t.Fatalf("closed item must refuse, got %v", err)
+	}
+	if msg := unavailableMessage(err); msg == "" {
+		t.Fatal("refusal must carry a message")
+	}
+}

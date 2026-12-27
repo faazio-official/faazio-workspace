@@ -64,11 +64,18 @@ func pickInStockProduct(t *testing.T, pool *pgxpool.Pool) (productID, storeID st
 	t.Helper()
 	err := pool.QueryRow(context.Background(), `
 		select p.id, p.store_id
-		  from catalog.products p join inventory.stock st on st.product_id = p.id
+		  from catalog.products p
+		  join inventory.stock st on st.product_id = p.id
+		  join directory.stores s on s.id = p.store_id
 		 where p.store_id is not null and st.available and coalesce(p.in_stock, true)
+		   and coalesce(st.stock_qty, 0) > 0
+		   and not coalesce(st.is_prescription, false)
+		   and coalesce(nullif(p.drug_schedule, ''), 'OTC') in ('OTC', 'NONE')
+		   and s.app <> 'PHARMA'::app_brand
+		 order by st.stock_qty desc, p.id
 		 limit 1`).Scan(&productID, &storeID)
 	if err != nil {
-		t.Skipf("no in-stock product with a store: %v", err)
+		t.Fatalf("no in-stock product with a store: %v", err)
 	}
 	openStoreForTest(t, pool, storeID)
 	// The same fixture rule for the ITEM (0195/0213): the commit re-checks each line's own selling
@@ -243,7 +250,7 @@ func TestPlaceOrderOutOfStockRollsBack(t *testing.T) {
 		  join inventory.stock st on st.product_id = p.id
 		 where st.available and not coalesce(p.in_stock, true)
 		 limit 1`).Scan(&productID); err != nil {
-		t.Skipf("no out-of-stock product: %v", err)
+		t.Fatalf("no out-of-stock product: %v", err)
 	}
 
 	key := fmt.Sprintf("it-oos-%d", time.Now().UnixNano())

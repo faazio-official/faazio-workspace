@@ -222,10 +222,11 @@ export function DeliveryReviewBoard({ scope }: { scope: Scope }) {
     Boolean(review) && review!.documents.every((doc) => doc.status === "VERIFIED");
   const bankVerified = review?.bankAccount?.status === "VERIFIED";
   const faceEnrolled = review?.faceRegistered === true;
+  // Face anchor enrollment happens after approval (0274), so enrollment status is shown for
+  // information only and never blocks approval.
   const approvalBlockers: string[] = [];
   if (!docsVerified) approvalBlockers.push("every document must be VERIFIED");
   if (!bankVerified) approvalBlockers.push("the payout account must be VERIFIED");
-  if (!faceEnrolled) approvalBlockers.push("the rider must enrol their face");
 
   const openDetail = useCallback(async (id: string) => {
     setBusy(true);

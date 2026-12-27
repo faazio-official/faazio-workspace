@@ -27,6 +27,7 @@ import {
   FileText,
 } from 'lucide-react-native';
 import { hs, vs, ms } from '@/utils/responsive';
+import { productShareMessage } from '@/utils/sharePayloads';
 import { gridMetrics, useGridMetrics, PRODUCT_CARD_COLUMNS } from '@/theme/cards';
 import { SPACE } from '@/theme/spacing';
 import AppText from '@/components/AppText';
@@ -301,7 +302,7 @@ export default function CommonProductDetailView({
   const handleShare = () => {
     if (!product) return;
     void Share.share({
-      message: `${displayName} — ${inr(safePrice)} on Faazio`,
+      message: productShareMessage(displayName, safePrice),
     }).catch(() => undefined);
   };
 

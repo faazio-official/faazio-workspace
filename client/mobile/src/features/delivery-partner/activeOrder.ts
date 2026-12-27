@@ -1,4 +1,4 @@
-import type { DeliveryOrder } from '@/services/api/GatewayClient';
+import type { DeliveryOrder, DeliveryStop, DeliveryStopStatus } from '@/services/api/GatewayClient';
 import type { DeliveryActiveOrder } from '@/state/deliveryPartnerStore';
 
 /**
@@ -33,4 +33,41 @@ function activeOrderLabel(order: DeliveryOrder): string {
   if (pickup) return `Pick up from ${pickup.label || pickup.address}`;
   if (drop) return `Deliver to ${drop.label || drop.address}`;
   return 'Active delivery';
+}
+
+/** Jobs the rider still carries: an accepted route plus RTO returns. */
+export function carriedOrders(orders: DeliveryOrder[]): DeliveryOrder[] {
+  return orders.filter((o) => o.status === 'ACCEPTED' || o.status === 'RTO');
+}
+
+/** All open stops of every accepted job, ordered by the server's global route sequence. */
+export function mergeRoute(orders: DeliveryOrder[]): DeliveryStop[] {
+  return orders
+    .filter((o) => o.status === 'ACCEPTED')
+    .flatMap((o) => o.stops)
+    .sort((a, b) =>
+      a.sequence !== b.sequence ? a.sequence - b.sequence : a.stopId.localeCompare(b.stopId),
+    );
+}
+
+export function nextAction(stop: DeliveryStop): { label: string; status: DeliveryStopStatus } | null {
+  if (stop.status === 'DELIVERED' || stop.status === 'FAILED') return null;
+  if (stop.stopType === 'PICKUP') {
+    // AT_PICKUP → PICKED_UP completes in PickupOtpSheet with the seller's 4-digit pickup code
+    // (the same handover check as the customer OTP). Pickup handover is OTP-only.
+    if (stop.status === 'PENDING') return { label: 'Arrived at store', status: 'AT_PICKUP' };
+    return null;
+  }
+  if (stop.status === 'AT_CUSTOMER') return null;
+  return { label: 'Arrived at customer', status: 'AT_CUSTOMER' };
+}
+
+export function canFail(stop: DeliveryStop, pickedUpOrders: Set<string>): boolean {
+  if (stop.stopType === 'PICKUP') {
+    return stop.status === 'PENDING' || stop.status === 'AT_PICKUP';
+  }
+  return (
+    (stop.status === 'PENDING' || stop.status === 'AT_CUSTOMER') &&
+    pickedUpOrders.has(stop.deliveryOrderId)
+  );
 }

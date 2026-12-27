@@ -553,6 +553,26 @@
   }
 }
 
+@media (max-width: 639px) {
+  button,
+  [role="button"],
+  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  textarea {
+    min-height: 44px;
+  }
+  button,
+  [role="button"],
+  select {
+    min-width: 44px;
+  }
+  a.focus-ringed,
+  a.inline-flex,
+  a.btn {
+    min-height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

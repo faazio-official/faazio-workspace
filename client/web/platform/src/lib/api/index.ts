@@ -37,6 +37,7 @@ import {
 import type {
   AddonRecord,
   AdStatus,
+  DirectContactView,
   AdTargetType,
   AppConfigCategory,
   AppConfigRow,
@@ -1519,6 +1520,8 @@ export async function createProduct(dto: CreateProductInput): Promise<ProductRec
       attributes: dto.attributes,
       isVeg: dto.isVeg,
       isPrescription: dto.isPrescription,
+      ...(dto.drugSchedule ? { drugSchedule: dto.drugSchedule } : {}),
+      ...(dto.hsnCode?.trim() ? { hsnCode: dto.hsnCode.trim() } : {}),
       // Two or more rows become one variant group on the gateway (single shared group id, one row
       // per pack), so the mobile "Choose an option" sheet has its option list after one submit.
       ...(dto.options && dto.options.length > 1
@@ -1602,6 +1605,8 @@ export interface SellerProductRow {
   galleryKeys?: string[];
   isVeg?: boolean;
   isPrescription?: boolean;
+  drugSchedule?: string;
+  hsnCode?: string;
   inStock?: boolean;
   available?: boolean;
   /** Super-admin override: the item is disabled and the seller cannot re-enable it (`0224`). */
@@ -1652,6 +1657,8 @@ export interface SaveProductDetailInput {
   taxonomyCategoryId?: string;
   isVeg?: boolean;
   isPrescription?: boolean;
+  drugSchedule?: string;
+  hsnCode?: string;
   /** `r2:<key>` reference for the 1:1 cover photo; "" clears it. */
   imageKey?: string;
   packType?: PackType;
@@ -1690,6 +1697,8 @@ export async function saveProductDetail(
       : {}),
     ...(input.isVeg !== undefined ? { isVeg: input.isVeg } : {}),
     ...(input.isPrescription !== undefined ? { isPrescription: input.isPrescription } : {}),
+    ...(input.drugSchedule !== undefined ? { drugSchedule: input.drugSchedule } : {}),
+    ...(input.hsnCode !== undefined ? { hsnCode: input.hsnCode } : {}),
     ...(input.imageKey !== undefined ? { imageKey: input.imageKey } : {}),
     ...(input.packType !== undefined ? { packType: input.packType } : {}),
     ...(input.netQty !== undefined ? { netQty: input.netQty } : {}),
@@ -2053,6 +2062,37 @@ export function updateStock(
   return pending;
 }
 
+export interface StockCounts {
+  stockQty?: number | null | undefined;
+  lowStockThreshold?: number | null | undefined;
+  minQty?: number | null | undefined;
+  maxQty?: number | null | undefined;
+}
+
+/** Wave 3 unit-count editor: writes stock_qty / low_stock_threshold / min_qty / max_qty on one SKU. */
+export function updateStockCounts(productId: string, counts: StockCounts): Promise<boolean> {
+  const before = state().stock.find((r) => r.productId === productId);
+  state().set((s) => ({
+    stock: s.stock.map((row) =>
+      row.productId === productId ? { ...row, ...counts, updatedAt: nowIso() } : row,
+    ),
+  }));
+  const pending = pushWrite(
+    "Stock counts",
+    "patch",
+    `/seller/products/${encodeURIComponent(productId)}/stock`,
+    counts,
+    () => {
+      if (!before) return;
+      state().set((s) => ({
+        stock: s.stock.map((row) => (row.productId === productId ? before : row)),
+      }));
+    },
+  );
+  audit({ action: "STOCK_COUNT_UPDATE", entity: "inventory.stock", entityId: productId, after: counts });
+  return pending;
+}
+
 /**
  * Flips every option of one product (one `variantGroupId`) in one call — the master switch on the
  * grouped stock row. Each option keeps its own toggle via `updateStock`; this only exists so "Ghee"
@@ -2141,6 +2181,11 @@ export interface SellerConsoleRow {
   isPrescription: boolean;
   /** The seller's In stock / Out of stock toggle. */
   inStock: boolean;
+  /** Wave 3 unit counts and order limits (0265); null/absent means unlimited or unbounded. */
+  stockQty?: number | null;
+  lowStockThreshold?: number | null;
+  minQty?: number | null;
+  maxQty?: number | null;
   available: boolean;
   eta?: string;
   /** Regulated/perishable lot (0123). Absent when the SKU carries none. */
@@ -2264,6 +2309,30 @@ export async function acceptOrder(orderId: string, prepTimeMinutes?: number): Pr
     before: before && { status: before.status },
     after: { status: "ACCEPTED" },
   });
+}
+
+/** Wave 3: mark one order line out of stock before packing. Server recomputes split/order totals
+ *  (captured PAID rows stay untouched) and fails with 409 once the order is packed. */
+export async function markOrderItemOutOfStock(orderId: string, itemId: string): Promise<void> {
+  await writeAwaited("put", `/seller/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/out-of-stock`, {});
+  state().set((s) => ({
+    orders: s.orders.map((o) =>
+      o.orderId === orderId && o.lineItems
+        ? { ...o, lineItems: o.lineItems.map((l) => (l.lineId === itemId ? { ...l, isOos: true } : l)) }
+        : o,
+    ),
+  }));
+}
+
+/** Seller-scoped direct-call contacts for one order (customer login phone / assigned rider). */
+export async function getSellerOrderContacts(
+  orderId: string,
+): Promise<{ customerContact?: DirectContactView | undefined; riderContact?: DirectContactView | undefined }> {
+  const row = await remote.get<{
+    customerContact?: DirectContactView | undefined;
+    riderContact?: DirectContactView | undefined;
+  }>(`/seller/orders/${encodeURIComponent(orderId)}`);
+  return { customerContact: row?.customerContact, riderContact: row?.riderContact };
 }
 
 /** Seller ACCEPTED → PACKED ("Mark packed"). This is the step that dispatches a rider. */
@@ -5548,6 +5617,7 @@ export function savePrescriptionQuote(prescriptionId: string, items: QuoteItemRe
     `/seller/prescriptions/${encodeURIComponent(prescriptionId)}/quotes`,
     {
       items: items.map((it) => ({
+        ...(it.productId ? { productId: it.productId } : {}),
         name: it.name,
         qty: it.qty,
         mrp: toRupees(it.mrpPaisa),

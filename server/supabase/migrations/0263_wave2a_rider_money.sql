@@ -26,7 +26,7 @@ alter table delivery.delivery_boys
 
 -- Payout void marker for Wave 1 delivered-COD reversals. Original rows are preserved for audit.
 do $$ begin
-  alter type delivery.delivery_payout_status add value if not exists 'VOIDED';
+  alter type public.delivery_payout_status add value if not exists 'VOIDED';
 exception when duplicate_object then null; end $$;
 
 alter table delivery.delivery_payouts

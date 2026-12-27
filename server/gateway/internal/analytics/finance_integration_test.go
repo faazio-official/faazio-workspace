@@ -50,7 +50,7 @@ func TestFinancialsRevenueBreakdown(t *testing.T) {
 
 	var userID string
 	if err := pool.QueryRow(ctx, `select user_id from checkout.users order by user_id limit 1`).Scan(&userID); err != nil {
-		t.Skipf("no checkout.users row to hang the test orders off: %v", err)
+		t.Fatalf("seed data missing: no checkout.users row to hang the test orders off: %v", err)
 	}
 
 	type order struct {

@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -173,7 +174,7 @@ func testCache(t *testing.T) *Cache {
 	defer cancel()
 	c, err := Connect(ctx, url)
 	if err != nil {
-		t.Skipf("connect valkey: %v", err)
+		t.Fatalf("connect valkey: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	return c
@@ -285,5 +286,90 @@ func TestReadStaleStaleIfError(t *testing.T) {
 	}
 	if len(dst) != 1 || dst[0] != "v1" {
 		t.Fatalf("stale dst = %v, want v1", dst)
+	}
+}
+
+// --- Pickup OTP (Valkey-backed seller → rider handover) --------------------
+
+func TestPickupOTPAtomicConsumeTTLAndReplay(t *testing.T) {
+	c := testCache(t)
+	ctx := context.Background()
+	stop := fmt.Sprintf("stop-%d", time.Now().UnixNano())
+	c.Del(ctx, PickupOTPKey(stop), PickupOTPAttemptsKey(stop), PickupOTPIssuedKey(stop))
+
+	// Issue is idempotent while live: reopening the seller console shows the same digits.
+	first, err := c.IssuePickupOTP(ctx, stop, "4821", "hash-ok", time.Minute)
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	if first.Code != "4821" || first.ExpiresAt.Before(time.Now().Add(50*time.Second)) {
+		t.Fatalf("issue record = %+v", first)
+	}
+	second, err := c.IssuePickupOTP(ctx, stop, "9999", "hash-other", time.Minute)
+	if err != nil {
+		t.Fatalf("re-issue: %v", err)
+	}
+	if second.Code != "4821" || second.Hash != "hash-ok" {
+		t.Fatalf("re-issue rotated live digits: %+v", second)
+	}
+
+	// Single-use: the right hash consumes and deletes the code.
+	got, err := c.VerifyPickupOTP(ctx, stop, "hash-ok")
+	if err != nil || got != PickupOTPVerifyOK {
+		t.Fatalf("verify = %q err=%v, want OK", got, err)
+	}
+	// Replay of the same code is rejected.
+	got, err = c.VerifyPickupOTP(ctx, stop, "hash-ok")
+	if err != nil || got == PickupOTPVerifyOK {
+		t.Fatalf("replay = %q err=%v, must not verify twice", got, err)
+	}
+}
+
+func TestPickupOTPLockoutAndExpired(t *testing.T) {
+	c := testCache(t)
+	ctx := context.Background()
+	stop := fmt.Sprintf("stop-%d", time.Now().UnixNano())
+	c.Del(ctx, PickupOTPKey(stop), PickupOTPAttemptsKey(stop), PickupOTPIssuedKey(stop))
+
+	if _, err := c.IssuePickupOTP(ctx, stop, "4821", "hash-ok", time.Minute); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	for i := 1; i <= PickupOTPMaxAttempts; i++ {
+		got, err := c.VerifyPickupOTP(ctx, stop, "wrong")
+		if err != nil {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+		want := PickupOTPVerifyInvalid
+		if i == PickupOTPMaxAttempts {
+			want = PickupOTPVerifyLocked
+		}
+		if got != want {
+			t.Fatalf("attempt %d = %q, want %q", i, got, want)
+		}
+	}
+	// Even the right code is refused once locked.
+	if got, _ := c.VerifyPickupOTP(ctx, stop, "hash-ok"); got != PickupOTPVerifyLocked {
+		t.Fatalf("locked verify = %q, want LOCKED", got)
+	}
+
+	// A code whose TTL elapsed reports EXPIRED (not MISSING) because the issued marker remains.
+	exp := fmt.Sprintf("stop-%d", time.Now().UnixNano())
+	c.Del(ctx, PickupOTPKey(exp), PickupOTPAttemptsKey(exp), PickupOTPIssuedKey(exp))
+	if _, err := c.IssuePickupOTP(ctx, exp, "1234", "hash-exp", 10*time.Millisecond); err != nil {
+		t.Fatalf("issue exp: %v", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got, err := c.VerifyPickupOTP(ctx, exp, "hash-exp"); err != nil || got != PickupOTPVerifyExpired {
+		t.Fatalf("expired verify = %q err=%v, want EXPIRED", got, err)
+	}
+}
+
+func TestPickupOTPStoreUnavailableWhenDisabled(t *testing.T) {
+	var c Cache
+	if _, err := c.IssuePickupOTP(context.Background(), "stop-x", "1234", "h", time.Minute); !errors.Is(err, ErrPickupOTPStoreUnavailable) {
+		t.Fatalf("issue err = %v, want ErrPickupOTPStoreUnavailable", err)
+	}
+	if _, err := c.VerifyPickupOTP(context.Background(), "stop-x", "h"); !errors.Is(err, ErrPickupOTPStoreUnavailable) {
+		t.Fatalf("verify err = %v, want ErrPickupOTPStoreUnavailable", err)
 	}
 }

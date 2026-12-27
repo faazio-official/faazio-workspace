@@ -65,3 +65,17 @@ describe('checkoutErrorMessage for closed selling windows', () => {
     ).toBe('This shop is closed for the day.');
   });
 });
+
+describe('Wave 3 checkout errors', () => {
+  it('prompts a vertical switch when checkout mixes sections', () => {
+    const msg = checkoutErrorMessage(409, 'vertical_mix', undefined, undefined, undefined, 'food, pharma');
+    expect(msg).toMatch(/food and pharma/i);
+    expect(msg).toMatch(/switch|separately/i);
+  });
+  it('explains Rx online-only and minimum order value', () => {
+    expect(checkoutErrorMessage(409, 'rx_online_only')).toMatch(/paid online/i);
+    expect(checkoutErrorMessage(409, 'min_order_value', 'Add items worth 200 more.')).toBe(
+      'Add items worth 200 more.',
+    );
+  });
+});

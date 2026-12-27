@@ -122,6 +122,11 @@ func main() {
 		{"0241 face anchor hnsw index", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and indexname='delivery_boys_face_anchor_hnsw' and indexdef like '%USING hnsw%' and indexdef like '%face_embedding_anchor%'`, "true"},
 		{"0241 face KYC tables", `select count(*)::text from information_schema.tables where table_schema='delivery' and table_name in ('rider_face_embeddings','face_challenges','face_verification_logs')`, "3"},
 		{"0241 one template per rider pose", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and tablename='rider_face_embeddings' and indexdef like '%UNIQUE%(rider_id, pose)%'`, "true"},
+		// 0274: face audit columns on the decision log; face_challenges is deprecated (Valkey
+		// GETDEL nonces) but the table must still exist — never dropped.
+		{"0274 face_verification_logs audit columns", `select (count(*)=2)::text from information_schema.columns where table_schema='delivery' and table_name='face_verification_logs' and column_name in ('nonce_hash','model_version')`, "true"},
+		{"0274 nonce audit index", `select (count(*)=1)::text from pg_indexes where schemaname='delivery' and indexname='face_verification_logs_nonce_idx'`, "true"},
+		{"0274 face_challenges table retained", `select (count(*)=1)::text from information_schema.tables where table_schema='delivery' and table_name='face_challenges'`, "true"},
 		// 0247: a zone with no H3 cell is DRAFT, never a fake LIVE. 0246's backfill had stamped
 		// every active-district zone LIVE, which the gateway's Go-Live guard cannot produce.
 		{"0247 no LIVE zone without an H3 cell", `select (count(*)=0)::text from delivery.zones z where z.status in ('LIVE','SOFT_LAUNCH') and not exists (select 1 from delivery.zone_h3_cells c where c.zone_id = z.zone_id)`, "true"},
@@ -154,6 +159,18 @@ func main() {
 		{"0259 portal_session_basis table", `select (count(*)=1)::text from information_schema.tables where table_schema='admins' and table_name='portal_session_basis'`, "true"},
 		{"0259 order_status NO_SHOW", `select (count(*)=1)::text from pg_enum e join pg_type t on t.oid=e.enumtypid where t.typname='order_status' and e.enumlabel='NO_SHOW'`, "true"},
 		{"0259 accounting indexes", `select (count(*)=5)::text from pg_indexes where indexname in ('orders_published_scope_idx','orders_adjustment_idx','orders_filing_invoice_idx','adjustment_log_order_idx','bulk_windows_created_idx')`, "true"},
+		// 0269: delivery partner parity — slot metadata, go-online gate config (per-hub QR + login
+		// radius), rider app preferences, Pocket withdrawal ledger and partner content tables.
+		{"0269 delivery_boys prefs", `select (count(*)=6)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_boys' and column_name in ('dark_theme','app_language','audio_language','support_language','order_alert_sound','fleet_coach_id')`, "true"},
+		{"0269 zones go-online gate", `select (count(*)=7)::text from information_schema.columns where table_schema='delivery' and table_name='zones' and column_name in ('qr_scan_required','base_store_id','base_store_name','base_store_latitude','base_store_longitude','login_radius_m','qr_token_hash')`, "true"},
+		{"0269 rider_slot_bookings metadata", `select (count(*)=8)::text from information_schema.columns where table_schema='delivery' and table_name='rider_slot_bookings' and column_name in ('tier','no_min_login_hours','break_minutes','unlock_at','est_min_paisa','est_max_paisa','payout_disclaimer','base_store_id')`, "true"},
+		{"0269 payout_settings withdrawal", `select (count(*)=2)::text from information_schema.columns where table_schema='delivery' and table_name='payout_settings' and column_name in ('withdraw_min_paisa','withdraw_enabled')`, "true"},
+		{"0269 notifications.outbox.category", `select count(*)::text from information_schema.columns where table_schema='notifications' and table_name='outbox' and column_name='category'`, "1"},
+		{"0269 slot_overrides and partner tables", `select (count(*)=9)::text from information_schema.tables where table_schema='delivery' and table_name in ('slot_overrides','pocket_withdrawals','partner_benefits','partner_stories','partner_training_videos','partner_audio_guides','fleet_coaches','rider_assets','rider_agreements')`, "true"},
+		// 0270: rider-scoped support tickets and rider avatar URL.
+		{"0270 tickets rider_id", `select count(*)::text from information_schema.columns where table_schema='support' and table_name='tickets' and column_name='rider_id'`, "1"},
+		{"0270 tickets_rider_idx", `select (count(*)=1)::text from pg_indexes where schemaname='support' and indexname='tickets_rider_idx'`, "true"},
+		{"0270 delivery_boys avatar_url", `select count(*)::text from information_schema.columns where table_schema='delivery' and table_name='delivery_boys' and column_name='avatar_url'`, "1"},
 	}
 	for _, p := range probes {
 		var got string

@@ -116,7 +116,7 @@ function ListingQueue() {
           href="/docs/item-approval-pipeline-forensics.md"
           target="_blank"
           rel="noreferrer"
-          className="rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold text-info hover:bg-muted"
+          className="inline-flex min-h-[44px] items-center rounded-full border border-border bg-card px-3 py-1.5 text-[11px] font-semibold text-info hover:bg-muted sm:min-h-0"
         >
           Architecture report
         </a>

@@ -23,6 +23,7 @@ import {
 } from "@/components/sellers/DescriptionTranslationFields";
 import { SellerPageFrame } from "@/components/sellers/frame";
 import { ImageUploader } from "@/components/patterns/ImageUploader";
+import { resolveImage } from "@/lib/media/productImages";
 import { PackRows, emptyPackRow, type PackRowValue } from "@/components/sellers/PackRows";
 import { fetchProductDetail, saveProductDetail, type SellerProductRow } from "@/lib/api";
 import { AvailabilitySlotsEditor, type TimeSlot } from "@/components/sellers/AvailabilitySlotsEditor";
@@ -111,6 +112,8 @@ export default function EditProduct() {
   const [image, setImage] = useState<string | null>(null);
   const [isVeg, setIsVeg] = useState(true);
   const [isPrescription, setIsPrescription] = useState(false);
+  const [drugSchedule, setDrugSchedule] = useState("OTC");
+  const [hsnCode, setHsnCode] = useState("");
   const [taxonomyCategoryId, setTaxonomyCategoryId] = useState("");
   const [taxPicker, setTaxPicker] = useState(false);
   const [packRows, setPackRows] = useState<PackRowValue[]>([emptyPackRow()]);
@@ -144,9 +147,11 @@ export default function EditProduct() {
         setDescriptionKn(base.translations?.kn?.desc ?? "");
         setDescriptionHi(base.translations?.hi?.desc ?? "");
         setDescriptionMl(base.translations?.ml?.desc ?? "");
-        setImage(base.imageKey ? `r2:${base.imageKey}` : base.imageUrl || null);
+        setImage(resolveImage(base.imageKey ? `r2:${base.imageKey}` : base.imageUrl));
         setIsVeg(base.isVeg !== false);
         setIsPrescription(Boolean(base.isPrescription));
+        setDrugSchedule(base.drugSchedule ?? "OTC");
+        setHsnCode(base.hsnCode ?? "");
         setTaxonomyCategoryId(base.taxonomyCategoryId ?? "");
         setSlots(base.availabilitySlots ?? []);
         setTimingOnly(Boolean(base.timingOnlyMode));
@@ -251,7 +256,8 @@ export default function EditProduct() {
         // Only the flag this sector's form shows is saved: editing a Mart listing never silently
         // rewrites a vegetarian/Rx flag its form could not see.
         ...(sector === "FOOD" ? { isVeg } : {}),
-        ...(sector === "PHARMA" ? { isPrescription } : {}),
+        ...(sector === "PHARMA" ? { isPrescription: isPrescription || drugSchedule !== "OTC", drugSchedule } : {}),
+        hsnCode: hsnCode.trim(),
         ...(image === null
           ? { imageKey: "" }
           : image.startsWith("r2:")
@@ -477,15 +483,42 @@ export default function EditProduct() {
             </div>
           ) : null}
           {sector === "PHARMA" ? (
-            <div className="flex items-center justify-between border-t border-border pt-3">
-              <span className="text-sm">Prescription required</span>
-              <Toggle
-                checked={isPrescription}
-                onChange={setIsPrescription}
-                label="Prescription required"
-              />
-            </div>
+            <>
+              <div className="flex items-center justify-between border-t border-border pt-3">
+                <span className="text-sm">Prescription required</span>
+                <Toggle
+                  checked={isPrescription}
+                  onChange={setIsPrescription}
+                  label="Prescription required"
+                />
+              </div>
+              <label className="block border-t border-border pt-3">
+                <span className="mb-1 block text-xs font-medium text-muted-foreground">Drug schedule</span>
+                <select
+                  value={drugSchedule}
+                  onChange={(e) => setDrugSchedule(e.target.value)}
+                  className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm outline-none focus:border-info"
+                >
+                  <option value="OTC">OTC</option>
+                  <option value="H">H</option>
+                  <option value="H1">H1</option>
+                  <option value="X">X</option>
+                </select>
+              </label>
+            </>
           ) : null}
+          <label className="block border-t border-border pt-3">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">
+              HSN code (GST, 4-8 digits)
+            </span>
+            <input
+              value={hsnCode}
+              onChange={(e) => setHsnCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 8))}
+              inputMode="numeric"
+              placeholder="e.g. 3004"
+              className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm outline-none focus:border-info"
+            />
+          </label>
         </Section>
 
         <Section

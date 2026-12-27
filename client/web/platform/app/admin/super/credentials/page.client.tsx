@@ -588,7 +588,7 @@ function CredentialsPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search shop, owner, phone, or email…"
-            className="h-[36px] min-w-0 flex-1 text-[12px] sm:max-w-xs"
+            className="h-[36px] w-full min-w-0 text-[12px] sm:w-auto sm:max-w-xs sm:flex-1"
             aria-label="Search shop, owner, phone or email"
           />
           <div className="flex items-center gap-1.5">
@@ -725,7 +725,7 @@ function CredentialsPage() {
                         {sellerId ? (
                           <Link
                             href={`/admin/super/sellers/${sellerId}`}
-                            className="inline-flex min-h-[36px] max-w-[180px] items-center truncate text-primary hover:underline"
+                            className="inline-block min-h-[36px] max-w-[180px] break-words align-middle text-primary hover:underline"
                           >
                             {login?.shopName || gap?.shopName || gap?.ownerName || "—"}
                           </Link>

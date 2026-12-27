@@ -311,7 +311,7 @@ export function RestaurantStatus() {
       <Card className="text-xs leading-relaxed text-muted-foreground">
         Radius and rider fee are set per order by the Faazio delivery network, so they are not editable
         here. Your menu prices are.
-        <Link href="/seller/pricing" className="mt-2 flex items-center gap-1 text-xs font-semibold text-info">
+        <Link href="/seller/pricing" className="mt-2 flex min-h-[44px] items-center gap-1 text-xs font-semibold text-info sm:min-h-0">
           Menu pricing <ChevronRight className="h-3.5 w-3.5" />
         </Link>
       </Card>

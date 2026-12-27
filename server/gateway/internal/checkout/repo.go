@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/contact"
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/faazio/server/gateway/internal/platform/storehours"
 	"github.com/faazio/server/gateway/internal/platform/taxmath"
@@ -76,6 +77,7 @@ type OrderLineItem struct {
 	// receipt for money/tax accuracy, but is shown as "This item was removed".
 	ItemRemoved bool             `json:"itemRemoved,omitempty"`
 	Addons      []OrderLineAddon `json:"addons,omitempty"`
+	IsOOS       bool             `json:"isOos,omitempty"`
 }
 
 // Order is a checkout.orders row with its line items, JSON shaped for OrderRow.
@@ -92,6 +94,10 @@ type Order struct {
 	VendorStoreIDs []string        `json:"vendorStoreIds"`
 	Pickup         json.RawMessage `json:"pickup,omitempty"`
 	Pickups        json.RawMessage `json:"pickups,omitempty"`
+	// Direct-call contacts. Only the seller order detail populates these (customer login phone and
+	// currently assigned rider phone); every other projection leaves them nil and omitted.
+	CustomerContact *contact.ContactView `json:"customerContact,omitempty"`
+	RiderContact    *contact.ContactView `json:"riderContact,omitempty"`
 	// DeliveryLatitude/Longitude are the customer's live drop fix captured at placement. Internal
 	// only (never serialized to the app): auto-dispatch at PACKED and admin assignment use them.
 	DeliveryLatitude  *float64 `json:"-"`
@@ -127,6 +133,8 @@ type Order struct {
 	// RefundedPaisa is set on a seller rejection response so the app can show the customer refund
 	// amount. It is never stored on checkout.orders (the payment ledger owns money state).
 	RefundedPaisa int64 `json:"refundedPaisa,omitempty"`
+	PharmacistName   string `json:"pharmacistName,omitempty"`
+	PharmacistRegNo  string `json:"pharmacistRegNo,omitempty"`
 	// RejectionReason is the seller's NEW → REJECTED reason (bounded to 500 bytes server-side).
 	RejectionReason string `json:"rejectionReason,omitempty"`
 	// PaymentStatus is the order-level UPI gate (0077): UPI orders are PENDING_PAYMENT at placement
@@ -144,6 +152,8 @@ type Order struct {
 	// TipPaisa is the customer's optional delivery tip (0225). It is separate from the invoice
 	// total: the payment ledger and rewards stay tip-free and the rider collects it at the door.
 	TipPaisa int64 `json:"tipPaisa,omitempty"`
+	// AcceptExpiresAt is the server-side accept deadline for a NEW seller order.
+	AcceptExpiresAt string `json:"acceptExpiresAt,omitempty"`
 	// CouponCode is the redeemed code and CouponDiscountPaisa the settled discount (0225). Both ride
 	// the order row so the usage cap and the per-user limit can be enforced inside the order's own
 	// transaction — a coupon is consumed only if the order it paid for actually lands.
@@ -266,6 +276,14 @@ type OrderTracking struct {
 	Status     string `json:"status"`
 	StatusDate string `json:"statusDate,omitempty"`
 	PlacedAt   string `json:"placedAt"`
+	// RiderName/RiderPhone are projected only while the order is out for delivery and a rider has
+	// accepted the job, so the customer can tap-to-call the assigned rider directly.
+	RiderName string `json:"riderName,omitempty"`
+	RiderPhone string `json:"riderPhone,omitempty"`
+	// Direct-call contact projections. ShopContact (shop phone, never the owner phone) is present
+	// from ACCEPTED through delivery; RiderContact only while OUT_FOR_DELIVERY with an accepted job.
+	ShopContact  *contact.ContactView `json:"shopContact,omitempty"`
+	RiderContact *contact.ContactView `json:"riderContact,omitempty"`
 }
 
 // Payment is one checkout.payments row, JSON shaped for PaymentRow (amount in rupees).
@@ -658,7 +676,7 @@ func (r *Repo) attachOrderItems(ctx context.Context, orders []Order) ([]Order, e
 	}
 	itemRows, err := r.pool.Query(ctx, `
 		select line_id, order_id, coalesce(product_id,''), name, coalesce(variant,''), qty, unit_price_paisa,
-		       coalesce(store_id,''), coalesce(image_url,''), item_removed
+		       coalesce(store_id,''), coalesce(image_url,''), item_removed, is_oos
 		  from checkout.order_items where order_id = any($1)`, orderIDs(orders))
 	if err != nil {
 		return nil, err
@@ -669,7 +687,7 @@ func (r *Repo) attachOrderItems(ctx context.Context, orders []Order) ([]Order, e
 			li      OrderLineItem
 			orderID string
 		)
-		if err := itemRows.Scan(&li.LineID, &orderID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID, &li.ImageURL, &li.ItemRemoved); err != nil {
+		if err := itemRows.Scan(&li.LineID, &orderID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID, &li.ImageURL, &li.ItemRemoved, &li.IsOOS); err != nil {
 			return nil, err
 		}
 		li.UnitPrice = li.UnitPrice / 100
@@ -1054,7 +1072,7 @@ func (r *Repo) deliveryForOrder(ctx context.Context, orderID string) (*AdminOrde
 func (r *Repo) lineItemsForOrder(ctx context.Context, orderID string) ([]OrderLineItem, error) {
 	rows, err := r.pool.Query(ctx, `
 		select line_id, coalesce(product_id,''), name, coalesce(variant,''), qty, unit_price_paisa,
-		       coalesce(store_id,''), coalesce(image_url,''), item_removed
+		       coalesce(store_id,''), coalesce(image_url,''), item_removed, is_oos
 		  from checkout.order_items where order_id = $1`, orderID)
 	if err != nil {
 		return nil, err
@@ -1063,7 +1081,7 @@ func (r *Repo) lineItemsForOrder(ctx context.Context, orderID string) ([]OrderLi
 	items := []OrderLineItem{}
 	for rows.Next() {
 		var li OrderLineItem
-		if err := rows.Scan(&li.LineID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID, &li.ImageURL, &li.ItemRemoved); err != nil {
+		if err := rows.Scan(&li.LineID, &li.ProductID, &li.Name, &li.Variant, &li.Qty, &li.UnitPrice, &li.StoreID, &li.ImageURL, &li.ItemRemoved, &li.IsOOS); err != nil {
 			return nil, err
 		}
 		li.UnitPrice = li.UnitPrice / 100
@@ -1385,6 +1403,13 @@ type ProductSnapshot struct {
 	// its own catalog.products row, so the ordered id is already the option; the label is what the
 	// seller's packing list and the rider's route need to tell two packs of the same product apart.
 	VariantLabel string
+	// DrugSchedule is catalog.products.drug_schedule (0265): OTC | H | H1 | X. H/H1/X require Rx.
+	DrugSchedule string
+	// HSNCode is catalog.products.hsn_code (0265); empty falls back to the unclassified HSN row.
+	HSNCode string
+	// StockMinQty/StockMaxQty are the nullable per-SKU order quantity bounds on inventory.stock.
+	StockMinQty int64
+	StockMaxQty int64
 }
 
 // ProductSnapshots reads catalog.products rows for the given ids.
@@ -1399,9 +1424,12 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 	rows, err := r.pool.Query(ctx, `
 		select p.id, p.name, p.app::text, p.category, p.price_paisa,
 		       coalesce(s.seller_id, ''), p.store_id, coalesce(p.taxonomy_category_id, ''),
-		       coalesce(nullif(btrim(p.variant_label), ''), p.unit, '')
+		       coalesce(nullif(btrim(p.variant_label), ''), p.unit, ''),
+		       coalesce(p.drug_schedule, 'OTC'), coalesce(p.hsn_code, ''),
+		       coalesce(st.min_qty, 0), coalesce(st.max_qty, 0)
 		  from catalog.products p
 		  left join directory.stores s on s.id = p.store_id
+		  left join inventory.stock st on st.product_id = p.id
 		 where p.id = any($1)`, ids)
 	if err != nil {
 		return nil, err
@@ -1410,7 +1438,8 @@ func (r *Repo) ProductSnapshots(ctx context.Context, ids []string) (map[string]P
 	for rows.Next() {
 		var s ProductSnapshot
 		if err := rows.Scan(&s.ID, &s.Name, &s.App, &s.Category, &s.PricePaisa, &s.SellerID,
-			&s.StoreID, &s.TaxonomyCategoryID, &s.VariantLabel); err != nil {
+			&s.StoreID, &s.TaxonomyCategoryID, &s.VariantLabel, &s.DrugSchedule, &s.HSNCode,
+			&s.StockMinQty, &s.StockMaxQty); err != nil {
 			return nil, err
 		}
 		s.VenueID = derefStr(s.StoreID)
@@ -2067,15 +2096,28 @@ func (r *Repo) InsertInvoice(ctx context.Context, inv taxmath.Invoice) error {
 		  (invoice_id, invoice_number, order_id, order_number, customer_id, seller_id, seller_name,
 		   seller_gstin, tax_rate_pct, taxable_value_paisa, product_tax_paisa, platform_fee_paisa,
 		   platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa, coupon_discount_paisa,
-		   total_paisa, seller_net_paisa, pdf_key)
-		values ($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,nullif($20,''))
-		on conflict (order_id) do nothing`,
+		   total_paisa, seller_net_paisa, pdf_key, split_id, seller_legal_name, seller_fssai,
+		   seller_drug_license, pharmacist_name, pharmacist_reg_no, hsn_breakdown)
+		values ($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,nullif($20,''),nullif($21,''),$22,$23,$24,$25,$26,$27::jsonb)
+		on conflict do nothing`,
 		inv.InvoiceID, inv.InvoiceNumber, inv.OrderID, inv.OrderNumber, inv.CustomerID,
 		inv.SellerID, inv.SellerName, inv.SellerGSTIN, inv.TaxRatePct, inv.TaxableValuePaisa,
 		inv.ProductTaxPaisa, inv.PlatformFeePaisa, inv.PlatformGSTPaisa, inv.DeliveryFeePaisa,
 		inv.TCSPaisa, inv.TDSPaisa, inv.CouponDiscountPaisa, inv.TotalPaisa, inv.SellerNetPaisa,
-		inv.PDFKey)
+		inv.PDFKey, inv.SplitID, inv.SellerLegalName, inv.SellerFSSAI, inv.SellerDrugLicense,
+		inv.PharmacistName, inv.PharmacistRegNo, hsnBreakdownJSON(inv.HSNBreakdown))
 	return err
+}
+
+func hsnBreakdownJSON(rows []taxmath.HSNSummary) string {
+	if rows == nil {
+		rows = []taxmath.HSNSummary{}
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
 }
 
 // InvoiceForUser returns the invoice for one of the caller's own orders.
@@ -2083,18 +2125,10 @@ func (r *Repo) InvoiceForUser(ctx context.Context, orderID, userID string) (taxm
 	if r.pool == nil {
 		return taxmath.Invoice{}, false, fmt.Errorf("checkout: database not configured")
 	}
-	var inv taxmath.Invoice
-	err := r.pool.QueryRow(ctx, `
-		select invoice_id, invoice_number, order_id, order_number, customer_id, coalesce(seller_id,''),
-		       seller_name, seller_gstin, tax_rate_pct, taxable_value_paisa, product_tax_paisa,
-		       platform_fee_paisa, platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa,
-		       coupon_discount_paisa, total_paisa, seller_net_paisa, coalesce(pdf_key,'')
-		  from tax.tax_invoices where order_id = $1 and customer_id = $2`, orderID, userID).
-		Scan(&inv.InvoiceID, &inv.InvoiceNumber, &inv.OrderID, &inv.OrderNumber, &inv.CustomerID, &inv.SellerID,
-			&inv.SellerName, &inv.SellerGSTIN, &inv.TaxRatePct, &inv.TaxableValuePaisa,
-			&inv.ProductTaxPaisa, &inv.PlatformFeePaisa, &inv.PlatformGSTPaisa,
-			&inv.DeliveryFeePaisa, &inv.TCSPaisa, &inv.TDSPaisa, &inv.CouponDiscountPaisa,
-			&inv.TotalPaisa, &inv.SellerNetPaisa, &inv.PDFKey)
+	inv, err := scanInvoice(r.pool.QueryRow(ctx, `
+		select `+invoiceSelectCols+`
+		  from tax.tax_invoices where order_id = $1 and customer_id = $2
+		 order by split_id nulls first, invoice_id limit 1`, orderID, userID))
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return taxmath.Invoice{}, false, nil
@@ -2149,19 +2183,21 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 		   platform_fee_paisa, platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa, total_charged_paisa,
 		   delivery_zone_id, delivery_distance_km, delivery_surge_paisa, delivery_surge_reason, delivery_billing_basis,
 		   payment_status, estimated_prep_mins, tip_paisa, payment_mode, coupon_code,
-		   quoted_distance_km, route_provider, quote_hash)
+		   quoted_distance_km, route_provider, quote_hash, pharmacist_name, pharmacist_reg_no)
 		values ($1,$2,$3,$4, now(), $5::order_status, $6::fulfillment_mode, $7, $8, $9::jsonb, $10::jsonb, $11, $12,
 		        nullif($13,''), $14, $15, $16, $17, $18, $19, $20, $21,
 		        nullif($22,''), $23, $24, $25, $26::jsonb, coalesce(nullif($27,''),'PAID'), $28, $29,
 		        coalesce(nullif($30,''),'UPI'), coalesce(nullif($31,''),''),
-		        coalesce(($32::float8)::numeric,0), coalesce(nullif($33,''),'h3_fallback'), coalesce(nullif($34,''),''))`,
+		        coalesce(($32::float8)::numeric,0), coalesce(nullif($33,''),'h3_fallback'), coalesce(nullif($34,''),''),
+		        $35, $36)`,
 		o.ID, o.OrderNumber, o.UserID, nullIfEmpty(o.AddressID), o.Status, fulfillment, totalPaisa(lines), o.VendorStoreIDs,
 		nullIfEmptyJSON(o.Pickup), nullIfEmptyJSON(o.Pickups), o.DeliveryLatitude, o.DeliveryLongitude,
 		o.InvoiceID, o.TaxableValuePaisa, o.ProductTaxPaisa, o.PlatformFeePaisa, o.PlatformGSTPaisa,
 		o.DeliveryFeePaisa, o.TCSPaisa, o.TDSPaisa, o.TotalChargedPaisa,
 		o.DeliveryZoneID, o.DeliveryDistanceKm, o.DeliverySurgePaisa, o.DeliverySurgeReason,
 		nullIfEmptyJSON(o.DeliveryBillingBasis), o.PaymentStatus, o.EstimatedPrepMins, o.TipPaisa, o.PaymentMode,
-		o.CouponCode, o.QuotedDistanceKm, o.RouteProvider, o.QuoteHash); err != nil {
+		o.CouponCode, o.QuotedDistanceKm, o.RouteProvider, o.QuoteHash,
+		o.PharmacistName, o.PharmacistRegNo); err != nil {
 		return err
 	}
 	// Coupon usage cap + per-user limit (0225). The conditional UPDATE is the atomic guard: exactly
@@ -2241,19 +2277,26 @@ func (r *Repo) InsertOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []Or
 		invoiceSplitID = splits[0].SplitID
 	}
 	for _, inv := range invoices {
+		splitArg := inv.SplitID
+		if splitArg == "" {
+			splitArg = invoiceSplitID
+		}
 		if _, err := tx.Exec(ctx, `
 			insert into tax.tax_invoices
 			  (invoice_id, invoice_number, order_id, order_number, customer_id, seller_id, seller_name,
 			   seller_gstin, tax_rate_pct, taxable_value_paisa, product_tax_paisa, platform_fee_paisa,
 			   platform_gst_paisa, delivery_fee_paisa, tcs_paisa, tds_paisa, coupon_discount_paisa,
-			   total_paisa, seller_net_paisa, pdf_key, split_id)
-			values ($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,nullif($20,''),nullif($21,''))
-			on conflict (order_id) do nothing`,
+			   total_paisa, seller_net_paisa, pdf_key, split_id, seller_legal_name, seller_fssai,
+			   seller_drug_license, pharmacist_name, pharmacist_reg_no, hsn_breakdown)
+			values ($1,$2,$3,$4,$5,nullif($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,nullif($20,''),nullif($21,''),$22,$23,$24,$25,$26,$27::jsonb)
+			on conflict do nothing`,
 			inv.InvoiceID, inv.InvoiceNumber, inv.OrderID, inv.OrderNumber, inv.CustomerID,
 			inv.SellerID, inv.SellerName, inv.SellerGSTIN, inv.TaxRatePct, inv.TaxableValuePaisa,
 			inv.ProductTaxPaisa, inv.PlatformFeePaisa, inv.PlatformGSTPaisa, inv.DeliveryFeePaisa,
 			inv.TCSPaisa, inv.TDSPaisa, inv.CouponDiscountPaisa, inv.TotalPaisa, inv.SellerNetPaisa,
-			inv.PDFKey, invoiceSplitID); err != nil {
+			inv.PDFKey, splitArg,
+			inv.SellerLegalName, inv.SellerFSSAI, inv.SellerDrugLicense,
+			inv.PharmacistName, inv.PharmacistRegNo, hsnBreakdownJSON(inv.HSNBreakdown)); err != nil {
 			return err
 		}
 	}
@@ -2389,34 +2432,39 @@ func (r *Repo) OrderByRxForUser(ctx context.Context, rxID, userID string) (Order
 // ledger afterwards. The partial unique index on rx_id makes it idempotent: a concurrent duplicate
 // insert fails and the caller re-reads the winner.
 func (r *Repo) InsertRxOrder(ctx context.Context, o Order, lines []OrderLineItem) error {
-	if r.pool == nil {
-		return fmt.Errorf("checkout: database not configured")
-	}
 	return r.WithTx(ctx, func(tx pgx.Tx) error {
-		var fulfillment any
-		if o.Fulfillment == "PICKUP" || o.Fulfillment == "DELIVERY" {
-			fulfillment = o.Fulfillment
-		}
+		return r.insertRxOrderTx(ctx, tx, o, lines)
+	})
+}
+
+// insertRxOrderTx writes the Rx order + its lines inside the caller's transaction so stock
+// reservations commit atomically with the order.
+func (r *Repo) insertRxOrderTx(ctx context.Context, tx pgx.Tx, o Order, lines []OrderLineItem) error {
+	var fulfillment any
+	if o.Fulfillment == "PICKUP" || o.Fulfillment == "DELIVERY" {
+		fulfillment = o.Fulfillment
+	}
+	if _, err := tx.Exec(ctx, `
+		insert into checkout.orders
+		  (order_id, order_number, user_id, address_id, placed_at, status, fulfillment, total_paisa,
+		   vendor_store_ids, total_charged_paisa, payment_status, rx_id,
+		   pharmacist_name, pharmacist_reg_no)
+		values ($1,$2,$3,$4, now(), $5::order_status, $6::fulfillment_mode, $7, $8, $9,
+		        coalesce(nullif($10,''),'PENDING_PAYMENT'), $11, coalesce($12,''), coalesce($13,''))`,
+		o.ID, o.OrderNumber, o.UserID, nullIfEmpty(o.AddressID), o.Status, fulfillment,
+		totalPaisa(lines), o.VendorStoreIDs, o.TotalChargedPaisa, o.PaymentStatus, o.RxID,
+		o.PharmacistName, o.PharmacistRegNo); err != nil {
+		return err
+	}
+	for _, li := range lines {
 		if _, err := tx.Exec(ctx, `
-			insert into checkout.orders
-			  (order_id, order_number, user_id, address_id, placed_at, status, fulfillment, total_paisa,
-			   vendor_store_ids, total_charged_paisa, payment_status, rx_id)
-			values ($1,$2,$3,$4, now(), $5::order_status, $6::fulfillment_mode, $7, $8, $9,
-			        coalesce(nullif($10,''),'PENDING_PAYMENT'), $11)`,
-			o.ID, o.OrderNumber, o.UserID, nullIfEmpty(o.AddressID), o.Status, fulfillment,
-			totalPaisa(lines), o.VendorStoreIDs, o.TotalChargedPaisa, o.PaymentStatus, o.RxID); err != nil {
+			insert into checkout.order_items (line_id, order_id, product_id, name, variant, qty, unit_price_paisa, store_id)
+			values ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),null))`,
+			li.LineID, o.ID, nullIfEmpty(li.ProductID), li.Name, nullIfEmpty(li.Variant), li.Qty, li.UnitPrice*100, li.StoreID); err != nil {
 			return err
 		}
-		for _, li := range lines {
-			if _, err := tx.Exec(ctx, `
-				insert into checkout.order_items (line_id, order_id, product_id, name, variant, qty, unit_price_paisa, store_id)
-				values ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),null))`,
-				li.LineID, o.ID, nullIfEmpty(li.ProductID), li.Name, nullIfEmpty(li.Variant), li.Qty, li.UnitPrice*100, li.StoreID); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func nullIfEmpty(v string) any {
@@ -3601,6 +3649,12 @@ func (r *Repo) ResolveOrderAlert(ctx context.Context, orderID, kind string) erro
 
 // OrderTrackingForUser returns the lightweight status projection for one of the caller's own orders
 // (never cross-user). Used by the app's order-tracking poll so it does not refetch full orders.
+// trackingRiderVisible allows the assigned rider's phone to be projected only while the order is
+// out for delivery; before dispatch and after delivery/cancel the customer gets nothing.
+func trackingRiderVisible(rawStatus string) bool {
+	return rawStatus == "OUT_FOR_DELIVERY"
+}
+
 func (r *Repo) OrderTrackingForUser(ctx context.Context, orderID, userID string) (OrderTracking, bool, error) {
 	if r.pool == nil {
 		return OrderTracking{}, false, fmt.Errorf("checkout: database not configured")
@@ -3624,8 +3678,90 @@ func (r *Repo) OrderTrackingForUser(ctx context.Context, orderID, userID string)
 	if statusDate != nil {
 		t.StatusDate = statusDate.UTC().Format(time.RFC3339)
 	}
-	t.Status = mobileStatus(t.Status)
+	rawStatus := t.Status
+	t.Status = mobileStatus(rawStatus)
+	if contact.CanExposeDirectPhone(contact.RoleCustomer, contact.RoleSeller, rawStatus, false) {
+		var shopPhone string
+		err := r.pool.QueryRow(ctx, `
+			select coalesce(st.phone,'')
+			  from checkout.orders o
+			  left join directory.stores st on st.id = o.vendor_store_ids[1]
+			 where o.order_id = $1`, orderID).Scan(&shopPhone)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return OrderTracking{}, false, err
+		}
+		// Shop phone only: an empty directory.stores.phone stays honestly unavailable and never
+		// falls back to the seller owner's personal phone.
+		cv := contact.Contact("Shop", shopPhone)
+		if !cv.Available {
+			cv = contact.Unavailable("Shop", "SHOP_PHONE_UNAVAILABLE")
+		}
+		t.ShopContact = &cv
+	}
+	if trackingRiderVisible(rawStatus) {
+		var riderPhone string
+		err := r.pool.QueryRow(ctx, `
+			select coalesce(rb.full_name,''), coalesce(rb.phone,'')
+			  from delivery.delivery_orders d
+			  left join delivery.delivery_boys rb on rb.rider_id = d.rider_id
+			 where d.customer_order_id = $1 and d.status = 'ACCEPTED'
+			 order by d.created_at desc
+			 limit 1`, orderID).Scan(&t.RiderName, &riderPhone)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return OrderTracking{}, false, err
+		}
+		cv := contact.Contact("Delivery Partner", riderPhone)
+		if !cv.Available {
+			cv = contact.Unavailable("Delivery Partner", "PHONE_UNAVAILABLE")
+		}
+		if cv.Available {
+			t.RiderPhone = cv.PhoneE164
+		}
+		t.RiderContact = &cv
+	}
 	return t, true, nil
+}
+
+// SellerOrderContacts attaches the seller's direct-call projections to an order: the customer's
+// login phone while the shop order is accepted through delivery, and the currently assigned
+// (delivery job ACCEPTED or active RTO) rider's phone. Missing/garbage phone columns stay honestly unavailable;
+// there is no fallback to any alternate number. Call only from seller-scoped handlers.
+func (r *Repo) SellerOrderContacts(ctx context.Context, order Order) (Order, error) {
+	if r.pool == nil {
+		return order, fmt.Errorf("checkout: database not configured")
+	}
+	rawStatus := order.Status
+	if contact.CanExposeDirectPhone(contact.RoleSeller, contact.RoleCustomer, rawStatus, false) {
+		var phone string
+		err := r.pool.QueryRow(ctx, `select coalesce(phone,'') from checkout.users where user_id = $1`, order.UserID).Scan(&phone)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return order, err
+		}
+		cv := contact.Contact("Customer", phone)
+		if !cv.Available {
+			cv = contact.Unavailable("Customer", "PHONE_UNAVAILABLE")
+		}
+		order.CustomerContact = &cv
+	}
+	var riderPhone, jobStatus string
+	err := r.pool.QueryRow(ctx, `
+		select coalesce(rb.phone,''), d.status::text
+		  from delivery.delivery_orders d
+		  left join delivery.delivery_boys rb on rb.rider_id = d.rider_id
+		 where d.customer_order_id = $1 and d.status in ('ACCEPTED', 'RTO')
+		 order by d.created_at desc
+		 limit 1`, order.ID).Scan(&riderPhone, &jobStatus)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return order, err
+	}
+	if err == nil && contact.CanExposeDirectPhone(contact.RoleSeller, contact.RoleRider, jobStatus, true) {
+		cv := contact.Contact("Delivery Partner", riderPhone)
+		if !cv.Available {
+			cv = contact.Unavailable("Delivery Partner", "PHONE_UNAVAILABLE")
+		}
+		order.RiderContact = &cv
+	}
+	return order, nil
 }
 
 func shortAddrID() string {

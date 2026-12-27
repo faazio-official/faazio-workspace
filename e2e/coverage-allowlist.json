@@ -1,0 +1,12 @@
+{
+  "description": "Explicit allowlist for environment/hardware/provider blockers only. Missing seeded data is not allowed here and must fail.",
+  "entries": [
+    { "file": "server/gateway/internal/notifications/apnsSender_live_test.go", "includes": "APNS_KEY_ID", "category": "EXTERNAL_PROVIDER", "reason": "Live Apple Push key parse requires APNS_KEY_ID / APNS_TEAM_ID / APNS_PRIVATE_KEY_PEM" },
+    { "file": "server/gateway/internal/notifications/fcmSender_live_test.go", "includes": "FCM_PROJECT_ID", "category": "EXTERNAL_PROVIDER", "reason": "Live FCM key parse requires FCM_PROJECT_ID / FCM_SERVICE_ACCOUNT_JSON" },
+    { "file": "server/gateway/internal/platform/cache/cache_test.go", "includes": "TEST_VALKEY_URL", "category": "GATED_OFF", "reason": "Valkey integration test requires TEST_VALKEY_URL / VALKEY_URL" },
+    { "file": "server/gateway/internal/platform/cache/cache_test.go", "includes": "connect valkey", "category": "GATED_OFF", "reason": "Local ValKey is not reachable from the unit-test runner" },
+    { "file": "server/gateway/internal/platform/r2/live_put_test.go", "includes": "RUN_LIVE_R2", "category": "EXTERNAL_PROVIDER", "reason": "Live R2 bucket probe is gated by RUN_LIVE_R2=1" },
+    { "file": "server/gateway/internal/platform/testenv/testenv.go", "includes": "t.Skip", "category": "GATED_OFF", "reason": "Integration DB helper skips only when TEST_DATABASE_URL/DATABASE_URL is unset or unreachable" },
+    { "file": "server/gateway/internal/directory/handler_test.go", "includes": "database unconfigured", "category": "GATED_OFF", "reason": "DB-backed test requires a configured local test database" }
+  ]
+}

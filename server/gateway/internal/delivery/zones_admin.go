@@ -1302,8 +1302,7 @@ func (r *Repo) DistrictPricingExists(ctx context.Context, districtCode string) b
 	}
 	var ok bool
 	_ = r.pool.QueryRow(ctx, `
-		select exists (select 1 from delivery.payout_settings where district_code = $1)`,
-		districtCode).Scan(&ok)
+		select exists (select 1 from tax.delivery_fee_settings where id = 1)`).Scan(&ok)
 	return ok
 }
 

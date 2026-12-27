@@ -27,20 +27,22 @@ type rowQuerier interface {
 
 // CodSummary is the rider's live COD cash position against the effective cap.
 type CodSummary struct {
-	RiderID                string `json:"riderId"`
-	HeldPaisa              int64  `json:"heldPaisa"`
-	PendingPaisa           int64  `json:"pendingPaisa"`
-	LimitPaisa             int64  `json:"limitPaisa"`
-	ZoneOverridePaisa      *int64 `json:"zoneOverridePaisa,omitempty"`
-	PendingDepositsPaisa   int64  `json:"pendingDepositsPaisa"`
-	ApprovedDepositsPaisa  int64  `json:"approvedDepositsPaisa"`
-	ZoneID                 string `json:"zoneId,omitempty"`
-	ZoneCode               string `json:"zoneCode,omitempty"`
-	CashHeadID             string `json:"cashHeadId,omitempty"`
-	CashHeadName           string `json:"cashHeadName,omitempty"`
-	CashHeadPhone          string `json:"cashHeadPhone,omitempty"`
-	CashHeadUPI            string `json:"cashHeadUpi,omitempty"`
-	DistrictCode           string `json:"districtCode,omitempty"`
+	RiderID               string `json:"riderId"`
+	HeldPaisa             int64  `json:"heldPaisa"`
+	CodCashCollectedPaisa int64  `json:"codCashCollectedPaisa"`
+	CodUpiCollectedPaisa  int64  `json:"codUpiCollectedPaisa"`
+	PendingPaisa          int64  `json:"pendingPaisa"`
+	LimitPaisa            int64  `json:"limitPaisa"`
+	ZoneOverridePaisa     *int64 `json:"zoneOverridePaisa,omitempty"`
+	PendingDepositsPaisa  int64  `json:"pendingDepositsPaisa"`
+	ApprovedDepositsPaisa int64  `json:"approvedDepositsPaisa"`
+	ZoneID                string `json:"zoneId,omitempty"`
+	ZoneCode              string `json:"zoneCode,omitempty"`
+	CashHeadID            string `json:"cashHeadId,omitempty"`
+	CashHeadName          string `json:"cashHeadName,omitempty"`
+	CashHeadPhone         string `json:"cashHeadPhone,omitempty"`
+	CashHeadUPI           string `json:"cashHeadUpi,omitempty"`
+	DistrictCode          string `json:"districtCode,omitempty"`
 }
 
 // codCapAllows reports whether adding addPaisa of COD cash keeps the rider within limitPaisa.
@@ -74,14 +76,29 @@ func computePayoutBatch(gross, bonus, held int64) (deducted, net, carry int64) {
 	return deducted, net, carry
 }
 
-func (r *Repo) riderHeldCOD(ctx context.Context, q rowQuerier, riderID string) (int64, error) {
-	var held int64
-	err := q.QueryRow(ctx, `
-		with cash as (
-			select d.customer_order_id, sum(d.collected_amount_paisa)::bigint as collected
+// riderHeldCODBreakdown returns the rider's outstanding floating obligation split into physical
+// cash and own-UPI-QR collections (net of COD reversals, approved deposits by mode, and COD already
+// netted by a PAID payout batch). The total is always exactly cash+upi with no double counting:
+// reversals, deposits and netted deductions consume one bucket first and overflow to the other.
+func (r *Repo) riderHeldCODBreakdown(ctx context.Context, q rowQuerier, riderID string) (cash, upi, total int64, err error) {
+	err = q.QueryRow(ctx, `
+		with rows as (
+			select d.customer_order_id,
+			       case when not d.payment_received then 0
+			            when coalesce(d.cod_cash_collected_paisa + d.cod_upi_collected_paisa, 0) > 0
+			              then d.cod_cash_collected_paisa
+			            when d.collected_mode = 'CASH' then greatest(0, d.collected_amount_paisa)
+			            else 0 end::bigint as cash,
+			       case when not d.payment_received then 0
+			            when coalesce(d.cod_cash_collected_paisa + d.cod_upi_collected_paisa, 0) > 0
+			              then d.cod_upi_collected_paisa
+			            when d.collected_mode = 'UPI_QR' then greatest(0, d.collected_amount_paisa)
+			            else 0 end::bigint as upi
 			  from delivery.delivery_orders d
-			 where d.rider_id=$1 and d.payment_received and d.collected_mode='CASH'
-			 group by d.customer_order_id
+			 where d.rider_id=$1
+		), ord as (
+			select customer_order_id, sum(cash)::bigint as cash, sum(upi)::bigint as upi
+			  from rows group by customer_order_id
 		), rev as (
 			select d.customer_order_id, sum(abs(a.amount_paisa))::bigint as reversed
 			  from delivery.delivery_orders d
@@ -90,27 +107,41 @@ func (r *Repo) riderHeldCOD(ctx context.Context, q rowQuerier, riderID string) (
 			 where d.rider_id=$1
 			 group by d.customer_order_id
 		), gross as (
-			select coalesce(sum(greatest(0, c.collected - coalesce(r.reversed, 0))), 0)::bigint as v
-			  from cash c left join rev r on r.customer_order_id = c.customer_order_id
+			select coalesce(sum(greatest(0, o.cash - coalesce(r.reversed, 0))), 0)::bigint as cash,
+			       coalesce(sum(greatest(0, o.upi - greatest(0, coalesce(r.reversed, 0) - o.cash))), 0)::bigint as upi
+			  from ord o left join rev r on r.customer_order_id = o.customer_order_id
 		), deposits as (
-			select coalesce(sum(amount_paisa), 0)::bigint as v
+			select coalesce(sum(amount_paisa) filter (where method = 'CASH_HEAD'), 0)::bigint as cash_head,
+			       coalesce(sum(amount_paisa) filter (where method = 'UPI'), 0)::bigint as upi
 			  from delivery.cod_deposits where rider_id=$1 and status='APPROVED'
+		), after_deposits as (
+			select greatest(0, g.cash - d.cash_head - greatest(0, d.upi - g.upi))::bigint as cash,
+			       greatest(0, g.upi - d.upi - greatest(0, d.cash_head - g.cash))::bigint as upi
+			  from gross g, deposits d
 		), netted as (
 			select coalesce(sum(held_cod_deducted_paisa), 0)::bigint as v
 			  from delivery.payout_batches where rider_id=$1 and status='PAID'
 		)
-		select greatest(0, g.v - d.v - n.v) from gross g, deposits d, netted n`, riderID).Scan(&held)
-	return held, err
+		select greatest(0, a.upi - n.v)::bigint as upi,
+		       greatest(0, a.cash - greatest(0, n.v - a.upi))::bigint as cash,
+		       greatest(0, a.cash + a.upi - n.v)::bigint as total
+		  from after_deposits a, netted n`, riderID).Scan(&upi, &cash, &total)
+	return cash, upi, total, err
+}
+
+func (r *Repo) riderHeldCOD(ctx context.Context, q rowQuerier, riderID string) (int64, error) {
+	_, _, total, err := r.riderHeldCODBreakdown(ctx, q, riderID)
+	return total, err
 }
 
 func (r *Repo) riderPendingCOD(ctx context.Context, q rowQuerier, riderID string) (int64, error) {
 	var pending int64
 	err := q.QueryRow(ctx, `
-		select coalesce(sum(coalesce(c.total_paisa, 0)), 0)::bigint
+		select coalesce(sum(coalesce(c.total_charged_paisa, c.total_paisa, 0)), 0)::bigint
 		  from delivery.delivery_orders d
 		  join checkout.orders c on c.order_id = d.customer_order_id
 		 where d.rider_id=$1 and d.status='ACCEPTED' and not d.payment_received
-		   and coalesce(c.payment_mode::text, '') = 'COD_CASH'`, riderID).Scan(&pending)
+		   and coalesce(c.payment_mode::text, '') in ('COD_CASH', 'COD_UPI')`, riderID).Scan(&pending)
 	return pending, err
 }
 
@@ -119,7 +150,7 @@ func (r *Repo) riderCodLimit(ctx context.Context, q rowQuerier, riderID string) 
 	err = q.QueryRow(ctx, `
 		select coalesce(
 		         (select max_cod_cash_paisa from delivery.payout_settings where id=1),
-		         $2)`, riderID, defaultCodCap).Scan(&global)
+		         $1::bigint)`, defaultCodCap).Scan(&global)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -162,7 +193,7 @@ func (r *Repo) CodSummary(ctx context.Context, riderID string) (CodSummary, erro
 	}
 	out := CodSummary{RiderID: riderID}
 	var err error
-	if out.HeldPaisa, err = r.riderHeldCOD(ctx, r.pool, riderID); err != nil {
+	if out.CodCashCollectedPaisa, out.CodUpiCollectedPaisa, out.HeldPaisa, err = r.riderHeldCODBreakdown(ctx, r.pool, riderID); err != nil {
 		return CodSummary{}, err
 	}
 	if out.PendingPaisa, err = r.riderPendingCOD(ctx, r.pool, riderID); err != nil {
@@ -193,7 +224,8 @@ func (r *Repo) CodSummary(ctx context.Context, riderID string) (CodSummary, erro
 	return out, nil
 }
 
-// CheckoutOrderCOD reports whether a customer order is physical-cash COD and its total.
+// CheckoutOrderCOD reports whether a customer order collects COD on delivery (physical cash or the
+// rider's own UPI QR — both are rider floating liability) and its total.
 func (r *Repo) CheckoutOrderCOD(ctx context.Context, customerOrderID string) (isCodCash bool, amountPaisa int64, err error) {
 	if err := r.ready(); err != nil {
 		return false, 0, err
@@ -203,7 +235,7 @@ func (r *Repo) CheckoutOrderCOD(ctx context.Context, customerOrderID string) (is
 	}
 	var mode string
 	err = r.pool.QueryRow(ctx, `
-		select coalesce(payment_mode::text, ''), coalesce(total_paisa, 0)
+		select coalesce(payment_mode::text, ''), coalesce(total_charged_paisa, total_paisa, 0)
 		  from checkout.orders where order_id = $1`, customerOrderID).Scan(&mode, &amountPaisa)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, 0, nil
@@ -211,14 +243,14 @@ func (r *Repo) CheckoutOrderCOD(ctx context.Context, customerOrderID string) (is
 	if err != nil {
 		return false, 0, err
 	}
-	return mode == "COD_CASH", amountPaisa, nil
+	return mode == "COD_CASH" || mode == "COD_UPI", amountPaisa, nil
 }
 
 func (r *Repo) codOrderCashTx(ctx context.Context, tx pgx.Tx, deliveryOrderID string) (bool, int64, error) {
 	var mode string
 	var amount int64
 	err := tx.QueryRow(ctx, `
-		select coalesce(c.payment_mode::text, ''), coalesce(c.total_paisa, 0)
+		select coalesce(c.payment_mode::text, ''), coalesce(c.total_charged_paisa, c.total_paisa, 0)
 		  from delivery.delivery_orders d
 		  join checkout.orders c on c.order_id = d.customer_order_id
 		 where d.order_id = $1`, deliveryOrderID).Scan(&mode, &amount)
@@ -228,7 +260,7 @@ func (r *Repo) codOrderCashTx(ctx context.Context, tx pgx.Tx, deliveryOrderID st
 	if err != nil {
 		return false, 0, err
 	}
-	return mode == "COD_CASH", amount, nil
+	return mode == "COD_CASH" || mode == "COD_UPI", amount, nil
 }
 
 // ResolveCodCapNotification advances the rider's warning level after held cash rises and returns
@@ -314,12 +346,12 @@ type CodDeposit struct {
 }
 
 type SubmitCodDepositInput struct {
-	RiderID   string
-	Amount    int64
-	Method    string
-	UTRRef    string
-	ProofKey  string
-	CashHead  string
+	RiderID  string
+	Amount   int64
+	Method   string
+	UTRRef   string
+	ProofKey string
+	CashHead string
 }
 
 // SubmitCodDeposit records a rider's COD cash handover claim (UPI to the hub or cash to the zone
@@ -555,26 +587,26 @@ func (r *Repo) ReviewCodDeposit(ctx context.Context, depositID string, approve b
 // ---------------------------------------------------------------- payout batches
 
 type PayoutBatch struct {
-	BatchID                string `json:"batchId"`
-	RiderID                string `json:"riderId"`
-	RiderName              string `json:"riderName,omitempty"`
-	RiderPhone             string `json:"riderPhone,omitempty"`
-	DistrictCode           string `json:"districtCode,omitempty"`
-	PeriodStart            string `json:"periodStart"`
-	PeriodEnd              string `json:"periodEnd"`
-	Status                 string `json:"status"`
-	GrossEarningsPaisa     int64  `json:"grossEarningsPaisa"`
-	BonusPaisa             int64  `json:"bonusPaisa"`
-	HeldCodDeductedPaisa   int64  `json:"heldCodDeductedPaisa"`
-	NetPayablePaisa        int64  `json:"netPayablePaisa"`
-	CarryForwardDebtPaisa  int64  `json:"carryForwardDebtPaisa"`
-	UTRRef                 string `json:"utrRef,omitempty"`
-	PaidBy                 string `json:"paidBy,omitempty"`
-	PaidAt                 string `json:"paidAt,omitempty"`
-	Note                   string `json:"note,omitempty"`
-	CreatedBy              string `json:"createdBy,omitempty"`
-	CreatedAt              string `json:"createdAt,omitempty"`
-	UpdatedAt              string `json:"updatedAt,omitempty"`
+	BatchID               string `json:"batchId"`
+	RiderID               string `json:"riderId"`
+	RiderName             string `json:"riderName,omitempty"`
+	RiderPhone            string `json:"riderPhone,omitempty"`
+	DistrictCode          string `json:"districtCode,omitempty"`
+	PeriodStart           string `json:"periodStart"`
+	PeriodEnd             string `json:"periodEnd"`
+	Status                string `json:"status"`
+	GrossEarningsPaisa    int64  `json:"grossEarningsPaisa"`
+	BonusPaisa            int64  `json:"bonusPaisa"`
+	HeldCodDeductedPaisa  int64  `json:"heldCodDeductedPaisa"`
+	NetPayablePaisa       int64  `json:"netPayablePaisa"`
+	CarryForwardDebtPaisa int64  `json:"carryForwardDebtPaisa"`
+	UTRRef                string `json:"utrRef,omitempty"`
+	PaidBy                string `json:"paidBy,omitempty"`
+	PaidAt                string `json:"paidAt,omitempty"`
+	Note                  string `json:"note,omitempty"`
+	CreatedBy             string `json:"createdBy,omitempty"`
+	CreatedAt             string `json:"createdAt,omitempty"`
+	UpdatedAt             string `json:"updatedAt,omitempty"`
 }
 
 const payoutBatchColumns = `pb.batch_id, pb.rider_id, coalesce(b.full_name, ''), coalesce(b.phone, ''),

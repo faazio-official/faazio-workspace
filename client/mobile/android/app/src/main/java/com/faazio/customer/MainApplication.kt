@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.net.Uri
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
+import com.facebook.react.ReactPackage
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost
@@ -27,6 +28,14 @@ class MainApplication : Application(), ReactApplication {
           // background-tracking/call modules as the live rider build.
           if (BuildConfig.FLAVOR == "delivery" || BuildConfig.FLAVOR == "deliveryPreview") {
             add(DeliveryTrackingPackage())
+          }
+          if (BuildConfig.FLAVOR == "seller") {
+            // Seller-only source set: load reflectively so other flavors compile without it.
+            runCatching {
+              Class.forName("com.faazio.customer.SellerAlertPackage")
+                .getDeclaredConstructor()
+                .newInstance() as ReactPackage
+            }.getOrNull()?.let { add(it) }
           }
         },
       // Debug shells load JS from Metro; release shells use the embedded bundle. Each partner

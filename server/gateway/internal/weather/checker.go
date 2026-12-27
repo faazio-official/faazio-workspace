@@ -83,6 +83,23 @@ func (c *Checker) IsRaining(ctx context.Context, cellID string) (bool, error) {
 	if c == nil || cellID == "" {
 		return false, nil
 	}
+	// Durable DB overrides are the authority. They survive cache restarts and may live longer
+	// than the legacy 30-minute cache window; the cache TTL is aligned to the real expiry.
+	if store, ok := c.usage.(OverrideStore); ok {
+		if o, found, err := store.ActiveOverride(ctx, cellID, c.now()); err == nil && found {
+			verdict := o.Mode != "OFF"
+			ttl := cache.TTLWeatherOverride
+			if o.ExpiresAt != "" {
+				if t, err := time.Parse(time.RFC3339, o.ExpiresAt); err == nil {
+					if remaining := time.Until(t); remaining > 0 {
+						ttl = remaining
+					}
+				}
+			}
+			c.cache.SetJSON(ctx, cache.WeatherOverride(cellID), verdict, ttl)
+			return verdict, nil
+		}
+	}
 	var override bool
 	if c.cache.GetJSON(ctx, cache.WeatherOverride(cellID), &override) {
 		return override, nil
@@ -151,14 +168,52 @@ func (c *Checker) SetOverride(ctx context.Context, cellID string, raining bool) 
 	c.cache.SetJSON(ctx, cache.WeatherOverride(cellID), raining, cache.TTLWeatherOverride)
 }
 
+// SaveLegacyOverride persists a legacy boolean override as a 30-minute MANUAL_OVERRIDE row and
+// updates the cache, keeping PUT /admin/weather/override backward-compatible.
+func (c *Checker) SaveLegacyOverride(ctx context.Context, cellID string, raining bool, actorID string) {
+	if c == nil || cellID == "" {
+		return
+	}
+	if store, ok := c.usage.(OverrideStore); ok {
+		mode := "OFF"
+		fee := int64(0)
+		if raining {
+			mode = "MANUAL_OVERRIDE"
+		}
+		_, _ = store.CreateOverride(ctx, Override{
+			DistrictCode: cellID, H3Cell: cellID, Mode: mode,
+			RainFeePaisa: fee, RiderShareBps: 0,
+			ExpiresAt: c.now().Add(cache.TTLWeatherOverride).UTC().Format(time.RFC3339),
+			Reason:    "legacy boolean weather override", ActorID: actorID,
+		})
+	}
+	c.SetOverride(ctx, cellID, raining)
+}
+
+// ClearOverrideCache removes the cached legacy verdict after a DB revert.
+func (c *Checker) ClearOverrideCache(ctx context.Context, cellIDs ...string) {
+	if c == nil {
+		return
+	}
+	for _, id := range cellIDs {
+		if id != "" {
+			c.cache.SetJSON(ctx, cache.WeatherOverride(id), false, time.Millisecond)
+		}
+	}
+}
+
 // Usage is the super-admin budget dashboard projection.
 type Usage struct {
-	FY        string     `json:"fy"`
-	Limit     int64      `json:"limit"`
-	Used      int64      `json:"used"`
-	Remaining int64      `json:"remaining"`
-	Warning   bool       `json:"warning"`
-	Daily     []UsageRow `json:"daily"`
+	FY                string     `json:"fy"`
+	Limit             int64      `json:"limit"`
+	Used              int64      `json:"used"`
+	Remaining         int64      `json:"remaining"`
+	Warning           bool       `json:"warning"`
+	Daily             []UsageRow `json:"daily"`
+	LastFetchedAt     string     `json:"lastFetchedAt,omitempty"`
+	StalenessSeconds  int64      `json:"stalenessSeconds"`
+	StationCoverage   string     `json:"stationCoverage"`
+	OrdersImpacted24h int64      `json:"ordersImpacted24h"`
 }
 
 // Usage reads the Valkey counter plus the Supabase daily trail.
@@ -180,11 +235,26 @@ func (c *Checker) Usage(ctx context.Context) (Usage, error) {
 			daily = rows
 		}
 	}
-	return Usage{
+	u := Usage{
 		FY: fy, Limit: c.limit, Used: used, Remaining: remaining,
 		Warning: c.limit > 0 && used*100 >= c.limit*80,
-		Daily:   daily,
-	}, nil
+		Daily:   daily, StationCoverage: "UNKNOWN",
+	}
+	if len(daily) > 0 {
+		u.LastFetchedAt = daily[0].Date
+		if t, err := time.ParseInLocation("2006-01-02", daily[0].Date, IST); err == nil {
+			u.StalenessSeconds = int64(now.Sub(t).Seconds())
+		}
+	}
+	if extra, ok := c.usage.(interface {
+		UsageExtras(ctx context.Context) (string, int64, error)
+	}); ok {
+		if coverage, impacted, err := extra.UsageExtras(ctx); err == nil {
+			u.StationCoverage = coverage
+			u.OrdersImpacted24h = impacted
+		}
+	}
+	return u, nil
 }
 
 // FinancialYear returns the Indian financial-year label (Apr 1–Mar 31), e.g. "2026-27".

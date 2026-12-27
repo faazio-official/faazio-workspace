@@ -191,6 +191,20 @@ func TestGrantLimitsAndExpiry(t *testing.T) {
 	}
 }
 
+func TestDelegatedVerticalAllowedRejectsElevation(t *testing.T) {
+	// A parent without Pharma must not let its assistant switch Pharma on.
+	if err := delegatedVerticalAllowed(true, true, false, UpdateParams{PharmaAccess: boolPtr(true)}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("pharma elevation must be rejected, got %v", err)
+	}
+	// Dropping a vertical, or keeping what the parent holds, stays allowed.
+	if err := delegatedVerticalAllowed(true, true, false, UpdateParams{PharmaAccess: boolPtr(false)}); err != nil {
+		t.Fatalf("dropping a vertical must stay allowed: %v", err)
+	}
+	if err := delegatedVerticalAllowed(true, false, false, UpdateParams{MartAccess: boolPtr(true)}); err != nil {
+		t.Fatalf("matching parent vertical must stay allowed: %v", err)
+	}
+}
+
 func (a Admin) Identity() auth.Identity {
 	return auth.Identity{Role: a.Role, UserID: a.UserID, DistrictCode: a.DistrictCode, Capabilities: a.Capabilities}
 }

@@ -9,6 +9,6 @@ appId: com.faazio.deliverypartner
     timeout: 120000
 - tapOn: "Reject"
 - extendedWaitUntil:
-    visible: "Offers"
+    visible: "Feed"
     timeout: 20000
 - assertVisible: "Online. Tap to go offline"

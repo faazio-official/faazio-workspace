@@ -156,7 +156,9 @@ func build() map[string]string {
 		"PUT /admin/delivery/boys/{id}/unblacklist")
 	add("riders.manage",
 		"GET /admin/delivery/incentive-rules", "POST /admin/delivery/incentive-rules",
+		"GET /admin/delivery/incentive-rules/{ruleId}",
 		"PUT /admin/delivery/incentive-rules/{ruleId}",
+		"DELETE /admin/delivery/incentive-rules/{ruleId}",
 		// 0241 reversible lifecycle: face re-enrolment reset, un-suspend and a staged
 		// vehicle upgrade applied after review.
 		"POST /admin/delivery/boys/{id}/reset-face",
@@ -174,18 +176,24 @@ func build() map[string]string {
 		"POST /admin/delivery/orders/{orderId}/allocate", "POST /admin/delivery/orders/{orderId}/manual-fare",
 		"PUT /admin/delivery/orders/{orderId}/payout-mode")
 
-	add("deliveryPayouts.read", "GET /admin/delivery/payouts", "GET /admin/delivery/tips")
-	add("deliveryPayouts.markPaid", "POST /admin/delivery/payouts/{orderId}/mark-paid")
+	add("deliveryPayouts.read", "GET /admin/delivery/payouts", "GET /admin/delivery/tips",
+		"GET /admin/delivery/cod-deposits", "GET /admin/delivery/payout-batches")
+	add("deliveryPayouts.markPaid", "POST /admin/delivery/payouts/{orderId}/mark-paid",
+		"POST /admin/delivery/cod-deposits/{depositId}/{action}", "POST /admin/delivery/payout-batches",
+		"POST /admin/delivery/payout-batches/{batchId}/mark-paid",
+		"POST /admin/delivery/payout-batches/{batchId}/status")
 
 	add("payouts.read",
 		"GET /admin/seller/payouts", "GET /admin/seller/payout-invoices/{payoutId}")
 	add("payouts.markPaid", "POST /admin/seller/payouts/{sellerId}/mark-paid")
 
-	add("sellers.read", "GET /admin/sellers/{id}/ledger", "GET /admin/sellers/{id}/devices")
+	add("sellers.read", "GET /admin/sellers/{id}/ledger", "GET /admin/sellers/{id}/devices",
+		"GET /admin/sellers/contract-tiers", "GET /admin/sellers/contract-assignments")
 	add("sellers.activity.read", "GET /admin/seller-activity")
 
 	add("festival.read", "GET /admin/festival/calendar")
-	add("festival.manage", "POST /admin/festival/calendar", "DELETE /admin/festival/calendar/{id}")
+	add("festival.manage", "POST /admin/festival/calendar", "PUT /admin/festival/calendar/{id}",
+		"DELETE /admin/festival/calendar/{id}")
 
 	add("sdui.read",
 		"GET /sdui/layout", "GET /sdui/epoch", "GET /admin/sdui/layout", "GET /admin/sdui/layouts",
@@ -197,14 +205,19 @@ func build() map[string]string {
 
 	add("tax.read",
 		"GET /admin/tax/gst-rate-categories", "GET /admin/tax/category-gst-rates",
-		"GET /admin/tax/order-pricing")
+		"GET /admin/tax/order-pricing", "GET /admin/tax/settings",
+		"GET /admin/tax/rule-versions")
 	add("tax.manage",
 		"POST /admin/tax/gst-rate-categories", "PUT /admin/tax/gst-rate-categories/{id}",
 		"DELETE /admin/tax/gst-rate-categories/{id}", "PUT /admin/tax/category-gst-rates/{id}",
-		"PUT /admin/tax/order-pricing")
+		"PUT /admin/tax/order-pricing", "PUT /admin/tax/settings",
+		"POST /admin/tax/rule-versions", "PUT /admin/tax/rule-versions/{id}",
+		"POST /admin/tax/rule-versions/{id}/publish", "POST /admin/tax/simulate",
+		"GET /admin/tax/simulate")
 
-	add("weather.read", "GET /admin/weather/usage")
-	add("weather.manage", "PUT /admin/weather/override")
+	add("weather.read", "GET /admin/weather/usage", "GET /admin/weather/overrides")
+	add("weather.manage", "PUT /admin/weather/override", "POST /admin/weather/overrides",
+		"POST /admin/weather/overrides/{id}/revert")
 
 	// 0257 Google Maps Platform India-SKU usage & cost console. Reading the spend board and its
 	// CSV reconciliation is a read; editing the USD→INR/GST/cap settings or a SKU id is a manage.
@@ -252,15 +265,20 @@ func build() map[string]string {
 	// The Food dish review queue (0240) is the moderator's read of a dish that cannot go live
 	// without a decision, so reading it is the same catalog read the products board uses.
 	add("catalog.read", "GET /admin/menus/queue")
-	add("sellers.manage", "DELETE /admin/sellers/{id}/devices/{sessionId}")
+	add("sellers.manage", "DELETE /admin/sellers/{id}/devices/{sessionId}",
+		"POST /admin/sellers/contract-tiers", "PUT /admin/sellers/contract-tiers/{code}",
+		"POST /admin/sellers/contract-assignments", "PUT /admin/sellers/contract-assignments/{id}")
 
 	add("content.manage", "PUT /media/{id}/status", "DELETE /media/{id}", "POST /media/gc")
 	add("appConfig.manage", "PUT /app-config/delivery-upi-qr")
 
-	add("promo.read", "GET /promo/campaigns/{id}", "GET /promo/coupons")
+	add("promo.read", "GET /promo/campaigns/{id}", "GET /promo/coupons",
+		"GET /admin/store-offers/governance", "GET /admin/promo/offer-policy")
 	add("promo.manage",
 		"PUT /promo/sector-caps", "POST /promo/campaigns", "PUT /promo/campaigns/{id}",
-		"PUT /promo/optins/{id}/status", "POST /promo/coupons", "PUT /promo/coupons/{id}/toggle")
+		"PUT /promo/optins/{id}/status", "POST /promo/coupons", "PUT /promo/coupons/{id}/toggle",
+		"PUT /admin/store-offers/{id}/approval", "POST /admin/store-offers/{id}/kill",
+		"PUT /admin/promo/offer-policy")
 
 	add("reviews.moderate", "PUT /reviews/{id}/moderate")
 	add("reports.read",

@@ -28,6 +28,8 @@ export interface VendorApplicationInput {
   drugLicenseNumber?: string;
   drugLicenseFileKey?: string;
   drugLicenseAssetId?: string;
+  pharmacistName?: string;
+  pharmacistRegNo?: string;
   bankName?: string;
   bankAccountNumber?: string;
   bankIfsc?: string;
@@ -220,6 +222,8 @@ export interface Vendor {
   drugLicenseNumber?: string;
   drugLicenseCertKey?: string;
   drugLicenseCertAssetId?: string;
+  pharmacistName?: string;
+  pharmacistRegNo?: string;
   stateCode?: string;
   districtCode?: string;
   address?: string;
@@ -350,6 +354,8 @@ export interface VendorDetail {
   drugLicenseNumber?: string;
   drugLicenseCertKey?: string;
   drugLicenseCertAssetId?: string;
+  pharmacistName?: string;
+  pharmacistRegNo?: string;
   stateCode?: string;
   districtCode?: string;
   address?: string;

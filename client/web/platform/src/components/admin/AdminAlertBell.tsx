@@ -194,7 +194,7 @@ export function AdminAlertBell() {
           <button
             type="button"
             onClick={unlockAudio}
-            className="ml-auto rounded bg-amber-200/70 px-2 py-0.5 text-xs font-medium"
+            className="ml-auto inline-flex min-h-[44px] items-center rounded bg-amber-200/70 px-2 py-0.5 text-xs font-medium sm:min-h-0"
           >
             Enable alert sound
           </button>
@@ -203,7 +203,7 @@ export function AdminAlertBell() {
       <ul className="space-y-1">
         {items.slice(0, 5).map((item) => (
           <li key={item.id} className="flex items-start justify-between gap-2">
-            <Link className="underline-offset-2 hover:underline" href={item.href}>
+            <Link className="inline-flex min-h-[44px] items-center underline-offset-2 hover:underline sm:min-h-0" href={item.href}>
               {item.title}
               {item.detail ? (
                 <span className="text-muted-foreground"> · {item.detail.slice(0, 48)}</span>
@@ -211,7 +211,7 @@ export function AdminAlertBell() {
             </Link>
             <button
               type="button"
-              className="rounded p-1 text-muted-foreground hover:bg-amber-200/60 dark:hover:bg-amber-900/40"
+              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-amber-200/60 sm:h-auto sm:w-auto sm:p-1 dark:hover:bg-amber-900/40"
               aria-label="Acknowledge alert"
               onClick={() => void item.ack()}
             >

@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { SplashFallback } from '@/components/SplashFallback';
 import { navigationRef } from './navigationRef';
+import { CALLING_ENABLED } from '@/lib/config';
 import type { RootStackParamList } from './types';
 import { OnboardingScreen } from '@/features/onboarding/OnboardingScreen';
 import { LoginScreen } from '@/features/auth/LoginScreen';
@@ -244,11 +245,13 @@ export function AppNavigator() {
               component={OrderDetailsScreen}
               options={{ animation: 'fade', animationDuration: 180 }}
             />
-            <Stack.Screen
-              name="ActiveCall"
-              component={ActiveCallScreen}
-              options={{ animation: 'fade', gestureEnabled: false, presentation: 'fullScreenModal' }}
-            />
+            {CALLING_ENABLED ? (
+              <Stack.Screen
+                name="ActiveCall"
+                component={ActiveCallScreen}
+                options={{ animation: 'fade', gestureEnabled: false, presentation: 'fullScreenModal' }}
+              />
+            ) : null}
             <Stack.Screen
               name="RateVendor"
               component={RateVendorScreen}

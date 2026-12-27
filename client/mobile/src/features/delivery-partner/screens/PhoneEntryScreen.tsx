@@ -4,7 +4,9 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useIsFocused } from '@react-navigation/native';
 import AppText from '@/components/AppText';
 import { DPPage, DPButton, DPField, DPSectionCard } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { useCockpitColors, type DeliveryTheme } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { sendOtp } from '@/services/firebaseAuth';
 import { otpErrorMessage } from '@/lib/otpError';
 import { formatAsYouType, nationalDigits, toE164 } from '@/lib/phone';
@@ -34,6 +36,7 @@ function recentLabel(e164: string): string {
 }
 
 export function PhoneEntryScreen({ navigation }: Props) {
+  const styles = useDpStyles(makeStyles);
   const [phone, setPhone] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -209,23 +212,21 @@ export function PhoneEntryScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: DeliveryTheme) => StyleSheet.create({
   body: { paddingTop: vs(16) },
   recentWrap: { marginBottom: vs(12) },
   recentLabel: {
     ...DP_TYPE.micro,
-    color: DELIVERY.inkMuted,
+    color: C.inkMuted,
     marginBottom: vs(8),
   },
   recentRow: { flexDirection: 'row', flexWrap: 'wrap', gap: hs(8) },
   chip: {
-    minHeight: DELIVERY.touch.min,
+    minHeight: C.touch.min,
     justifyContent: 'center',
     paddingHorizontal: hs(14),
-    borderRadius: DELIVERY.radius.pill,
-    borderWidth: 1,
-    borderColor: DELIVERY.border,
-    backgroundColor: DELIVERY.surfaceAlt,
+    borderRadius: C.radius.pill,
+    backgroundColor: C.surfaceAlt,
   },
-  chipText: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
+  chipText: { ...DP_TYPE.label, color: C.ink, fontWeight: '600' },
 });

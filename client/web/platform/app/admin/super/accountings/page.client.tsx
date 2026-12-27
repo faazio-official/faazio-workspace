@@ -329,7 +329,7 @@ function SuperDashboard() {
           icon={LayoutGrid}
           className="lg:col-span-3"
           actions={
-            <Link href="/admin/super/velocity" className="flex items-center gap-1 text-[12px] font-medium text-primary">
+            <Link href="/admin/super/velocity" className="inline-flex min-h-[44px] items-center gap-1 text-[12px] font-medium text-primary sm:min-h-0">
               Full view <ArrowUpRight className="size-3.5" />
             </Link>
           }
@@ -408,16 +408,16 @@ function SuperDashboard() {
         </div>
         <div className="mt-3 flex items-center justify-between text-[12px]">
           <div className="flex items-center gap-4">
-            <Link href="/admin/super/district-admins" className="font-medium text-primary">
+            <Link href="/admin/super/district-admins" className="inline-flex min-h-[44px] items-center font-medium text-primary sm:min-h-0">
               Team access
             </Link>
-            <Link href="/admin/super/velocity" className="font-medium text-primary">
+            <Link href="/admin/super/velocity" className="inline-flex min-h-[44px] items-center font-medium text-primary sm:min-h-0">
               Orders by app
             </Link>
-            <a href={accountingExportHref("csv", geo)} className="font-medium text-primary">
+            <a href={accountingExportHref("csv", geo)} className="inline-flex min-h-[44px] items-center font-medium text-primary sm:min-h-0">
               Export CSV
             </a>
-            <a href={accountingExportHref("gstr", geo)} className="font-medium text-primary">
+            <a href={accountingExportHref("gstr", geo)} className="inline-flex min-h-[44px] items-center font-medium text-primary sm:min-h-0">
               Export GSTR
             </a>
           </div>

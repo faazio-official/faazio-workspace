@@ -156,7 +156,7 @@ export function PackRows({
                 {showStock ? (
                   <label
                     className={cn(
-                      "flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                      "flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold sm:min-h-0",
                       row.inStock
                         ? "border-border bg-card text-foreground"
                         : "border-border bg-muted text-muted-foreground",
@@ -177,7 +177,7 @@ export function PackRows({
                     type="button"
                     onClick={() => onChange(rows.filter((_, j) => j !== i))}
                     aria-label={`Remove pack ${i + 1}`}
-                    className="h-8 w-8 shrink-0 rounded-lg border border-border text-sm font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border text-sm font-semibold text-muted-foreground hover:border-destructive hover:text-destructive sm:h-8 sm:w-8"
                   >
                     ×
                   </button>

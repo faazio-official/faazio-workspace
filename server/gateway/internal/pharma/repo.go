@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -23,12 +24,21 @@ import (
 // ErrEmptyQuote is returned when a seller tries to mark an unpriced prescription READY.
 var ErrEmptyQuote = errors.New("prescription has no quote items")
 
+// ErrQuoteProductNotOwned is returned when a quote line links a catalog product outside the
+// prescription's routed vendor store — never let a seller link another store's SKU.
+var ErrQuoteProductNotOwned = errors.New("quote product does not belong to the prescription's store")
+
+// ErrPharmacistRequired is returned when a pharmacy marks an Rx READY without a registered
+// pharmacist on the dispensing store (Drugs & Cosmetics Rules require one).
+var ErrPharmacistRequired = errors.New("pharmacist name and registration number are required to dispense")
+
 // errNoQuote is an internal sentinel for a missing/not-owned prescription.
 var errNoQuote = errors.New("pharma: prescription not found")
 
 // QuoteItem is one pharma.quote_items row (money exposed in whole rupees).
 type QuoteItem struct {
 	ID        string `json:"id"`
+	ProductID string `json:"productId,omitempty"`
 	Name      string `json:"name"`
 	Qty       int64  `json:"qty"`
 	MRP       int64  `json:"mrp"`
@@ -61,6 +71,8 @@ type Prescription struct {
 	QuotedTotal int64         `json:"quotedTotal"`
 	RevealedAt  string        `json:"revealedAt,omitempty"`
 	RevealedBy  string        `json:"revealedBy,omitempty"`
+	PharmacistName string        `json:"pharmacistName,omitempty"`
+	PharmacistRegNo string       `json:"pharmacistRegNo,omitempty"`
 	Quote       []QuoteItem   `json:"quote"`
 	History     []StatusEntry `json:"history,omitempty"`
 	CreatedAt   string        `json:"createdAt"`
@@ -172,7 +184,8 @@ func (r *Repo) ByIDForUser(ctx context.Context, id, userID string) (Prescription
 const prescriptionSelect = `
 select id, user_id, coalesce(vendor_id,''), coalesce(fulfillment::text,''), pages,
        coalesce(note,''), image_paths, status::text, coalesce(address_id,''),
-       quoted_total_paisa / 100, revealed_at, coalesce(revealed_by,''), created_at, updated_at
+       quoted_total_paisa / 100, revealed_at, coalesce(revealed_by,''),
+       coalesce(pharmacist_name,''), coalesce(pharmacist_reg_no,''), created_at, updated_at
   from pharma.prescriptions`
 
 // QuoteForCheckout resolves one of the caller's own prescriptions into the server-verified quote the
@@ -191,10 +204,12 @@ func (r *Repo) QuoteForCheckout(ctx context.Context, id, userID string) (contrac
 		AddressID:        p.AddressID,
 		Status:           p.Status,
 		QuotedTotalPaisa: p.QuotedTotal * 100,
+		PharmacistName:   p.PharmacistName,
+		PharmacistRegNo:  p.PharmacistRegNo,
 	}
 	for _, it := range p.Quote {
 		q.Lines = append(q.Lines, contracts.PrescriptionQuoteLine{
-			Name: it.Name, Qty: it.Qty, MRP: it.MRP, Price: it.Price, Discount: it.Discount,
+			ProductID: it.ProductID, Name: it.Name, Qty: it.Qty, MRP: it.MRP, Price: it.Price, Discount: it.Discount,
 		})
 	}
 	return q, true, nil
@@ -349,10 +364,23 @@ func (r *Repo) UpsertQuote(ctx context.Context, id, sellerID, district, actorID,
 	}
 	total := int64(0)
 	for _, it := range items {
+		if it.ProductID != "" {
+			var owned bool
+			if err := tx.QueryRow(ctx, `
+				select exists (
+					select 1 from catalog.products p
+					  join pharma.prescriptions rx on rx.vendor_id = p.store_id
+					 where rx.id = $2 and p.id = $1)`, it.ProductID, id).Scan(&owned); err != nil {
+				return Prescription{}, false, err
+			}
+			if !owned {
+				return Prescription{}, false, ErrQuoteProductNotOwned
+			}
+		}
 		if _, err := tx.Exec(ctx, `
-			insert into pharma.quote_items (id, prescription_id, name, qty, mrp_paisa, price_paisa, discount_paisa)
-			values ($1,$2,$3,$4,$5,$6,$7)`,
-			newQuoteID(), id, it.Name, it.Qty, it.MRP*100, it.Price*100, it.Discount*100); err != nil {
+			insert into pharma.quote_items (id, prescription_id, product_id, name, qty, mrp_paisa, price_paisa, discount_paisa)
+			values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			newQuoteID(), id, it.ProductID, it.Name, it.Qty, it.MRP*100, it.Price*100, it.Discount*100); err != nil {
 			return Prescription{}, false, err
 		}
 		total += it.Qty * (it.Price - it.Discount)
@@ -365,9 +393,13 @@ func (r *Repo) UpsertQuote(ctx context.Context, id, sellerID, district, actorID,
 		next = "QUOTED"
 	}
 	if _, err := tx.Exec(ctx, `
-		update pharma.prescriptions
-		   set quoted_total_paisa = $2, status = $3::prescription_status, updated_at = now()
-		 where id = $1`, id, total*100, next); err != nil {
+		update pharma.prescriptions rx
+		   set quoted_total_paisa = $2, status = $3::prescription_status, updated_at = now(),
+		       pharmacist_name = coalesce((select s.pharmacist_name from directory.stores s
+		                                    where s.id = rx.vendor_id), ''),
+		       pharmacist_reg_no = coalesce((select s.pharmacist_reg_no from directory.stores s
+		                                      where s.id = rx.vendor_id), '')
+		 where rx.id = $1`, id, total*100, next); err != nil {
 		return Prescription{}, false, err
 	}
 	if next != fromStatus {
@@ -418,6 +450,20 @@ func (r *Repo) SetStatus(ctx context.Context, id, sellerID, district, status, ac
 		}
 		if n == 0 {
 			return Prescription{}, false, ErrEmptyQuote
+		}
+		var pharmacistName, pharmacistRegNo string
+		if err := tx.QueryRow(ctx, `
+			select coalesce(s.pharmacist_name,''), coalesce(s.pharmacist_reg_no,'')
+			  from pharma.prescriptions rx
+			  join directory.stores s on s.id = rx.vendor_id
+			 where rx.id = $1`, id).Scan(&pharmacistName, &pharmacistRegNo); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Prescription{}, false, ErrPharmacistRequired
+			}
+			return Prescription{}, false, err
+		}
+		if strings.TrimSpace(pharmacistName) == "" || strings.TrimSpace(pharmacistRegNo) == "" {
+			return Prescription{}, false, ErrPharmacistRequired
 		}
 	}
 	if _, err := tx.Exec(ctx, `
@@ -582,7 +628,7 @@ func (r *Repo) quotesForIDs(ctx context.Context, ids []string) (map[string][]Quo
 		return out, nil
 	}
 	rows, err := r.pool.Query(ctx, `
-		select id, prescription_id, name, qty, mrp_paisa / 100, price_paisa / 100,
+		select id, prescription_id, coalesce(product_id,''), name, qty, mrp_paisa / 100, price_paisa / 100,
 		       discount_paisa / 100, created_at
 		  from pharma.quote_items
 		 where prescription_id = any($1)
@@ -597,7 +643,7 @@ func (r *Repo) quotesForIDs(ctx context.Context, ids []string) (map[string][]Quo
 			rxID      string
 			createdAt time.Time
 		)
-		if err := rows.Scan(&q.ID, &rxID, &q.Name, &q.Qty, &q.MRP, &q.Price, &q.Discount, &createdAt); err != nil {
+		if err := rows.Scan(&q.ID, &rxID, &q.ProductID, &q.Name, &q.Qty, &q.MRP, &q.Price, &q.Discount, &createdAt); err != nil {
 			return nil, err
 		}
 		q.CreatedAt = createdAt.UTC().Format(time.RFC3339)
@@ -646,7 +692,7 @@ func scanPrescriptions(rows pgx.Rows) ([]Prescription, error) {
 		)
 		if err := rows.Scan(&p.ID, &p.UserID, &p.VendorID, &p.Fulfillment, &p.Pages, &p.Note,
 			&p.ImagePaths, &p.Status, &p.AddressID, &p.QuotedTotal, &revealedAt, &p.RevealedBy,
-			&createdAt, &updatedAt); err != nil {
+			&p.PharmacistName, &p.PharmacistRegNo, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
 		if revealedAt != nil {

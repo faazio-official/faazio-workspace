@@ -196,22 +196,38 @@ func (h *Handler) resolveZone(w http.ResponseWriter, r *http.Request) {
 // resolveZoneAt runs the two-step lookup: the exact GIN cell match first, then the nearest
 // active zones when the fix is outside every polygon.
 func (h *Handler) resolveZoneAt(ctx context.Context, lat, lng float64) (ZoneResolution, error) {
-	cell := geo.GeoCell(lat, lng)
-	if cell == "" {
+	c7, c8 := geo.GeoCellPair(lat, lng)
+	if c7 == "" && c8 == "" {
 		return ZoneResolution{NearestZones: []NearestZone{}}, nil
 	}
 	// Hot path cache (0258): a live GPS fix resolves from Valkey in one GET instead of
 	// hitting delivery.zone_h3_cells and the H3 polygon builder on every ping. Any zone edit,
 	// status change or boundary publish purges the subtree, so the next fix sees the change.
-	var cached ZoneResolution
-	if h.cache != nil && h.cache.GetJSON(ctx, cache.DeliveryZoneLookup(cell), &cached) && cached.Matched {
-		return cached, nil
+	cells := []string{c7, c8}
+	if h.cache != nil {
+		for _, cell := range cells {
+			if cell == "" {
+				continue
+			}
+			var cached ZoneResolution
+			if h.cache.GetJSON(ctx, cache.DeliveryZoneLookup(cell), &cached) && cached.Matched {
+				return cached, nil
+			}
+		}
 	}
-	zone, ok, err := h.repo.ZoneByCell(ctx, cell)
-	if err != nil {
-		return ZoneResolution{}, err
-	}
-	if ok {
+	// Zones are tiled at resolution 7 or 8; the coordinate's res-7 cell is tried first and the
+	// res-8 cell next so either zone tiling resolves exactly.
+	for _, cell := range cells {
+		if cell == "" {
+			continue
+		}
+		zone, ok, err := h.repo.ZoneByCell(ctx, cell)
+		if err != nil {
+			return ZoneResolution{}, err
+		}
+		if !ok {
+			continue
+		}
 		res := zoneMatch(zone)
 		if h.cache != nil {
 			h.cache.SetJSON(ctx, cache.DeliveryZoneLookup(cell), res, cache.TTLDeliveryZone)

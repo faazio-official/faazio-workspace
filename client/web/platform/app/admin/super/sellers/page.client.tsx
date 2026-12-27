@@ -328,7 +328,15 @@ function SuperSellers() {
     <div className="space-y-4">
       <SuperHubTabs hub="sellers" />
 
-      <PageHeader title="All Sellers" description="Override any district admin decision." />
+      <PageHeader
+        title="All Sellers"
+        description="Override any district admin decision."
+        actions={
+          <Button asChild size="sm" variant="outline">
+            <Link href="/admin/super/contract-tiers">Contract tiers</Link>
+          </Button>
+        }
+      />
 
       <KpiStrip
         items={[

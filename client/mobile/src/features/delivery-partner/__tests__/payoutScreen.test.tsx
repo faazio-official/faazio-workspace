@@ -7,6 +7,8 @@ jest.mock('@/services/api/GatewayClient', () => ({
     getDeliveryPayouts: jest.fn(),
     getDeliveryPayoutsSummary: jest.fn(),
     getDeliveryPayoutSettings: jest.fn(),
+    getPayoutBatches: jest.fn(),
+    getDeliveryIncentives: jest.fn(),
   },
 }));
 
@@ -35,6 +37,8 @@ describe('PayoutScreen (earnings ledger)', () => {
       pendingPaisa: 123400,
       paidPaisa: 56700,
     });
+    (gateway.getPayoutBatches as jest.Mock).mockResolvedValue({ items: [] });
+    (gateway.getDeliveryIncentives as jest.Mock).mockResolvedValue(null);
     (gateway.getDeliveryPayoutSettings as jest.Mock).mockResolvedValue({
       baseRatePaisa: 4000,
       baseDistanceKm: 4,

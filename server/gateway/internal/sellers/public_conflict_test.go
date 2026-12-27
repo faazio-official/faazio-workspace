@@ -182,7 +182,6 @@ func TestPublicSellerHeldApplicationAnswersConflictCard(t *testing.T) {
 	}
 }
 
-
 // TestCreateExtendedClassifiesShopPhoneConflict pins the classifier after 0233: the one-active-
 // application-per-owner-phone index is gone, so a second account on the same owner number with a
 // fresh email is a new application — while a second account reusing the first account's shop phone

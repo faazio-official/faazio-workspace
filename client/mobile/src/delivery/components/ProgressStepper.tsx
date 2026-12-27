@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Check } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { COCKPIT, CT_TYPE } from '../theme/tokens';
+import { type CockpitPalette, CT_TYPE } from '../theme/tokens';
+import { useCockpitColors } from '../theme/themeStore';
 import { STAGE_STEPS, stageIndex, type DeliveryStage } from '../stage';
 import { hs, ms, vs } from '@/utils/responsive';
 
@@ -12,6 +13,8 @@ interface Props {
 
 /** Five-step visual progress: Assigned → At Store → Picked Up → At Drop-off → Delivered. */
 export function ProgressStepper({ stage }: Props) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const active = stageIndex(stage);
   return (
     <View style={styles.wrap}>
@@ -32,7 +35,7 @@ export function ProgressStepper({ stage }: Props) {
               ]}
             >
               {done ? (
-                <Check size={ms(12)} color={COCKPIT.onBrand} strokeWidth={3} />
+                <Check size={ms(12)} color={C.onBrand} strokeWidth={3} />
               ) : (
                 <AppText style={[styles.num, current ? styles.numCurrent : null]}>{index + 1}</AppText>
               )}
@@ -50,7 +53,7 @@ export function ProgressStepper({ stage }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: vs(4) },
   step: { flex: 1, alignItems: 'center', gap: vs(6) },
   connector: {
@@ -59,9 +62,9 @@ const styles = StyleSheet.create({
     right: '50%',
     width: '100%',
     height: ms(2),
-    backgroundColor: COCKPIT.border,
+    backgroundColor: C.border,
   },
-  connectorOn: { backgroundColor: COCKPIT.success },
+  connectorOn: { backgroundColor: C.success },
   connectorSpacer: { height: ms(2), marginTop: ms(10) },
   node: {
     width: ms(22),
@@ -70,11 +73,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  nodeDone: { backgroundColor: COCKPIT.success },
-  nodeCurrent: { backgroundColor: COCKPIT.brand },
-  nodeIdle: { backgroundColor: COCKPIT.card, borderWidth: 1.5, borderColor: COCKPIT.border },
-  num: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle },
-  numCurrent: { color: COCKPIT.onBrand },
-  label: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle, textAlign: 'center', paddingHorizontal: hs(2) },
-  labelOn: { color: COCKPIT.ink },
+  nodeDone: { backgroundColor: C.success },
+  nodeCurrent: { backgroundColor: C.brand },
+  nodeIdle: { backgroundColor: C.canvas },
+  num: { ...CT_TYPE.micro, color: C.inkSubtle },
+  numCurrent: { color: C.onBrand },
+  label: { ...CT_TYPE.micro, color: C.inkSubtle, textAlign: 'center', paddingHorizontal: hs(2) },
+  labelOn: { color: C.ink },
 });

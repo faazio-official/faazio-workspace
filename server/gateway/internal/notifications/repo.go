@@ -33,6 +33,7 @@ type Notification struct {
 	ID        string          `json:"id"`
 	UserID    string          `json:"userId,omitempty"`
 	Kind      string          `json:"kind"`
+	Category  string          `json:"category,omitempty"`
 	Title     string          `json:"title"`
 	Body      string          `json:"body"`
 	Data      json.RawMessage `json:"data,omitempty"`
@@ -351,7 +352,7 @@ func (r *Repo) Inbox(ctx context.Context, userID string, limit int) ([]Notificat
 		limit = 50
 	}
 	return r.scan(ctx, `
-		select id, coalesce(user_id,''), kind, title, body, data, status, attempts, created_at, sent_at, read_at
+		select id, coalesce(user_id,''), kind, coalesce(category,'GENERAL'), title, body, data, status, attempts, created_at, sent_at, read_at
 		  from notifications.outbox
 		 where user_id = $1 and kind not in `+inboxExcludedKinds+`
 		 order by created_at desc limit $2`, userID, limit)
@@ -419,7 +420,7 @@ func (r *Repo) Outbox(ctx context.Context, status string, limit int) ([]Notifica
 		limit = 100
 	}
 	return r.scan(ctx, `
-		select id, coalesce(user_id,''), kind, title, body, data, status, attempts, created_at, sent_at, read_at
+		select id, coalesce(user_id,''), kind, coalesce(category,'GENERAL'), title, body, data, status, attempts, created_at, sent_at, read_at
 		  from notifications.outbox
 		 where ($1 = '' or status = $1)
 		 order by created_at desc limit $2`, status, limit)
@@ -649,7 +650,7 @@ func (r *Repo) scan(ctx context.Context, query string, args ...any) ([]Notificat
 			sentAt    *time.Time
 			readAt    *time.Time
 		)
-		if err := rows.Scan(&n.ID, &n.UserID, &n.Kind, &n.Title, &n.Body, &data, &n.Status, &n.Attempts, &createdAt, &sentAt, &readAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.UserID, &n.Kind, &n.Category, &n.Title, &n.Body, &data, &n.Status, &n.Attempts, &createdAt, &sentAt, &readAt); err != nil {
 			return nil, err
 		}
 		if len(data) > 0 {

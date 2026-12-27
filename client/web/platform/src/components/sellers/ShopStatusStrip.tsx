@@ -411,7 +411,7 @@ export function ShopStatusStrip() {
         {sector === "PHARMA" ? (
           <Link
             href="/seller/prescriptions"
-            className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground sm:min-h-0"
           >
             <FileText className="h-3 w-3" />
             Prescriptions

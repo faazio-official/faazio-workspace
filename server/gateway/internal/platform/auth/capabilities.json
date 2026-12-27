@@ -118,7 +118,7 @@
     ],
     "DISTRICT_ADMIN": [
       "orders.read", "customers.read", "delivery.read", "delivery.dispatch", "riders.read",
-      "sellers.read", "sellers.review",
+      "sellers.read", "sellers.review", "payouts.read",
       "enquiries.read", "support.read", "support.manage",
       "catalog.read", "pricing.read", "tax.read", "promo.read", "festival.read",
       "content.manage", "reports.read", "analytics.read", "audit.read",

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/faazio/server/gateway/internal/contracts"
@@ -67,17 +68,18 @@ func TestSellerRoleGating(t *testing.T) {
 	h := handlerRouter(t, pool)
 
 	// Onboarding (any authenticated caller) creates a PENDING_REVIEW seller.
+	phone := testPhone()
 	create := do(t, h, http.MethodPost, "/sellers",
 		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",`+
-			`"gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","contactPhone":"9876543210",`+
-			`"contactEmail":"o@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
+			`"gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","contactPhone":"`+phone+`",`+
+			`"contactEmail":"gate-role-`+phone+`@e2e-test.local","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"Gate Test","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"Gate Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"vendors":[{"name":"Gate Store","app":"FOOD","categoryId":"`+catChickenRootID+`",`+
 			`"platformFeePct":10,`+
 			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg","fssaiAssetId":"asset_gate_fssai",`+
 			`"shopPhotoIds":["img_testgate1"]}]}`,
-		map[string]string{"X-Dev-Phone": "9876543210"})
+		map[string]string{"X-Dev-Phone": phone})
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create status = %d body=%s", create.Code, create.Body.String())
 	}
@@ -198,7 +200,7 @@ func TestSellerCreateRejectsInvalidState(t *testing.T) {
 			`"contactEmail":"bad-state@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"Bad State","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"Bad Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"vendors":[{"name":"Bad Store","app":"FOOD","categoryId":"`+catChickenRootID+`",`+
 			`"platformFeePct":10,"shopPhotoIds":["img_badstore1"]}]}`,
 		map[string]string{"X-Dev-Phone": "9876500001"})
 	if rec.Code != http.StatusBadRequest {
@@ -249,7 +251,7 @@ func TestSellerCreateRequiresContractAcceptance(t *testing.T) {
 			`"ipLicenseGranted":%t,"bankName":"HDFC Bank",`+
 			`"bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"Contract Test","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"Contract Store","app":"FOOD","categoryId":"` + catChickenRootID + `",` +
+			`"vendors":[{"name":"Contract Store","app":"FOOD","categoryId":"`+catChickenRootID+`",`+
 			`"platformFeePct":10,"shopPhotoIds":["img_contract1"]}]}`,
 			tier, terms, partner, ip)
 	}
@@ -294,31 +296,41 @@ func TestSellerCreateDuplicateEmailConflict(t *testing.T) {
 
 	// Two distinct accounts (X-Dev-User) sharing one contact email: the same account would instead be
 	// adding a shop under 0192 and never reach the uniqueness constraint.
-	first := do(t, h, http.MethodPost, "/sellers", body("9876500002", "Dupe One"),
-		map[string]string{"X-Dev-Phone": "9876500002", "X-Dev-User": "user-dupe-one"})
+	phoneA, phoneB := testPhone(), testPhone()
+	first := do(t, h, http.MethodPost, "/sellers", body(phoneA, "Dupe One"),
+		map[string]string{"X-Dev-Phone": phoneA, "X-Dev-User": "user-dupe-one"})
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first create status = %d body=%s", first.Code, first.Body.String())
 	}
-	second := do(t, h, http.MethodPost, "/sellers", body("9876500003", "Dupe Two"),
-		map[string]string{"X-Dev-Phone": "9876500003", "X-Dev-User": "user-dupe-two"})
+	second := do(t, h, http.MethodPost, "/sellers", body(phoneB, "Dupe Two"),
+		map[string]string{"X-Dev-Phone": phoneB, "X-Dev-User": "user-dupe-two"})
 	if second.Code != http.StatusConflict {
 		t.Fatalf("duplicate email status = %d body=%s, want 409", second.Code, second.Body.String())
 	}
 }
 
+// testPhoneSeq hands every test seller its own 10-digit phone in the 987651xxxx range so package
+// tests never collide with each other or with a seeded E2E seller's shop phone.
+var testPhoneSeq atomic.Int64
+
+func testPhone() string {
+	return fmt.Sprintf("987651%04d", testPhoneSeq.Add(1))
+}
+
 func createTestSeller(t *testing.T, pool *pgxpool.Pool, h http.Handler, name string) Seller {
 	t.Helper()
+	phone := testPhone()
 	create := do(t, h, http.MethodPost, "/sellers",
 		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",`+
-			`"gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","contactPhone":"9876543210",`+
-			`"contactEmail":"o@example.com","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
+			`"gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","contactPhone":"`+phone+`",`+
+			`"contactEmail":"seller-test-`+phone+`@e2e-test.local","otpVerified":true,"contractTier":"STANDARD","termsAccepted":true,"partnerAgreementAccepted":true,"ipLicenseGranted":true,`+
 			`"bankName":"HDFC Bank","bankAccountNumber":"123456789012","bankIfsc":"HDFC0001234",`+
 			`"bankBeneficiary":"`+name+`","passbookFileKey":"kyc/gate/passbook.jpg",`+
-			`"vendors":[{"name":"`+name+` Store","app":"FOOD","categoryId":"` + catChickenRootID + `",`+
+			`"vendors":[{"name":"`+name+` Store","app":"FOOD","categoryId":"`+catChickenRootID+`",`+
 			`"platformFeePct":10,`+
 			`"fssaiNumber":"12345678901234","fssaiFileKey":"kyc/gate/fssai.jpg","fssaiAssetId":"asset_gate_fssai",`+
 			`"shopPhotoIds":["img_testgate1"]}]}`,
-		map[string]string{"X-Dev-Phone": "9876543210"})
+		map[string]string{"X-Dev-Phone": phone})
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create for %s status = %d body=%s", name, create.Code, create.Body.String())
 	}
@@ -382,7 +394,7 @@ func TestRejectResubmit(t *testing.T) {
 	edit := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/edit",
 		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",
 		  "gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","businessAddress":"","contactPhone":"",
-		  "contactEmail":"o@example.com"}`,
+		  "contactEmail":"` + s.ContactEmail + `"}`,
 		map[string]string{"X-Dev-Role": "SELLER", "X-Dev-Seller": s.SellerID})
 	if edit.Code != http.StatusOK {
 		t.Fatalf("edit status = %d body=%s", edit.Code, edit.Body.String())
@@ -407,7 +419,7 @@ func TestRejectResubmit(t *testing.T) {
 	again := do(t, h, http.MethodPost, "/sellers/"+s.SellerID+"/edit",
 		`{"ownerName":"O","stateCode":"TN","districtCode":"TTC",
 		  "gstin":"29ABCDE1234F1ZW","pan":"ABCDE1234F","businessAddress":"","contactPhone":"",
-		  "contactEmail":"o@example.com"}`,
+		  "contactEmail":"` + s.ContactEmail + `"}`,
 		map[string]string{"X-Dev-Role": "SELLER", "X-Dev-Seller": s.SellerID})
 	if again.Code != http.StatusConflict {
 		t.Fatalf("non-rejected edit status = %d, want 409", again.Code)
@@ -693,5 +705,17 @@ func TestSellerCreateSource(t *testing.T) {
 	}
 	if stored != "web" {
 		t.Fatalf("stored source = %q, want web", stored)
+	}
+}
+
+func TestPublicContractTierPayloadHasNoInternalFields(t *testing.T) {
+	raw, err := json.Marshal(ContractTier{TierCode: "STARTER", Name: "Starter", CommissionPct: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"notes", "actorId", "reason", "sellerShareBps", "platformShareBps"} {
+		if strings.Contains(string(raw), `"`+forbidden+`"`) {
+			t.Fatalf("public contract tier payload leaked %q: %s", forbidden, raw)
+		}
 	}
 }

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Clock, MapPin, Store } from 'lucide-react-native';
 import AppText from '@/components/AppText';
@@ -16,7 +17,8 @@ import { isActiveOrder, isCod } from './stage';
 import { resolveFaceGateMode } from './face/faceGate';
 import { CountdownRing } from './components/CountdownRing';
 import { SwipeAction } from './components/SwipeAction';
-import { COCKPIT, CT_RADIUS, CT_SHADOW, CT_TYPE } from './theme/tokens';
+import { type CockpitPalette, CT_FLOAT_SHADOW, CT_RADIUS, CT_TYPE } from './theme/tokens';
+import { useCockpitColors } from './theme/themeStore';
 import { headlineRupees } from '@/features/delivery-partner/format';
 import { hs, ms, vs } from '@/utils/responsive';
 
@@ -33,6 +35,8 @@ function isPreviewBuild(): boolean {
  * last second. Accept/reject mutate the store so the HUD and Feed follow immediately.
  */
 export function IncomingOfferHost() {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const insets = useSafeAreaInsets();
   const online = useDeliveryPartnerStore((s) => s.online);
   const orders = useCockpitStore((s) => s.orders);
@@ -166,9 +170,20 @@ export function IncomingOfferHost() {
       if (rows.length > 0) setOrders(rows);
       setHiddenId(offer.orderId);
       if (deliveryNavigationRef.isReady()) {
-        // The trip stays locked behind the face gate: verify, then the trip opens. A rider with no
-        // enrolled embedding goes straight to registration instead of an unverifiable check.
+        // The server owns the gate: a rider with no armed check goes straight to the trip, a gated
+        // one verifies first, and a rider with no enrolled embedding registers instead of an
+        // unverifiable check.
         const resolved = await resolveFaceGateMode();
+        if (resolved.kind === 'clear') {
+          deliveryNavigationRef.reset({
+            index: 1,
+            routes: [
+              { name: 'Main', params: { screen: 'Feed' } },
+              { name: 'OrderDetails', params: { orderId: offer.orderId } },
+            ],
+          });
+          return;
+        }
         const mode = resolved.kind === 'gate' ? resolved.mode : 'VERIFY';
         deliveryNavigationRef.reset({
           index: 0,
@@ -222,6 +237,7 @@ export function IncomingOfferHost() {
   return (
     <>
       <Modal visible={visible} transparent animationType="slide" onRequestClose={() => offer && decline()} statusBarTranslucent>
+        <GestureHandlerRootView style={styles.modalRoot}>
         <View style={styles.scrim}>
           <View style={[styles.sheet, { paddingBottom: insets.bottom + vs(16) }]}>
             <View style={styles.grabber} />
@@ -258,7 +274,7 @@ export function IncomingOfferHost() {
 
                 <View style={styles.tripBar}>
                   <View style={styles.tripItem}>
-                    <Clock size={ms(14)} color={COCKPIT.brand} strokeWidth={2} />
+                    <Clock size={ms(14)} color={C.brand} strokeWidth={2} />
                     <AppText style={styles.tripText}>
                       {legs.totalOnly
                         ? formatEta(offer.estimatedDurationSeconds)
@@ -266,7 +282,7 @@ export function IncomingOfferHost() {
                     </AppText>
                   </View>
                   <View style={styles.tripItem}>
-                    <MapPin size={ms(14)} color={COCKPIT.brand} strokeWidth={2} />
+                    <MapPin size={ms(14)} color={C.brand} strokeWidth={2} />
                     <AppText style={styles.tripText}>
                       {legs.totalOnly
                         ? formatKm(offer.totalDistanceMeters)
@@ -294,7 +310,7 @@ export function IncomingOfferHost() {
 
                 <View style={styles.stops}>
                   <View style={styles.stopRow}>
-                    <View style={styles.stopIcon}><Store size={ms(15)} color={COCKPIT.warning} strokeWidth={2} /></View>
+                    <View style={styles.stopIcon}><Store size={ms(15)} color={C.warning} strokeWidth={2} /></View>
                     <View style={styles.stopBody}>
                       <AppText style={styles.stopLabel}>PICKUP FROM</AppText>
                       <AppText style={styles.stopName} numberOfLines={1}>{store?.label || 'Store'}</AppText>
@@ -302,7 +318,7 @@ export function IncomingOfferHost() {
                   </View>
                   <View style={styles.divider} />
                   <View style={styles.stopRow}>
-                    <View style={[styles.stopIcon, styles.dropIcon]}><MapPin size={ms(15)} color={COCKPIT.brand} strokeWidth={2} /></View>
+                    <View style={[styles.stopIcon, styles.dropIcon]}><MapPin size={ms(15)} color={C.brand} strokeWidth={2} /></View>
                     <View style={styles.stopBody}>
                       <AppText style={styles.stopLabel}>DELIVER TO</AppText>
                       <AppText style={styles.stopName} numberOfLines={1}>{drop?.label || drop?.customerName || 'Customer'}</AppText>
@@ -334,6 +350,7 @@ export function IncomingOfferHost() {
             ) : null}
           </View>
         </View>
+        </GestureHandlerRootView>
       </Modal>
 
       {toast ? (
@@ -345,35 +362,36 @@ export function IncomingOfferHost() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
+  modalRoot: { flex: 1 },
   scrim: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
     borderTopLeftRadius: CT_RADIUS.xl,
     borderTopRightRadius: CT_RADIUS.xl,
     paddingHorizontal: hs(20),
     paddingTop: vs(10),
-    ...CT_SHADOW.raised,
+    ...CT_FLOAT_SHADOW,
   },
-  grabber: { alignSelf: 'center', width: ms(40), height: ms(4), borderRadius: ms(2), backgroundColor: COCKPIT.border, marginBottom: vs(12) },
+  grabber: { alignSelf: 'center', width: ms(40), height: ms(4), borderRadius: ms(2), backgroundColor: C.border, marginBottom: vs(12) },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headText: { flex: 1 },
-  kicker: { ...CT_TYPE.micro, color: COCKPIT.brand },
-  title: { ...CT_TYPE.title, color: COCKPIT.ink, marginTop: vs(3) },
+  kicker: { ...CT_TYPE.micro, color: C.brand },
+  title: { ...CT_TYPE.title, color: C.ink, marginTop: vs(3) },
   payout: { marginTop: vs(14) },
-  payoutValue: { ...CT_TYPE.display, color: COCKPIT.ink },
+  payoutValue: { ...CT_TYPE.display, color: C.ink },
   payoutMeta: { flexDirection: 'row', alignItems: 'center', gap: hs(8), marginTop: vs(4) },
-  perKm: { ...CT_TYPE.micro, color: COCKPIT.inkMuted },
+  perKm: { ...CT_TYPE.micro, color: C.inkMuted },
   chipRow: { flexDirection: 'row', gap: hs(6) },
   chip: { paddingHorizontal: hs(8), paddingVertical: vs(3), borderRadius: CT_RADIUS.sm },
-  chipPrepaid: { backgroundColor: COCKPIT.successSoft },
-  chipCod: { backgroundColor: COCKPIT.warningSoft },
+  chipPrepaid: { backgroundColor: C.successSoft },
+  chipCod: { backgroundColor: C.warningSoft },
   chipText: { ...CT_TYPE.micro },
-  chipPrepaidText: { color: COCKPIT.successStrong },
-  chipCodText: { color: '#92400E' },
+  chipPrepaidText: { color: C.successStrong },
+  chipCodText: { color: C.warningInk },
   // Customer tips are the rider's money in full — emerald, like every other tip surface.
   chipTip: { backgroundColor: 'rgba(22,163,74,0.12)' },
-  chipTipText: { color: COCKPIT.success },
+  chipTipText: { color: C.success },
   tripBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -382,41 +400,41 @@ const styles = StyleSheet.create({
     paddingVertical: vs(10),
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: COCKPIT.border,
+    borderColor: C.border,
   },
   tripItem: { flexDirection: 'row', alignItems: 'center', gap: hs(5) },
-  tripText: { ...CT_TYPE.strong, color: COCKPIT.ink },
+  tripText: { ...CT_TYPE.strong, color: C.ink },
   legRows: { marginTop: vs(8), gap: vs(4) },
   legRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(10) },
-  legLabel: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle },
-  legValue: { ...CT_TYPE.strong, color: COCKPIT.ink, fontVariant: ['tabular-nums'] },
+  legLabel: { ...CT_TYPE.micro, color: C.inkSubtle },
+  legValue: { ...CT_TYPE.strong, color: C.ink, fontVariant: ['tabular-nums'] },
   stops: { marginTop: vs(12) },
   stopRow: { flexDirection: 'row', gap: hs(10) },
   stopIcon: {
     width: ms(34),
     height: ms(34),
     borderRadius: ms(17),
-    backgroundColor: COCKPIT.warningSoft,
+    backgroundColor: C.warningSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dropIcon: { backgroundColor: COCKPIT.brandSoft },
+  dropIcon: { backgroundColor: C.brandSoft },
   stopBody: { flex: 1, minWidth: 0 },
-  stopLabel: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle },
-  stopName: { ...CT_TYPE.strong, color: COCKPIT.ink, marginTop: vs(1) },
-  stopAddress: { ...CT_TYPE.caption, color: COCKPIT.inkMuted, marginTop: vs(1) },
-  divider: { height: 1, backgroundColor: COCKPIT.border, marginVertical: vs(10), marginLeft: hs(44) },
+  stopLabel: { ...CT_TYPE.micro, color: C.inkSubtle },
+  stopName: { ...CT_TYPE.strong, color: C.ink, marginTop: vs(1) },
+  stopAddress: { ...CT_TYPE.caption, color: C.inkMuted, marginTop: vs(1) },
+  divider: { height: 1, backgroundColor: C.border, marginVertical: vs(10), marginLeft: hs(44) },
   actions: { marginTop: vs(18), gap: vs(6) },
   decline: { alignItems: 'center', paddingVertical: vs(12) },
-  declineText: { ...CT_TYPE.strong, color: COCKPIT.inkMuted },
+  declineText: { ...CT_TYPE.strong, color: C.inkMuted },
   toast: {
     position: 'absolute',
     left: hs(20),
     right: hs(20),
-    backgroundColor: COCKPIT.ink,
+    backgroundColor: C.ink,
     borderRadius: CT_RADIUS.md,
     paddingHorizontal: hs(16),
     paddingVertical: vs(12),
   },
-  toastText: { ...CT_TYPE.label, color: COCKPIT.onBrand, textAlign: 'center' },
+  toastText: { ...CT_TYPE.label, color: C.onInk, textAlign: 'center' },
 });

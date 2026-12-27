@@ -27,13 +27,15 @@ import {
   DPStatStrip,
   DPStatusPill,
 } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { useCockpitColors, type DeliveryTheme } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { gateway, type DeliveryOrder, type DeliveryStop, type DeliveryStopStatus } from '@/services/api/GatewayClient';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
 import { hs, ms, vs } from '@/utils/responsive';
 import { headlineRupees } from '../format';
 import { isStopDone } from '../order';
-import { activeOrderFrom } from '../activeOrder';
+import { activeOrderFrom, canFail, carriedOrders, mergeRoute, nextAction } from '../activeOrder';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import { resetToTab } from '../navigationRoutes';
 import { refreshDeliveryHeartbeat } from '../availability';
@@ -47,43 +49,9 @@ import { formatKm, type LatLng } from '../routeGeometry';
 
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'Route'>;
 
-function nextAction(stop: DeliveryStop): { label: string; status: DeliveryStopStatus } | null {
-  if (stop.status === 'DELIVERED' || stop.status === 'FAILED') return null;
-  if (stop.stopType === 'PICKUP') {
-    // AT_PICKUP → PICKED_UP completes in PickupOtpSheet with the seller's 4-digit pickup code
-    // (the same handover check as the customer OTP). There is no QR scan on this screen.
-    if (stop.status === 'PENDING') return { label: 'Arrived at store', status: 'AT_PICKUP' };
-    return null;
-  }
-  if (stop.status === 'AT_CUSTOMER') return null;
-  return { label: 'Arrived at customer', status: 'AT_CUSTOMER' };
-}
-
-function canFail(stop: DeliveryStop, pickedUpOrders: Set<string>): boolean {
-  if (stop.stopType === 'PICKUP') {
-    return stop.status === 'PENDING' || stop.status === 'AT_PICKUP';
-  }
-  return (
-    (stop.status === 'PENDING' || stop.status === 'AT_CUSTOMER') &&
-    pickedUpOrders.has(stop.deliveryOrderId)
-  );
-}
-
-/** All open stops of every accepted job, ordered by the server's global route sequence. */
-function mergeRoute(orders: DeliveryOrder[]): DeliveryStop[] {
-  return orders
-    .filter((o) => o.status === 'ACCEPTED')
-    .flatMap((o) => o.stops)
-    .sort((a, b) =>
-      a.sequence !== b.sequence ? a.sequence - b.sequence : a.stopId.localeCompare(b.stopId),
-    );
-}
-
-/** Jobs the rider is still carrying: an accepted route, or a cancelled one to hand back (RTO). */
-const carriedOrders = (orders: DeliveryOrder[]) =>
-  orders.filter((o) => o.status === 'ACCEPTED' || o.status === 'RTO');
-
 export function RouteScreen({ navigation }: Props) {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
   const insets = useSafeAreaInsets();
   const setActiveOrder = useDeliveryPartnerStore((s) => s.setActiveOrder);
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
@@ -463,7 +431,7 @@ export function RouteScreen({ navigation }: Props) {
           <View style={styles.rtoCard}>
             <View style={styles.rtoHead}>
               <View style={styles.rtoIcon}>
-                <RotateCcw size={ms(16)} color={DELIVERY.danger} strokeWidth={1.8} />
+                <RotateCcw size={ms(16)} color={C.danger} strokeWidth={1.8} />
               </View>
               <View style={styles.flex}>
                 <AppText style={styles.rtoKicker}>RETURN PARCEL TO STORE (RTO)</AppText>
@@ -556,8 +524,16 @@ export function RouteScreen({ navigation }: Props) {
                   ) : null}
                   {stop.stopType === 'DROP' && !done ? (
                     <CallCustomerButton
-                      orderId={stop.deliveryOrderId}
-                      showPstn
+                      customerPhone={stop.customerPhone}
+                      customerContact={stop.customerContact}
+                      style={styles.callAction}
+                    />
+                  ) : null}
+                  {stop.stopType === 'PICKUP' && !done ? (
+                    <CallCustomerButton
+                      customerPhone={stop.shopPhone ?? stop.phone}
+                      customerContact={stop.shopContact}
+                      peerLabel="Shop"
                       style={styles.callAction}
                     />
                   ) : null}
@@ -746,8 +722,8 @@ export function RouteScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: DELIVERY.surface },
+const makeStyles = (C: DeliveryTheme) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.surface },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -755,17 +731,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(16),
     paddingBottom: vs(8),
   },
-  title: { ...DP_TYPE.title, color: DELIVERY.ink },
+  title: { ...DP_TYPE.title, color: C.ink },
   content: {
     paddingHorizontal: hs(16),
     paddingTop: vs(12),
-    paddingBottom: DELIVERY.space.LIST_BOTTOM,
+    paddingBottom: C.space.LIST_BOTTOM,
   },
   summary: { marginBottom: vs(12) },
   summaryPrimary: { flex: 1.6 },
   summaryStat: { flex: 1 },
   rail: { marginTop: vs(14) },
-  mapWrap: { height: vs(230), overflow: 'hidden', backgroundColor: DELIVERY.surfaceAlt },
+  mapWrap: { height: vs(230), overflow: 'hidden', backgroundColor: C.surfaceAlt },
   map: { flex: 1 },
   stop: { marginBottom: vs(10) },
   stopDone: { opacity: 0.7 },
@@ -773,18 +749,18 @@ const styles = StyleSheet.create({
   seq: {
     width: ms(28),
     height: ms(28),
-    borderRadius: DELIVERY.radius.pill,
-    backgroundColor: DELIVERY.brand,
+    borderRadius: C.radius.pill,
+    backgroundColor: C.brand,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  seqDone: { backgroundColor: DELIVERY.success },
-  seqText: { ...DP_TYPE.micro, color: DELIVERY.onBrand, fontWeight: '600' },
+  seqDone: { backgroundColor: C.success },
+  seqText: { ...DP_TYPE.micro, color: C.onBrand, fontWeight: '600' },
   flex: { flex: 1 },
   stopTypeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(8) },
-  stopType: { ...DP_TYPE.micro, color: DELIVERY.inkMuted },
-  stopLabel: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600', marginTop: vs(4) },
-  stopAddress: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
+  stopType: { ...DP_TYPE.micro, color: C.inkMuted },
+  stopLabel: { ...DP_TYPE.label, color: C.ink, fontWeight: '600', marginTop: vs(4) },
+  stopAddress: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
   callAction: { marginTop: vs(10) },
   navigateAction: {
     alignSelf: 'flex-start',
@@ -792,24 +768,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: hs(14),
     paddingVertical: vs(8),
     borderRadius: ms(10),
-    borderWidth: 1,
-    borderColor: DELIVERY.brand,
+    backgroundColor: C.brandTint,
   },
-  navigateText: { ...DP_TYPE.label, color: DELIVERY.brand },
-  failText: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(4) },
+  navigateText: { ...DP_TYPE.label, color: C.brand },
+  failText: { ...DP_TYPE.caption, color: C.danger, marginTop: vs(4) },
   qr: {
     width: '62%',
     aspectRatio: 1,
     alignSelf: 'center',
     marginTop: vs(10),
-    borderRadius: DELIVERY.radius.md,
-    backgroundColor: DELIVERY.card,
-    borderWidth: 1,
-    borderColor: DELIVERY.border,
+    borderRadius: C.radius.md,
+    backgroundColor: C.card,
   },
   payHint: {
     ...DP_TYPE.caption,
-    color: DELIVERY.inkMuted,
+    color: C.inkMuted,
     marginTop: vs(8),
     marginBottom: vs(8),
     textAlign: 'center',
@@ -817,36 +790,34 @@ const styles = StyleSheet.create({
   actionGap: { marginTop: vs(12) },
   photoAction: {
     alignSelf: 'flex-start',
-    minHeight: DELIVERY.touch.min,
+    minHeight: C.touch.min,
     justifyContent: 'center',
     marginTop: vs(8),
   },
-  photoText: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.brand },
-  photoTextFailed: { color: DELIVERY.danger },
-  resendRow: { alignSelf: 'center', minHeight: DELIVERY.touch.min, justifyContent: 'center' },
-  resendText: { ...DP_TYPE.caption, color: DELIVERY.brand, fontWeight: '600' },
-  otpNotice: { ...DP_TYPE.caption, color: DELIVERY.success, textAlign: 'center', marginBottom: vs(8) },
+  photoText: { ...DP_TYPE.caption, fontWeight: '600', color: C.brand },
+  photoTextFailed: { color: C.danger },
+  resendRow: { alignSelf: 'center', minHeight: C.touch.min, justifyContent: 'center' },
+  resendText: { ...DP_TYPE.caption, color: C.brand, fontWeight: '600' },
+  otpNotice: { ...DP_TYPE.caption, color: C.success, textAlign: 'center', marginBottom: vs(8) },
   failButton: {
     alignItems: 'center',
-    minHeight: DELIVERY.touch.min,
+    minHeight: C.touch.min,
     justifyContent: 'center',
     marginTop: vs(6),
   },
-  failButtonText: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.danger },
+  failButtonText: { ...DP_TYPE.caption, fontWeight: '600', color: C.danger },
   failureBox: {
     marginTop: vs(12),
     paddingTop: vs(10),
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: DELIVERY.border,
+    borderTopColor: C.border,
   },
-  cancelText: { ...DP_TYPE.caption, fontWeight: '600', color: DELIVERY.inkMuted },
-  error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },
+  cancelText: { ...DP_TYPE.caption, fontWeight: '600', color: C.inkMuted },
+  error: { ...DP_TYPE.caption, color: C.danger, marginBottom: vs(10) },
   rtoCard: {
     padding: hs(16),
-    borderRadius: DELIVERY.radius.lg,
-    backgroundColor: DELIVERY.dangerTint,
-    borderWidth: 1,
-    borderColor: DELIVERY.danger,
+    borderRadius: C.radius.lg,
+    backgroundColor: C.dangerTint,
     marginBottom: vs(12),
     gap: vs(6),
   },
@@ -857,10 +828,10 @@ const styles = StyleSheet.create({
     borderRadius: ms(17),
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: DELIVERY.card,
+    backgroundColor: C.card,
   },
-  rtoKicker: { ...DP_TYPE.micro, color: DELIVERY.danger, fontWeight: '600', letterSpacing: 0.4 },
-  rtoTitle: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
-  rtoAddress: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
-  rtoNote: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
+  rtoKicker: { ...DP_TYPE.micro, color: C.danger, fontWeight: '600', letterSpacing: 0.4 },
+  rtoTitle: { ...DP_TYPE.label, color: C.ink, fontWeight: '600' },
+  rtoAddress: { ...DP_TYPE.caption, color: C.inkMuted },
+  rtoNote: { ...DP_TYPE.caption, color: C.inkMuted },
 });

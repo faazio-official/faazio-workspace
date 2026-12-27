@@ -496,3 +496,19 @@ func TestCampaignSectorGuard(t *testing.T) {
 		t.Fatalf("unknown product must be not-found: found=%v err=%v", found, err)
 	}
 }
+
+func TestNormalizeOfferSplitAlwaysSumsTo10000(t *testing.T) {
+	seller := 3500
+	s, p, err := NormalizeOfferSplit(&seller)
+	if err != nil || s+p != 10000 || p != 6500 {
+		t.Fatalf("split = %d/%d err=%v, want 3500/6500", s, p, err)
+	}
+	neg := -1
+	if _, _, err := NormalizeOfferSplit(&neg); err == nil {
+		t.Fatal("negative seller share must fail")
+	}
+	over := 10001
+	if _, _, err := NormalizeOfferSplit(&over); err == nil {
+		t.Fatal("seller share above 10000 must fail")
+	}
+}

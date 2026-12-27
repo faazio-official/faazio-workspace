@@ -296,9 +296,10 @@ export function ZoneLeafletFallback({
           maxZoom: 16,
           zoomSnap: 0.25,
           zoomDelta: 0.5,
-          zoomControl: true,
+          zoomControl: false,
           attributionControl: true,
         });
+        L.control.zoom({ position: "bottomright" }).addTo(map);
         mapRef.current = map;
 
         // Stable panes: district dots under zone fills, zone fills under hex outlines,

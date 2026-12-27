@@ -208,19 +208,19 @@ type ContractTier struct {
 // VendorSeed is one VENDOR created alongside an onboarding account. Commercial fields belong to the
 // shop and are written to directory.stores.
 type VendorSeed struct {
-	Name                   string
-	App                    string
-	StateCode              string
-	Address                string
-	Phone                  string
-	Hours                  string
-	OpenTime               string
-	CloseTime              string
-	Latitude               *float64
-	Longitude              *float64
-	PlatformFeePct         int
-	SellerCategoryID       string
-	SellerSubCategoryID    string
+	Name                string
+	App                 string
+	StateCode           string
+	Address             string
+	Phone               string
+	Hours               string
+	OpenTime            string
+	CloseTime           string
+	Latitude            *float64
+	Longitude           *float64
+	PlatformFeePct      int
+	SellerCategoryID    string
+	SellerSubCategoryID string
 	// 0211: every leaf the merchant picked under SellerCategoryID. When it is non-empty the first
 	// element is written to seller_subcategory_id as well (the catalogue binding older reads use).
 	SellerSubCategoryIDs []string
@@ -237,6 +237,8 @@ type VendorSeed struct {
 	DrugLicenseNumber      string
 	DrugLicenseCertKey     string
 	DrugLicenseCertAssetID string
+	PharmacistName         string
+	PharmacistRegNo        string
 	// ShopPhotos are the public shop-front gallery attached to this vendor. At least one is required:
 	// a shop with no picture is not reviewable. Asset IDs are DRAFT media rows the caller uploaded;
 	// the create transaction claims them (contracts.PhotoClaimer) and stores the resulting keys.
@@ -320,9 +322,9 @@ type Vendor struct {
 	SellerCategoryID string `json:"sellerCategoryId,omitempty"`
 	// SellerSubCategoryID is the finer taxonomy row picked in the app under SellerCategoryID;
 	// SellerCategoryName/SellerSubCategoryName are resolved on read (taxonomy.categories join).
-	SellerSubCategoryID    string `json:"sellerSubCategoryId,omitempty"`
-	SellerCategoryName     string `json:"sellerCategoryName,omitempty"`
-	SellerSubCategoryName  string `json:"sellerSubCategoryName,omitempty"`
+	SellerSubCategoryID   string `json:"sellerSubCategoryId,omitempty"`
+	SellerCategoryName    string `json:"sellerCategoryName,omitempty"`
+	SellerSubCategoryName string `json:"sellerSubCategoryName,omitempty"`
 	// 0211: every leaf the shop registered under (seller_subcategory_id is still the first one) and
 	// its Food diet (VEG / NON_VEG / BOTH).
 	SellerSubCategoryIDs []string `json:"sellerSubCategoryIds,omitempty"`
@@ -345,14 +347,16 @@ type Vendor struct {
 	CloseTime string `json:"closeTime,omitempty"`
 	// ShowSellerName/ShowAddress are this shop's own customer-visibility flags (0169). The account
 	// rollup is the AND over its shops, so one hidden shop cannot be read from the account value.
-	ShowSellerName bool `json:"showSellerName"`
-	ShowAddress    bool `json:"showAddress"`
+	ShowSellerName         bool   `json:"showSellerName"`
+	ShowAddress            bool   `json:"showAddress"`
 	FSSAINumber            string `json:"fssaiNumber,omitempty"`
 	FSSAICertKey           string `json:"fssaiCertKey,omitempty"`
 	FSSAICertAssetID       string `json:"fssaiCertAssetId,omitempty"`
 	DrugLicenseNumber      string `json:"drugLicenseNumber,omitempty"`
 	DrugLicenseCertKey     string `json:"drugLicenseCertKey,omitempty"`
 	DrugLicenseCertAssetID string `json:"drugLicenseCertAssetId,omitempty"`
+	PharmacistName         string `json:"pharmacistName,omitempty"`
+	PharmacistRegNo        string `json:"pharmacistRegNo,omitempty"`
 	StateCode              string `json:"stateCode,omitempty"`
 	DistrictCode           string `json:"districtCode,omitempty"`
 	// The shop's own identity + location, as captured during onboarding (directory.stores).
@@ -1053,8 +1057,8 @@ const (
 // FindActiveConflict returns the account a new submission collides with. The identity lock matches
 // TWO identifiers against the live applications (PENDING_REVIEW, ACTIVE or SUSPENDED):
 //
-//	1. the normalised ten-digit SHOP phone (a non-rejected directory.stores.phone),
-//	2. the lower-cased contact email (sellers.sellers.contact_email).
+//  1. the normalised ten-digit SHOP phone (a non-rejected directory.stores.phone),
+//  2. the lower-cased contact email (sellers.sellers.contact_email).
 //
 // matchedField names which one collided ("shop_phone", "email", or "both" for the shop phone +
 // email), and the handler answers 409 application_already_exists instead of inserting a second row for
@@ -1215,10 +1219,10 @@ func (r *Repo) findConflict(ctx context.Context, where, value, field string) (Ex
 // findEmailConflict returns the FIRST live account that already owns email, across every role, so a
 // seller's contact_email can never be pointed at an address another account signs in with:
 //
-//	1. admins.portal_users — every live login (SUPER_ADMIN and its delegated tiers, a DISTRICT_ADMIN,
-//	   another seller's owner login) whose seller_id is not this seller,
-//	2. admins.district_admins — a pending district-admin invite that has no portal login yet,
-//	3. sellers.sellers — any other seller application/account holding the address.
+//  1. admins.portal_users — every live login (SUPER_ADMIN and its delegated tiers, a DISTRICT_ADMIN,
+//     another seller's owner login) whose seller_id is not this seller,
+//  2. admins.district_admins — a pending district-admin invite that has no portal login yet,
+//  3. sellers.sellers — any other seller application/account holding the address.
 //
 // One query, one row: an admin login is checked before a roster row and a roster row before another
 // seller's application, so a single address names the most privileged account that owns it.
@@ -1362,6 +1366,7 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 		       coalesce(st.fssai_cert_key,''), coalesce(st.fssai_cert_asset_id,''),
 		       coalesce(st.drug_license_number,''), coalesce(st.drug_license_cert_key,''),
 		       coalesce(st.drug_license_cert_asset_id,''),
+		       coalesce(st.pharmacist_name,''), coalesce(st.pharmacist_reg_no,''),
 		       coalesce(st.state_code,''), coalesce(s.district_code,''),
 		       coalesce(st.address,''), coalesce(st.phone,''), coalesce(st.hours,''),
 		       st.latitude, st.longitude,
@@ -1394,6 +1399,7 @@ func (r *Repo) Vendors(ctx context.Context, sellerID string) ([]Vendor, error) {
 			&v.SellerCategoryID, &v.SellerSubCategoryID, &v.SellerCategoryName, &v.SellerSubCategoryName,
 			&v.FSSAINumber, &v.FSSAICertKey, &v.FSSAICertAssetID,
 			&v.DrugLicenseNumber, &v.DrugLicenseCertKey, &v.DrugLicenseCertAssetID,
+			&v.PharmacistName, &v.PharmacistRegNo,
 			&v.StateCode, &v.DistrictCode, &v.Address, &v.Phone, &v.Hours,
 			&v.Latitude, &v.Longitude, &v.PhotoKeys, &v.PhotoAssetIDs,
 			&v.SellerSubCategoryIDs, &v.DietaryMode,
@@ -1692,21 +1698,23 @@ func (r *Repo) CreateExtended(ctx context.Context, userID string, s Seller, bank
 		stage = "write_store"
 		if _, err := tx.Exec(ctx, `
 			insert into directory.stores
-			  (id, app, name, seller_id, state_code, address, phone, hours, open_time, close_time, latitude, longitude,
+			  (id, app, name, seller_id, state_code, district_code, address, phone, hours, open_time, close_time, latitude, longitude,
 			   platform_fee_pct, seller_category_id, seller_subcategory_id, fssai_number, fssai_cert_key, fssai_cert_asset_id,
 			   drug_license_number, drug_license_cert_key, drug_license_cert_asset_id,
 			   bank_name, bank_account_number, bank_ifsc, bank_beneficiary_name, is_live,
-			   photo_keys, photo_asset_ids, seller_subcategory_ids, dietary_mode, seller_category_ids)
-			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10,
+			   photo_keys, photo_asset_ids, seller_subcategory_ids, dietary_mode, seller_category_ids,
+			   pharmacist_name, pharmacist_reg_no)
+			values ($1, $2::app_brand, $3, $4, nullif($5,''), nullif($33,''), nullif($6,''), nullif($7,''), nullif($8,''), $9, $10,
 			        $11, $12, $13, nullif($14,''), nullif($15,''), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, false,
 			        $26, $27, coalesce($28, '{}'::text[]), coalesce(nullif($29, ''), 'BOTH'),
-			        coalesce($30, '{}'::text[]))`,
+			        coalesce($30, '{}'::text[]), $31, $32)`,
 			"store-"+shortID(), v.App, v.Name, created.SellerID, v.StateCode, v.Address, v.Phone, v.Hours,
 			defaultClock(v.OpenTime, "09:00"), defaultClock(v.CloseTime, "21:00"),
 			v.Latitude, v.Longitude, fee, v.SellerCategoryID, v.SellerSubCategoryID, v.FSSAINumber, v.FSSAICertKey, v.FSSAICertAssetID,
 			v.DrugLicenseNumber, v.DrugLicenseCertKey, v.DrugLicenseCertAssetID,
 			v.BankName, v.BankAccountNumber, v.BankIFSC, v.BankBeneficiary,
-			photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode, v.SellerCategoryIDs); err != nil {
+			photoKeys, photoIDs, v.SellerSubCategoryIDs, v.DietaryMode, v.SellerCategoryIDs,
+			v.PharmacistName, v.PharmacistRegNo, created.DistrictCode); err != nil {
 			if conflict := conflictErr(err); conflict != nil {
 				return Seller{}, conflict
 			}
@@ -1871,7 +1879,8 @@ func (r *Repo) SetStatus(ctx context.Context, id, status, reason, actorID string
 	switch status {
 	case "ACTIVE":
 		if _, err := tx.Exec(ctx, `
-			update directory.stores set approval_status = 'ACTIVE'::seller_status, is_live = true, updated_at = now()
+			update directory.stores set approval_status = 'ACTIVE'::seller_status, is_live = true, updated_at = now(),
+			       district_code = coalesce(district_code, nullif((select s.district_code from sellers.sellers s where s.seller_id = $1), ''))
 			 where seller_id = $1`, id); err != nil {
 			return Seller{}, false, err
 		}
@@ -2103,6 +2112,8 @@ type StoreApplicationUpdate struct {
 	DrugLicenseNumber   string
 	DrugLicenseFileKey  string
 	DrugLicenseAssetID  string
+	PharmacistName      string
+	PharmacistRegNo     string
 	// Address/Latitude/Longitude are what a seller fills in on "Set up your shop" when the shop row
 	// carries no address or map pin yet (0232). Empty/nil leaves the stored value alone.
 	Address   string
@@ -2162,11 +2173,13 @@ func (r *Repo) UpdateStoreApplication(ctx context.Context, sellerID, storeID str
 		       address = coalesce(nullif($12,''), address),
 		       latitude = coalesce($13, latitude),
 		       longitude = coalesce($14, longitude),
+		       pharmacist_name = coalesce(nullif($15,''), pharmacist_name),
+		       pharmacist_reg_no = coalesce(nullif($16,''), pharmacist_reg_no),
 		       updated_at = now()
 		 where id = $1 and seller_id = $2`, storeID, sellerID, in.SellerCategoryID, in.SellerSubCategoryID,
 		in.ApprovalStatus, in.FSSAINumber, in.FSSAIFileKey, in.FSSAIAssetID,
 		in.DrugLicenseNumber, in.DrugLicenseFileKey, in.DrugLicenseAssetID,
-		in.Address, in.Latitude, in.Longitude)
+		in.Address, in.Latitude, in.Longitude, in.PharmacistName, in.PharmacistRegNo)
 	if err != nil {
 		return Seller{}, false, err
 	}
@@ -2840,16 +2853,16 @@ type sellerScan struct {
 	partnerAt   *time.Time
 	ipAt        *time.Time
 	validatedAt *time.Time
-	history      []byte
-	createdAt    time.Time
-	lat, lng     *float64
-	fee          *int
-	photos       []byte
-	assignedAt   *time.Time
-	approvedAt   *time.Time
-	deletionAt   *time.Time
-	legalRaw     []byte
-	setupAt      *time.Time
+	history     []byte
+	createdAt   time.Time
+	lat, lng    *float64
+	fee         *int
+	photos      []byte
+	assignedAt  *time.Time
+	approvedAt  *time.Time
+	deletionAt  *time.Time
+	legalRaw    []byte
+	setupAt     *time.Time
 }
 
 // dest returns the scan targets in sellerColumns order. Both seller readers share it so a new
@@ -3228,10 +3241,10 @@ func rawJSON(value string) json.RawMessage {
 
 func scanDetailRequest(row rowScanner) (SellerDetailChangeRequest, error) {
 	var (
-		d                     SellerDetailChangeRequest
-		current, requested    string
-		reviewedAt            *time.Time
-		createdAt, updatedAt  time.Time
+		d                    SellerDetailChangeRequest
+		current, requested   string
+		reviewedAt           *time.Time
+		createdAt, updatedAt time.Time
 	)
 	if err := row.Scan(&d.RequestID, &d.SellerID, &d.StoreID, &d.RequestType, &current, &requested,
 		&d.SellerNote, &d.Status, &d.OwnerName, &d.SellerPhone, &d.ShopName, &d.ReviewedBy,
@@ -4143,7 +4156,6 @@ func (r *Repo) SellerApps(ctx context.Context, sellerID string) ([]string, error
 	return out, rows.Err()
 }
 
-
 /* ------------------- seller truth: readiness, phone proof, agreements (0232) ------------------ */
 
 // FindConflictByShopPhone returns the account that owns a normalised shop phone (directory.stores)
@@ -4637,7 +4649,6 @@ func kycByType(ctx context.Context, q execQuerier, sellerID, docType string) (Ky
 	d.UploadedAt = uploadedAt.UTC().Format(time.RFC3339)
 	return d, nil
 }
-
 
 // StoreHasLicenceCert reports whether one shop already carries its licence certificate file (the
 // fssai_* pair for FOOD and MART, the drug_license_* pair for PHARMA). The setup screen fills in a

@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/faazio/server/gateway/internal/platform/contact"
 )
 
 // Vehicle types mirror the delivery_vehicle_type enum.
@@ -310,11 +312,21 @@ type Stop struct {
 	Latitude        *float64 `json:"latitude,omitempty"`
 	Longitude       *float64 `json:"longitude,omitempty"`
 	CustomerName    string   `json:"customerName,omitempty"`
-	// CustomerPhone is used only to persist/route the stop; it is never projected to a client.
-	// Mobile call flows use the masked call session (0104), not a raw number.
-	CustomerPhone string `json:"-"`
+	// CustomerPhone is projected only on a rider's accepted, active DROP stop (see orderByID) so the
+	// rider can tap-to-call the customer; blank everywhere else (offer/ASSIGNED, history, internal).
+	CustomerPhone string `json:"customerPhone,omitempty"`
 	RequiresOTP   bool   `json:"requiresOtp"`
 	FailureReason string `json:"failureReason,omitempty"`
+	// ShopPhone is the pickup store's contact phone (directory.stores.phone, never the owner's
+	// personal number and never a fallback): set only on PICKUP stops of the assigned rider's
+	// ACCEPTED job (and RTO hand-back), null otherwise. Used for direct tel: calling the seller.
+	ShopPhone string `json:"shopPhone,omitempty"`
+	// ShopContact is the structured direct-call view of ShopPhone on the PICKUP stop of an active
+	// ACCEPTED/RTO job; present (available or honestly unavailable) only for that window.
+	ShopContact *contact.ContactView `json:"shopContact,omitempty"`
+	// CustomerContact is the structured direct-call view of CustomerPhone (per stop, never shared
+	// across stacked orders). Present only for the assigned rider's accepted DROP stop.
+	CustomerContact *contact.ContactView `json:"customerContact,omitempty"`
 	ArrivedAt     string `json:"arrivedAt,omitempty"`
 	CompletedAt   string `json:"completedAt,omitempty"`
 	// PickupVerifiedAt is set by the seller-QR scan (0088). A PICKUP stop may not transition to
@@ -367,7 +379,10 @@ type Order struct {
 	// the rider still has to hand the goods back at the store.
 	RTOAt     string `json:"rtoAt,omitempty"`
 	RTOReason string `json:"rtoReason,omitempty"`
-	Stops     []Stop `json:"stops"`
+	// ShopContact is the pickup store's direct phone (directory.stores.phone) for the assigned
+	// rider's ACCEPTED/RTO job. Honest unavailable view when the store has no phone on file.
+	ShopContact *contact.ContactView `json:"shopContact,omitempty"`
+	Stops       []Stop               `json:"stops"`
 	// Polyline is the Google-encoded line through the ordered stop coordinates. The rider route
 	// endpoint computes it on read; it is not persisted.
 	Polyline string `json:"polyline,omitempty"`

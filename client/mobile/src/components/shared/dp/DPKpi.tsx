@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import AppText from '@/components/AppText';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { hs, vs } from '@/utils/responsive';
 
 export type DPKpiSize = 'lead' | 'default';
@@ -17,10 +19,8 @@ interface DPKpiCardProps {
 }
 
 /**
- * Stat card: a label and a big figure. Hierarchy is size and colour, not weight
- * (`docs/UI_DESIGN_SYSTEM.md` §3 Pass 7 — stat cards are numbers, no sparklines,
- * mini bars or filler icons). Sizes vary so one figure leads instead of a row of
- * equal boxes.
+ * Stat cell: a label and a big tabular figure on a borderless tonal wash. Hierarchy is
+ * size and colour, not weight.
  */
 export function DPKpiCard({
   label,
@@ -30,6 +30,8 @@ export function DPKpiCard({
   accessibilityLabel,
   style,
 }: DPKpiCardProps) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const lead = size === 'lead';
   const body = (
     <>
@@ -66,24 +68,26 @@ interface DPKpiStripProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** Row of KPI cards (reference "Today's progress" grid). */
+/** Row of KPI cells (reference "Today's progress" grid). */
 export function DPKpiStrip({ children, style }: DPKpiStripProps) {
-  return <View style={[styles.strip, style]}>{children}</View>;
+  return <View style={[baseStyles.strip, style]}>{children}</View>;
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   strip: { flexDirection: 'row', gap: hs(10) },
-  card: {
-    flex: 1,
-    backgroundColor: DELIVERY.card,
-    borderRadius: DELIVERY.radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: DELIVERY.border,
-    padding: hs(12),
-  },
-  cardLead: { flex: 1.6 },
-  pressed: { opacity: 0.85 },
-  value: { ...DP_TYPE.title, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
-  valueLead: { ...DP_TYPE.display, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
-  label: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
 });
+
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    card: {
+      flex: 1,
+      backgroundColor: C.hudSoft,
+      borderRadius: DELIVERY.radius.lg,
+      padding: hs(12),
+    },
+    cardLead: { flex: 1.6 },
+    pressed: { opacity: 0.85 },
+    value: { ...DP_TYPE.title, color: C.ink, fontVariant: ['tabular-nums'] },
+    valueLead: { ...DP_TYPE.display, color: C.ink, fontVariant: ['tabular-nums'] },
+    label: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+  });

@@ -1,0 +1,74 @@
+# Isolated local E2E stack for the place-to-accept simulation.
+# Dedicated ports so the developer's dev Postgres/Valkey/Mongo keep running untouched:
+#   Postgres 127.0.0.1:25432 | Valkey 127.0.0.1:26379 | Mongo 127.0.0.1:23017 | Gateway 127.0.0.1:28080
+# Project name is pinned so `docker compose -p faazio-e2e down -v` only ever touches this stack.
+# All credentials live in generated, gitignored env files (e2e/artifacts/*.env), written by
+# e2e/scripts/reset-and-boot.sh. Never committed.
+name: faazio-e2e
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    env_file:
+      - artifacts/pg.env
+    ports:
+      - "127.0.0.1:25432:5432"
+    volumes:
+      - faaziodb_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:26379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  mongo:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_DATABASE: faazioe2e
+    ports:
+      - "127.0.0.1:23017:27017"
+    volumes:
+      - faaziodb_mongodata:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" | grep 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  gateway:
+    build: ../server/gateway
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    env_file:
+      - artifacts/gateway.env
+    environment:
+      # Local-only filesystem object store for the E2E harness (never set in production).
+      LOCAL_MEDIA_DIR: /data/media
+      # Local-only dev/test RoadMatrix (haversine) when no Google Routes key exists; never set in production.
+      LOCAL_STRAIGHT_LINE_MATRIX: "true"
+    # The local media bind mount is root-owned; production keeps the image's nonroot user.
+    user: "0:0"
+    volumes:
+      - ./artifacts/media:/data/media
+    ports:
+      - "127.0.0.1:28080:8080"
+
+volumes:
+  faaziodb_pgdata:
+  faaziodb_mongodata:

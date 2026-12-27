@@ -1,9 +1,13 @@
 "use client";
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { CloudRain, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { SuperHubTabs } from "@/components/admin/SuperHubTabs";
+import { TaxSettingsPanel } from "@/components/admin/TaxSettingsPanel";
+import { TaxRuleLedger } from "@/components/admin/TaxRuleLedger";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SectionCard } from "@/components/patterns/SectionCard";
 import { DataShell, EmptyState } from "@/components/patterns/DataState";
 import { Button } from "@/components/ui/button";
@@ -137,15 +141,29 @@ function SuperGSTRates() {
       <SuperHubTabs hub="fees" />
 
       <PageHeader
-        title="GST Rates"
-        description="Named slabs — checkout tax follows the category."
+        title="GST & Tax Control"
+        description="Live slabs, platform tax defaults, and the versioned tax-rule ledger."
         actions={
-          <Button size="sm" className="gap-2" onClick={openCreate}>
-            <Plus className="size-4" /> New GST rate
-          </Button>
+          <>
+            <Button asChild size="sm" variant="outline" className="gap-2">
+              <Link href="/admin/super/weather">
+                <CloudRain className="size-4" /> Weather control
+              </Link>
+            </Button>
+            <Button size="sm" className="gap-2" onClick={openCreate}>
+              <Plus className="size-4" /> New GST rate
+            </Button>
+          </>
         }
       />
 
+      <Tabs defaultValue="slabs">
+        <TabsList className="flex h-auto w-full flex-wrap justify-start">
+          <TabsTrigger value="slabs">Category GST Rates</TabsTrigger>
+          <TabsTrigger value="settings">Platform Tax Settings</TabsTrigger>
+          <TabsTrigger value="ledger">Tax Rule Ledger</TabsTrigger>
+        </TabsList>
+        <TabsContent value="slabs" className="mt-4">
       <DataShell
         loading={loading}
         error={error ?? undefined}
@@ -218,6 +236,14 @@ function SuperGSTRates() {
           })}
         </div>
       </DataShell>
+        </TabsContent>
+        <TabsContent value="settings" className="mt-4">
+          <TaxSettingsPanel />
+        </TabsContent>
+        <TabsContent value="ledger" className="mt-4">
+          <TaxRuleLedger />
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-md">

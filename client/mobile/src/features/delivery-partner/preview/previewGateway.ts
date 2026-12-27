@@ -12,14 +12,19 @@ import { Image } from 'react-native';
 import { gateway, GatewayHttpError } from '@/services/api/GatewayClient';
 import type {
   DeliveryCall,
+  DeliveryEarnings,
   DeliveryFaceStatus,
   DeliveryFaceVerification,
   DeliveryPartnerRider,
+  DeliveryPocketSummary,
+  DeliveryPreferences,
   DeliverySlotBooking,
   DeliverySlotRef,
   DeliverySlotView,
   DeliveryStopStatus,
   DeliveryZoneResolution,
+  GoOnlineResponse,
+  PartnerContent,
 } from '@/services/api/GatewayClient';
 import { readSimulationEmbedding } from '@/delivery/face/simulation';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
@@ -148,6 +153,81 @@ function previewSlotGrid(): DeliverySlotView[] {
     }
   }
   return slots;
+}
+
+let previewPreferences: DeliveryPreferences = {
+  darkTheme: false,
+  appLanguage: 'en',
+  audioLanguage: 'en',
+  supportLanguage: 'en',
+  orderAlertSound: 'default',
+};
+
+function previewPartnerContent(): PartnerContent {
+  return {
+    benefits: [
+      { key: 'weekly_payout', title: 'Weekly payout', description: 'Every Monday to your bank account', enabled: true, sortOrder: 1, config: {} },
+      { key: 'insurance', title: 'Accident cover', description: 'On-shift cover up to ₹2,00,000', enabled: true, sortOrder: 2, config: {} },
+    ],
+    enabled: { weekly_payout: true, insurance: true },
+    stories: [
+      { id: 'preview-story-1', title: 'A day on the Tiruchirappalli routes', mediaUrl: 'https://faazio.com/stories/ttc', sortOrder: 1 },
+    ],
+    videos: [
+      {
+        id: 'preview-video-1',
+        title: 'Safe handover checklist',
+        videoUrl: 'https://faazio.com/training/handover',
+        durationSeconds: 180,
+        viewCount: 1240,
+        likeCount: 96,
+        sortOrder: 1,
+      },
+    ],
+    audioUrl: 'https://faazio.com/audio/welcome.mp3',
+    audioLanguage: previewPreferences.audioLanguage,
+    fleetCoach: { id: 'preview-coach-1', name: 'Suresh R.', phone: '9876500011', zoneId: 'ttc' },
+    assignedStore: { id: 'preview-store-1', name: 'Annapoorna Hotel', latitude: PREVIEW_COORDINATES.latitude, longitude: PREVIEW_COORDINATES.longitude },
+    assignedZone: { zoneId: 'ttc', zoneCode: 'TTC', zoneName: 'Tiruchirappalli' },
+    watchVideoUrl: 'https://faazio.com/training/welcome',
+  };
+}
+
+function previewEarnings(period: 'day' | 'week' | 'month'): DeliveryEarnings {
+  const summary = payoutSummary();
+  const orderEarningPaisa = summary.paidPaisa + summary.pendingPaisa;
+  const incentivePaisa = summary.incentivesPaidPaisa ?? 0;
+  const tipsPaisa = summary.tipsPaisa ?? 0;
+  const deductionsPaisa = 0;
+  const totalNetPaisa = orderEarningPaisa + incentivePaisa + tipsPaisa - deductionsPaisa;
+  const days = period === 'day' ? 1 : period === 'week' ? 7 : 30;
+  const buckets = Array.from({ length: Math.min(days, 7) }, (_, i) => {
+    const offset = days - 1 - i;
+    const date = previewIstDate(-offset);
+    return {
+      key: date,
+      label: date.slice(5),
+      startDate: date,
+      endDate: date,
+      totalPaisa: i === Math.min(days, 7) - 1 ? totalNetPaisa : 0,
+    };
+  });
+  return {
+    period,
+    anchor: previewIstDate(0),
+    fromDate: previewIstDate(-(days - 1)),
+    toDate: previewIstDate(0),
+    label: period === 'day' ? 'Today' : period === 'week' ? 'This week' : 'This month',
+    prevAnchor: previewIstDate(-days),
+    nextAnchor: previewIstDate(days),
+    orderEarningPaisa,
+    incentivePaisa,
+    otherEarningsPaisa: tipsPaisa,
+    deductionsPaisa,
+    totalNetPaisa,
+    buckets,
+    kpis: { earningsPerHourPaisa: Math.round(totalNetPaisa / Math.max(1, days * 6)), orders: getPreviewState().orders.filter((o) => o.status === 'COMPLETED').length, loginHours: days * 6 },
+  };
 }
 
 /**
@@ -489,6 +569,162 @@ export function installPreviewGateway(): void {
         if (index >= 0) grid[index] = { ...grid[index], status: 'BOOKED' };
       }
       return { booked: refs.length, slots: grid };
+    },
+    async cancelDeliverySlots(refs: DeliverySlotRef[]): Promise<{ cancelled: number; grid: DeliverySlotView[] }> {
+      assertPreviewOnline();
+      for (const ref of refs) previewBookedHours.delete(`${ref.date}:${ref.hour}`);
+      return { cancelled: refs.length, grid: previewSlotGrid() };
+    },
+    async getDeliveryBookedSlots(): Promise<{ slots: DeliverySlotView[]; activeNow: boolean }> {
+      assertPreviewOnline();
+      const slots = previewSlotGrid().filter((slot) => previewBookedHours.has(`${slot.date}:${slot.hour}`));
+      return { slots, activeNow: getPreviewState().online };
+    },
+    async goDeliveryOnline(): Promise<GoOnlineResponse> {
+      assertPreviewOnline();
+      const profile = getPreviewState().profile;
+      if (profile.status === 'SUSPENDED') {
+        return {
+          status: 'SUSPENDED',
+          online: false,
+          reason: 'Account under review',
+          message: 'Your rider account is suspended. Contact support to resolve it.',
+          faceCheckRequired: false,
+        };
+      }
+      setOnline(true);
+      useDeliveryPartnerStore.setState({ online: true });
+      return {
+        status: 'READY',
+        online: true,
+        message: 'You are online',
+        zoneCode: 'TTC',
+        zoneName: 'Tiruchirappalli',
+        faceCheckRequired: false,
+      };
+    },
+    async getDeliveryPreferences(): Promise<DeliveryPreferences> {
+      assertPreviewOnline();
+      return { ...previewPreferences };
+    },
+    async updateDeliveryPreferences(patch: Partial<DeliveryPreferences>): Promise<DeliveryPreferences> {
+      assertPreviewOnline();
+      previewPreferences = { ...previewPreferences, ...patch };
+      return { ...previewPreferences };
+    },
+    async getDeliveryPartnerContent(): Promise<PartnerContent> {
+      assertPreviewOnline();
+      return previewPartnerContent();
+    },
+    async getDeliveryPartnerAssets() {
+      assertPreviewOnline();
+      return {
+        assets: [
+          { id: 'preview-asset-bag', name: 'Faazio delivery bag', kind: 'BAG', details: 'Issued at Lalgudi hub', assignedAt: '2026-11-02T09:00:00Z' },
+          { id: 'preview-asset-jacket', name: 'Rider jacket', kind: 'UNIFORM', details: 'Size L' },
+        ],
+      };
+    },
+    async getDeliveryPartnerAgreements() {
+      assertPreviewOnline();
+      return {
+        agreements: [
+          { id: 'preview-agreement-1', title: 'Partner terms of service', pdfUrl: 'https://faazio.com/terms', signedAt: '2026-10-28T10:15:00Z' },
+        ],
+      };
+    },
+    async getDeliveryEarnings(period: 'day' | 'week' | 'month'): Promise<DeliveryEarnings> {
+      assertPreviewOnline();
+      return previewEarnings(period);
+    },
+    async getDeliveryPocket(): Promise<DeliveryPocketSummary> {
+      assertPreviewOnline();
+      const summary = payoutSummary();
+      const now = new Date();
+      const balance = summary.paidPaisa + summary.pendingPaisa;
+      return {
+        balancePaisa: balance,
+        availableCashLimitPaisa: 2500000,
+        customerTipsPaisa: summary.tipsPaisa ?? 0,
+        pendingWithdrawalsPaisa: 0,
+        withdraw: { enabled: true, minPaisa: 100000 },
+        deposit: { methods: ['upi', 'bank'] },
+        latestPayout: {
+          batchId: 'preview-batch-1',
+          status: 'PAID',
+          netPaisa: balance,
+          periodStart: previewIstDate(-7),
+          periodEnd: previewIstDate(0),
+        },
+        cycle: { from: previewIstDate(-7), to: now.toISOString().slice(0, 10) },
+      };
+    },
+    async withdrawDeliveryPocket(amountPaisa: number, idempotencyKey: string) {
+      assertPreviewOnline();
+      return { withdrawalId: `preview-withdrawal-${idempotencyKey.slice(0, 8)}`, amountPaisa, status: 'PENDING', replayed: false };
+    },
+    async getDeliveryPocketStatement(limit = 50) {
+      assertPreviewOnline();
+      return {
+        entries: getPreviewState().payouts.slice(0, limit).map((row) => ({
+          id: `preview-stmt-${row.payoutId ?? row.orderId}`,
+          type: 'PAYOUT',
+          label: `Payout for ${row.orderId}`,
+          amountPaisa: row.totalPaisa,
+          at: row.paidAt ?? row.createdAt ?? new Date().toISOString(),
+          status: row.status,
+        })),
+      };
+    },
+    async getDeliveryDeductionStatement() {
+      assertPreviewOnline();
+      return { entries: [] };
+    },
+    async getDeliveryTipsStatement(limit = 50) {
+      assertPreviewOnline();
+      return {
+        entries: getPreviewState()
+          .orders.filter((order) => order.status === 'COMPLETED' && order.tipPaisa)
+          .slice(0, limit)
+          .map((order) => ({ orderId: order.orderId, paisa: order.tipPaisa ?? 0, deliveredAt: order.completedAt })),
+      };
+    },
+    async getDeliveryGigsHistory(limit = 50) {
+      assertPreviewOnline();
+      return {
+        entries: Array.from(previewBookedHours)
+          .slice(0, limit)
+          .map((key) => {
+            const [date, hour] = key.split(':');
+            return {
+              bookingId: `preview-booking-${key}`,
+              date,
+              hour: Number(hour),
+              zoneId: 'TTC',
+              status: 'BOOKED',
+              tier: 'STANDARD',
+              breakMinutes: 30,
+              noMinLoginHours: false,
+            };
+          }),
+      };
+    },
+    async getDeliveryTripsHistory(limit = 50) {
+      assertPreviewOnline();
+      return {
+        entries: getPreviewState()
+          .orders.filter((order) => order.status === 'COMPLETED')
+          .slice(0, limit)
+          .map((order) => ({
+            orderId: order.orderId,
+            status: order.status,
+            distanceMeters: 2400,
+            payoutPaisa: order.payoutAmountPaisa,
+            tipPaisa: order.tipPaisa ?? 0,
+            completedAt: order.completedAt,
+            createdAt: order.createdAt,
+          })),
+      };
     },
 
     // ---------------------------------------------------------------- documents / telemetry

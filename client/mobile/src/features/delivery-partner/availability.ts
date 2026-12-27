@@ -14,6 +14,7 @@ import {
   stopDeliveryTracking,
 } from '@/services/deliveryTracking';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
+import { useGoOnlineGateStore } from '@/delivery/goOnlineGateStore';
 
 /** Active-leg cadence: 5–10 s (7 s balanced) while carrying an order. */
 export const ACTIVE_HEARTBEAT_MS = 7_000;
@@ -36,13 +37,78 @@ function stopHeartbeat() {
   }
 }
 
+/** Minimum gap between presence reconciliations triggered by successful heartbeats. */
+export const PRESENCE_SYNC_MS = 30_000;
+
+let lastPresenceCheck = 0;
+let presenceCheckInFlight = false;
+let forcedOfflineAlertKey: string | null = null;
+
+function stopTrackingForForcedOffline() {
+  stopHeartbeat();
+  stopIOSBackgroundLocation();
+  void stopDeliveryTracking();
+}
+
+/**
+ * Reconcile local presence with the server (admin suspend, ghost sweep, inactivity). Safe to call
+ * anywhere; throttle by default and pass `force` on foreground or a failed heartbeat.
+ */
+export async function syncDeliveryPresence(force = false): Promise<void> {
+  if (presenceCheckInFlight) return;
+  if (!force && Date.now() - lastPresenceCheck < PRESENCE_SYNC_MS) return;
+  presenceCheckInFlight = true;
+  try {
+    const me = await gateway.getDeliveryPartnerMe();
+    lastPresenceCheck = Date.now();
+    const store = useDeliveryPartnerStore.getState();
+    if (me.status !== 'ACTIVE') {
+      const key = `status:${me.status}`;
+      store.setOnline(false);
+      stopTrackingForForcedOffline();
+      if (forcedOfflineAlertKey !== key) {
+        forcedOfflineAlertKey = key;
+        const suspended = me.status === 'SUSPENDED';
+        Alert.alert(
+          suspended ? 'Account suspended' : 'Account unavailable',
+          me.rejectionReason ??
+            (suspended
+              ? 'Your account has been suspended. Contact support for help.'
+              : 'Your account is not active right now. Contact support for help.'),
+        );
+      }
+      return;
+    }
+    if (store.online && !me.isAvailable) {
+      store.setOnline(false);
+      stopTrackingForForcedOffline();
+      if (forcedOfflineAlertKey !== 'inactivity') {
+        forcedOfflineAlertKey = 'inactivity';
+        Alert.alert(
+          'Set offline due to inactivity',
+          'Your shift was ended because no location update reached the server. Go online again when you are ready.',
+        );
+      }
+      return;
+    }
+    if (me.isAvailable) forcedOfflineAlertKey = null;
+  } catch {
+    // Best-effort: the next beat or foreground event retries.
+  } finally {
+    presenceCheckInFlight = false;
+  }
+}
+
 async function sendHeartbeat() {
   if (AppState.currentState !== 'active') return;
   try {
     const fix = await getCoarsePosition();
     await gateway.sendDeliveryHeartbeat(fix.latitude, fix.longitude);
+    void syncDeliveryPresence();
   } catch {
     // A missed heartbeat is non-fatal: the Valkey key expires and dispatch skips this rider.
+    // Reconcile right away so a server-side suspension or sweep surfaces instead of lingering.
+    void syncDeliveryPresence(true);
   }
 }
 
@@ -92,17 +158,57 @@ export async function toggleDeliveryOnline(next: boolean): Promise<void> {
       await saveIOSBackgroundConsent(allowBackground);
       if (allowBackground) startIOSBackgroundLocation({ prompt: true });
     }
-  } else {
-    useDeliveryPartnerStore.getState().setIosBackgroundAllowed(false);
+    // Going online runs the ordered server gate; only READY flips presence. Every other outcome
+    // is surfaced as the matching white bottom-sheet pop-up instead of a silent failure.
+    let coords: { latitude?: number; longitude?: number } = {};
+    try {
+      coords = await getCoarsePosition();
+    } catch {
+      coords = {};
+    }
+    const result = await gateway.goDeliveryOnline({
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+    });
+    if (result.status !== 'READY') {
+      useGoOnlineGateStore.getState().setGate(result);
+      return;
+    }
+    forcedOfflineAlertKey = null;
+    useDeliveryPartnerStore.getState().setOnline(true);
+    return;
+  }
+  const store = useDeliveryPartnerStore.getState();
+  const hasActiveOrder = Boolean(store.activeOrder);
+  if (hasActiveOrder) {
+    const confirmed = await confirmOfflineWithActiveOrder();
+    if (!confirmed) return;
+  }
+  if (!hasActiveOrder) {
+    store.setIosBackgroundAllowed(false);
     stopIOSBackgroundLocation();
   }
-  await gateway.setDeliveryAvailability(next);
-  useDeliveryPartnerStore.getState().setOnline(next);
+  await gateway.setDeliveryAvailability(false);
+  useDeliveryPartnerStore.getState().setOnline(false);
+}
+
+function confirmOfflineWithActiveOrder(): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      'Go offline during an active delivery?',
+      'You will stop receiving new offers, but location and trip tracking stay on until you finish or return this order.',
+      [
+        { text: 'Stay online', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Go offline', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
 }
 
 /**
  * Beat once with the current fix and await the gateway write. The geofenced arrival/completion calls
- * (`AT_PICKUP`, `DELIVERED`, pickup QR, handover OTP) refuse a rider whose stored fix is older than
+ * (`AT_PICKUP`, `DELIVERED`, pickup OTP, handover OTP) refuse a rider whose stored fix is older than
  * the 2-minute cadence, so a rider tapping at the door beats first instead of being refused.
  * Best-effort, like the interval: a failed beat leaves the previous fix in place.
  */
@@ -136,7 +242,10 @@ export function useDeliveryShiftLifecycle() {
   }, []);
 
   useEffect(() => {
-    if (!online) {
+    // Going offline with an active order stops new offers (dispatch reads is_available) but keeps
+    // the heartbeat and trip tracking alive until the delivery or return finishes.
+    const shouldTrack = online || Boolean(activeOrder);
+    if (!shouldTrack) {
       stopHeartbeat();
       stopIOSBackgroundLocation();
       void stopDeliveryTracking();
@@ -153,11 +262,14 @@ export function useDeliveryShiftLifecycle() {
       stopIOSBackgroundLocation();
       void stopDeliveryTracking();
     };
-  }, [iosBackgroundAllowed, online]);
+  }, [activeOrder, iosBackgroundAllowed, online]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && online) void sendHeartbeat();
+      if (state === 'active') {
+        void syncDeliveryPresence(true);
+        if (online) void sendHeartbeat();
+      }
     });
     return () => sub.remove();
   }, [online]);

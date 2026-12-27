@@ -106,7 +106,7 @@ func TestNavDefaultsMergeForFreshUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(defaults) == 0 {
-		t.Skip("accounts.nav_defaults is empty (apply migration 0101)")
+		t.Fatal("accounts.nav_defaults is empty (apply migration 0101)")
 	}
 	groups, err := projectAccountNav(defaults, nil)
 	if err != nil {

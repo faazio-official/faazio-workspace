@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { neutral } from '@/theme/brandTokens';
 import { semanticTint } from '@/theme/brandTokens';
 import { Linking, Modal, StyleSheet, View, ScrollView, TouchableOpacity } from 'react-native';
@@ -23,13 +23,13 @@ import { semantic } from '@/theme/brandTokens';
 import { useOrdersStore } from '@/state/ordersStore';
 import { useAuthStore } from '@/state/authStore';
 import { useCanRateVendor } from '@/hooks/useVendorRating';
-import { gateway, type OrderInvoice } from '@/services/api/GatewayClient';
+import { gateway, type OrderInvoice, type OrderTrackingView } from '@/services/api/GatewayClient';
 import { SUPPORT_EMAIL } from '@/lib/site';
 import { usePrescriptionDetail } from '@/features/pharma/prescription/usePrescriptionDetail';
 import { usePrescriptionPayment } from '@/features/pharma/prescription/usePrescriptionPayment';
 import PrescriptionPaymentSheet from '@/features/pharma/prescription/PrescriptionPaymentSheet';
 import { CallDeliveryPartnerButton } from '@/features/customer/components/CallDeliveryPartnerButton';
-import { CALLING_ENABLED } from '@/lib/config';
+import { DirectCallButton } from '@/components/shared/DirectCallButton';
 import type { RootStackParamList } from '@/navigation/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OrderDetails'>;
@@ -155,6 +155,35 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
     }
     return null;
   }, [placedOrder]);
+
+  const [tracking, setTracking] = useState<OrderTrackingView | null>(null);
+  const trackingEnabled = Boolean(
+    gateway.remoteEnabled &&
+      order?.id &&
+      order.fulfillment === 'DELIVERY' &&
+      (order.status === 'Processing' || order.status === 'Shipped'),
+  );
+  useEffect(() => {
+    if (!trackingEnabled || !order) {
+      setTracking(null);
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      gateway
+        .getOrderTracking(order.id)
+        .then((t) => {
+          if (!cancelled) setTracking(t ?? null);
+        })
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [trackingEnabled, order]);
 
   const canRate = useCanRateVendor(order?.vendorId);
   const vendorName = order?.vendorId ? getVendorById(order.vendorId)?.name : undefined;
@@ -354,19 +383,38 @@ export function OrderDetailsScreen({ navigation, route }: Props) {
           </View>
         </View>
 
-        {/* Delivery partner call — masked VOIP/PSTN while the order is out for delivery (not on Rx
-            orders). Delivered orders intentionally have no call surface: the rider job is already
-            ROUTE_COMPLETE, and the gateway only bridges a live ASSIGNED/ACCEPTED job. */}
-        {CALLING_ENABLED &&
-        order.fulfillment === 'DELIVERY' &&
+        {/* Store direct phone — directory.stores.phone from ACCEPTED through delivery. The
+            gateway withholds it outside that window and never falls back to the owner's phone. */}
+        {order.fulfillment === 'DELIVERY' &&
+        (order.status === 'Processing' || order.status === 'Shipped') &&
+        tracking?.shopContact ? (
+          <View style={styles.card}>
+            <AppText style={styles.sectionTitle}>Store contact</AppText>
+            {tracking.shopContact.available ? (
+              <AppText style={styles.rateIntro}>
+                Call {vendorName ?? 'the store'} directly about this order.
+              </AppText>
+            ) : null}
+            <DirectCallButton contact={tracking.shopContact} peerLabel="shop" />
+          </View>
+        ) : null}
+
+        {/* Delivery partner direct phone — shown only while the order is out for delivery and a
+            rider has accepted the job; delivered orders have no call surface. */}
+        {order.fulfillment === 'DELIVERY' &&
         order.status === 'Shipped' &&
-        placedOrder?.kind !== 'prescription' ? (
+        placedOrder?.kind !== 'prescription' &&
+        (tracking?.riderContact || tracking?.riderPhone) ? (
           <View style={styles.card}>
             <AppText style={styles.sectionTitle}>Delivery partner</AppText>
             <AppText style={styles.rateIntro}>
-              Call your delivery partner through a masked line. Your phone number is never shared.
+              Tap to call your assigned delivery partner directly.
             </AppText>
-            <CallDeliveryPartnerButton orderId={order.id} />
+            <CallDeliveryPartnerButton
+              riderPhone={tracking.riderPhone}
+              riderContact={tracking.riderContact}
+              riderName={tracking.riderName}
+            />
           </View>
         ) : null}
 

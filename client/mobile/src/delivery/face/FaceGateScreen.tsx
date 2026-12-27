@@ -1,10 +1,19 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Svg, { Ellipse } from 'react-native-svg';
 import {
   Camera,
   useCameraDevice,
+  useCameraFormat,
   useCameraPermission,
   useFrameProcessor,
 } from 'react-native-vision-camera';
@@ -14,15 +23,20 @@ import {
 } from 'react-native-vision-camera-face-detector';
 import { useRunOnJS, useSharedValue } from 'react-native-worklets-core';
 import AppText from '@/components/AppText';
-import { COCKPIT } from '@/delivery/theme/tokens';
+import { openTrustedUrl } from '@/lib/externalLinks';
+import { PRIVACY_URL } from '@/lib/site';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { gateway, GatewayHttpError } from '@/services/api/GatewayClient';
 import type { DeliveryPartnerStackParamList } from '@/features/delivery-partner/navigation';
 import { leaveFaceGate, openFaceGate } from './faceGate';
+import { decodeBase64, encodeBase64 } from './frameCodec';
 import {
   alignedFaceTensor,
   embeddingFromTensor,
   frameQualityHint,
   LIVENESS_THRESHOLD,
+  lumaPlaneToRgb,
   runLivenessCheck,
   type FaceBox,
 } from './embedding';
@@ -54,6 +68,10 @@ const EYE_SHUT = 0.25;
 const EYE_OPEN = 0.7;
 /** Head-turn yaw thresholds (radians) that satisfy TURN_LEFT / TURN_RIGHT. */
 const YAW_TURN = 0.35;
+/** A FRONT capture needs a near-straight head so the reference anchor stays frontal. */
+const YAW_FRONT = 0.2;
+/** How long the camera may stay on without a captured pose before it pauses. */
+const SCAN_TIMEOUT_MS = 60_000;
 
 const POSES: Pose[] = ['FRONT', 'LEFT', 'RIGHT'];
 const POSE_HINT: Record<Pose, string> = {
@@ -78,6 +96,8 @@ function challengeCopy(challenge: ChallengeType): string {
  * pre-capture quality gate, so no frame is uploaded while the frame is unusable (0 penalty).
  */
 export function FaceGateScreen({ navigation, route }: Props) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const { mode, origin, orderId } = route.params;
   const [stage, setStage] = useState<Stage>('guide');
   const [faceVisible, setFaceVisible] = useState(false);
@@ -85,16 +105,31 @@ export function FaceGateScreen({ navigation, route }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [blockedUntil, setBlockedUntil] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
+  const [consented, setConsented] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
 
   // Enrollment walks FRONT -> LEFT -> RIGHT; verification captures one frame.
   const [pose, setPose] = useState<Pose>('FRONT');
   const [poses, setPoses] = useState<Partial<Record<Pose, number[]>>>({});
   // The server-issued challenge for the frame about to be captured.
-  const [challenge, setChallenge] = useState<{ nonce: string; type: ChallengeType } | null>(
-    null,
-  );
+  const [challenge, setChallenge] = useState<{
+    nonce: string;
+    type: ChallengeType;
+    purpose: 'REGISTER' | 'VERIFY';
+  } | null>(null);
+  // The mode can flip after the status probe (navigation.setParams); keep a ref so a challenge is
+  // always minted for the purpose that will consume it.
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const device = useCameraDevice('front');
+  // VisionCamera requires an explicit format whenever `fps` is set (Android throws
+  // `format/format-required` without one, blacking out the preview on limited devices).
+  const format = useCameraFormat(device, [
+    { fps: 30 },
+    { videoResolution: { width: 640, height: 480 } },
+  ]);
   const { hasPermission, requestPermission } = useCameraPermission();
   const detector = useFaceDetector(DETECTOR_OPTIONS);
 
@@ -102,6 +137,11 @@ export function FaceGateScreen({ navigation, route }: Props) {
   const submitting = useRef(false);
   const eyesShut = useSharedValue(false);
   const capture = useSharedValue(false);
+  // Single-in-flight guard: while a captured frame is being read/liveness-checked/embedded on the
+  // JS thread, drop new frames instead of piling work onto the camera thread (CameraX exhausts
+  // its 6 ImageReader buffers with `maxImages (6) has already been acquired` when it stalls).
+  const processing = useSharedValue(false);
+  const lastAnalyzedAt = useSharedValue(0);
   const preview = simulationAllowed();
 
   useEffect(() => {
@@ -130,11 +170,15 @@ export function FaceGateScreen({ navigation, route }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Mint a fresh single-use challenge. Called on mount and after every failed attempt. */
-  const refreshChallenge = useCallback(async () => {
+  /**
+   * Mint a fresh single-use challenge bound to a purpose (REGISTER or VERIFY). Called on mount
+   * and after every failed attempt. A nonce minted for one purpose is refused by the other.
+   */
+  const refreshChallenge = useCallback(async (purpose?: 'REGISTER' | 'VERIFY') => {
+    const p = purpose ?? modeRef.current;
     try {
-      const ch = await gateway.getDeliveryFaceChallenge();
-      setChallenge({ nonce: ch.nonce, type: ch.challengeType });
+      const ch = await gateway.getDeliveryFaceChallenge(p);
+      setChallenge({ nonce: ch.nonce, type: ch.challengeType, purpose: p });
       return ch;
     } catch (err) {
       setChallenge(null);
@@ -164,23 +208,78 @@ export function FaceGateScreen({ navigation, route }: Props) {
     [navigation, orderId, origin],
   );
 
-  const startGate = useCallback(async () => {
+  const startScanning = useCallback(async () => {
     setError(null);
     setLocked(false);
+    setTimedOut(false);
     submitting.current = false;
     closedSeen.current = false;
+    capture.value = false;
     await refreshChallenge();
     setStage('scanning');
     setGuide(mode === 'REGISTER' ? POSE_HINT[pose] : 'Blink once to confirm you are here');
-  }, [mode, pose, refreshChallenge]);
+  }, [capture, mode, pose, refreshChallenge]);
+
+  // Open straight into the live scan once consent is given: the gate should start catching the
+  // face as soon as it appears, without an extra Start tap. Permission is requested on mount;
+  // the camera never opens before the rider agrees to the on-device face notice.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoStarted.current || stage !== 'guide' || !hasPermission || !consented) return;
+    autoStarted.current = true;
+    void startScanning();
+  }, [consented, hasPermission, stage, startScanning]);
+
+  const leaveToSupport = useCallback(() => {
+    navigation.navigate('Support');
+  }, [navigation]);
+
+  const leaveToPhoneEntry = useCallback(() => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    navigation.navigate('PhoneEntry');
+  }, [navigation]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      leaveToPhoneEntry();
+      return true;
+    });
+    return () => sub.remove();
+  }, [leaveToPhoneEntry]);
+
+  // Keep the camera off after a minute without progress: a gate left open must not hold the
+  // front camera awake indefinitely. A captured pose (pose changes) restarts the minute.
+  useEffect(() => {
+    if (stage !== 'scanning' || timedOut) return;
+    const timer = setTimeout(() => {
+      capture.value = false;
+      setTimedOut(true);
+      setFaceVisible(false);
+      setGuide('Camera paused — tap Start now to continue');
+    }, SCAN_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [capture, pose, stage, timedOut]);
 
   /** One captured frame: quality gate -> liveness -> embedding -> server verdict. */
   const handleFrame = useCallback(
-    async (buffer: ArrayBuffer, width: number, height: number, face: FaceBox | null) => {
+    async (
+      buffer: ArrayBuffer,
+      width: number,
+      height: number,
+      bytesPerRow: number,
+      pixelFormat: string,
+      face: FaceBox | null,
+    ) => {
       if (submitting.current) return;
+      // ML Kit needs YUV; VisionCamera then exposes only the luma plane, so expand it to RGB.
+      const rgb =
+        pixelFormat === 'yuv' ? lumaPlaneToRgb(buffer, width, height, bytesPerRow) : buffer;
       // Pre-capture quality gates (0 penalty): no request is made while the frame is unusable.
       const hint = frameQualityHint({
-        buffer,
+        buffer: rgb,
         width,
         height,
         faceCount: face ? 1 : 0,
@@ -198,7 +297,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
       setStage('checking');
       setGuide('Hold still — checking');
       try {
-        const livenessScore = await runLivenessCheck(buffer, width, height, face);
+        const livenessScore = await runLivenessCheck(rgb, width, height, face);
         if (livenessScore < LIVENESS_THRESHOLD) {
           setError('Hold your phone steady in real light — this looks like a photo.');
           setLocked(false);
@@ -207,7 +306,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
           closedSeen.current = false;
           return;
         }
-        const embedding = await embeddingFromTensor(alignedFaceTensor(buffer, width, height, face));
+        const embedding = await embeddingFromTensor(alignedFaceTensor(rgb, width, height, face));
         if (mode === 'REGISTER') {
           const nextPositions = { ...poses, [pose]: embedding };
           setPoses(nextPositions);
@@ -223,7 +322,10 @@ export function FaceGateScreen({ navigation, route }: Props) {
             void refreshChallenge();
             return;
           }
-          const ch = challenge ? { nonce: challenge.nonce } : await refreshChallenge();
+          const ch =
+            challenge && challenge.purpose === 'REGISTER'
+              ? { nonce: challenge.nonce }
+              : await refreshChallenge('REGISTER');
           if (!ch) {
             submitting.current = false;
             setLocked(false);
@@ -239,7 +341,10 @@ export function FaceGateScreen({ navigation, route }: Props) {
           finish('Face enrolled — unlocking Faazio');
           return;
         }
-        const ch = challenge ? { nonce: challenge.nonce } : await refreshChallenge();
+        const ch =
+          challenge && challenge.purpose === 'VERIFY'
+            ? { nonce: challenge.nonce }
+            : await refreshChallenge('VERIFY');
         if (!ch) {
           submitting.current = false;
           setLocked(false);
@@ -312,6 +417,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
 
   const onFaceSignal = useRunOnJS(
     (single: boolean, eyesOpen: boolean, yaw: number) => {
+      if (timedOut) return;
       setFaceVisible(single);
       if (!single) {
         setGuide('Show one face, straight on');
@@ -320,7 +426,24 @@ export function FaceGateScreen({ navigation, route }: Props) {
       }
       if (locked || submitting.current) return;
       if (mode === 'REGISTER') {
-        // Enrollment needs no gesture: the pose prompt alone decides which template is captured.
+        // Capture only once the head is in the requested pose: taking a straight-on or halfway
+        // frame as LEFT/RIGHT produces a non-matching template and fails liveness. The side
+        // poses capture at the first mild turn (far turns score as spoof), and the prompt adapts
+        // to whichever way the head actually turned so the two side templates stay opposite.
+        if (pose === 'FRONT') {
+          if (Math.abs(yaw) > YAW_FRONT) {
+            setGuide('Face the camera straight on');
+            return;
+          }
+        } else {
+          const wantSign = pose === 'LEFT' ? 1 : -1;
+          if (yaw * wantSign < YAW_TURN) {
+            setGuide(
+              yaw * -wantSign >= YAW_TURN ? 'Turn your head the other way' : POSE_HINT[pose],
+            );
+            return;
+          }
+        }
         if (!capture.value) {
           setGuide(POSE_HINT[pose]);
           capture.value = true;
@@ -329,8 +452,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
       }
       const needsTurn = challenge?.type === 'TURN_LEFT' || challenge?.type === 'TURN_RIGHT';
       if (needsTurn) {
-        const want = challenge!.type === 'TURN_LEFT' ? -YAW_TURN : YAW_TURN;
-        if (yaw * want > YAW_TURN * YAW_TURN) {
+        if (Math.abs(yaw) >= YAW_TURN) {
           setGuide('Hold still — checking');
           capture.value = true;
         } else {
@@ -351,22 +473,49 @@ export function FaceGateScreen({ navigation, route }: Props) {
         setGuide('Blink once to confirm you are here');
       }
     },
-    [capture, challenge, eyesShut, locked, mode, pose],
+    [capture, challenge, eyesShut, locked, mode, pose, timedOut],
   );
 
   const onFrame = useRunOnJS(
-    (buffer: ArrayBuffer, width: number, height: number, face: FaceBox | null) => {
-      void handleFrame(buffer, width, height, face);
+    (
+      encoded: string,
+      width: number,
+      height: number,
+      bytesPerRow: number,
+      pixelFormat: string,
+      face: FaceBox | null,
+    ) => {
+      try {
+        void handleFrame(
+          decodeBase64(encoded),
+          width,
+          height,
+          bytesPerRow,
+          pixelFormat,
+          face,
+        ).finally(() => {
+          processing.value = false;
+        });
+      } catch (err) {
+        processing.value = false;
+        setError(err instanceof Error ? err.message : 'Could not read the camera frame');
+      }
     },
-    [handleFrame],
+    [handleFrame, processing],
   );
 
   const frameProcessor = useFrameProcessor(
     (frame) => {
       'worklet';
+      // Throttle analysis to ~4 fps on low-RAM Android 9 devices so ImageAnalysis buffers are
+      // always released before the next frame is produced.
+      const now = Date.now();
+      if (now - lastAnalyzedAt.value < 250) return;
+      lastAnalyzedAt.value = now;
+      if (processing.value) return;
       const faces = detector.detectFaces(frame);
       if (faces.length !== 1) {
-        onFaceSignal(false, true, 0);
+        onFaceSignal(false, true, faces.length);
         return;
       }
       const face = faces[0];
@@ -378,10 +527,13 @@ export function FaceGateScreen({ navigation, route }: Props) {
       onFaceSignal(true, eye > (eyesShut.value ? EYE_OPEN : 0.5), yaw);
       if (capture.value) {
         capture.value = false;
+        processing.value = true;
         onFrame(
-          frame.toArrayBuffer(),
+          encodeBase64(new Uint8Array(frame.toArrayBuffer())),
           frame.width,
           frame.height,
+          frame.bytesPerRow,
+          frame.pixelFormat,
           {
             x: face.bounds.x,
             y: face.bounds.y,
@@ -393,7 +545,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
         );
       }
     },
-    [detector, onFaceSignal, onFrame, capture, eyesShut],
+    [detector, onFaceSignal, onFrame, capture, eyesShut, processing, lastAnalyzedAt],
   );
 
   const startPreviewSimulation = useCallback(() => {
@@ -405,7 +557,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
       const embedding = simulationEmbedding('match');
       try {
         if (mode === 'REGISTER') {
-          const ch = await refreshChallenge();
+          const ch = await refreshChallenge('REGISTER');
           await gateway.registerDeliveryFace(embedding, {
             left: embedding,
             right: embedding,
@@ -415,7 +567,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
           finish('Face enrolled — unlocking Faazio');
           return;
         }
-        const ch = await refreshChallenge();
+        const ch = await refreshChallenge('VERIFY');
         const result = await gateway.verifyDeliveryFace(embedding, {
           livenessScore: 0.95,
           nonce: ch?.nonce ?? '',
@@ -458,7 +610,7 @@ export function FaceGateScreen({ navigation, route }: Props) {
     })();
   }, [finish, pose, preview, refreshChallenge]);
 
-  const ringColor = locked ? COCKPIT.success : COCKPIT.brand;
+  const ringColor = locked ? C.success : C.brand;
   const title = mode === 'REGISTER' ? 'Enroll your face' : 'Verify it is you';
   const subtitle =
     mode === 'REGISTER'
@@ -477,29 +629,40 @@ export function FaceGateScreen({ navigation, route }: Props) {
 
       {stage === 'guide' ? (
         <GuidanceCard
-          onStart={() => void startGate()}
+          onStart={() => {
+            if (consented) void startScanning();
+          }}
           preview={preview}
           onSimulate={startPreviewSimulation}
+          consented={consented}
+          onConsent={() => setConsented((v) => !v)}
         />
       ) : (
         <View style={styles.scanArea}>
           <View style={styles.cameraFrame}>
-            {hasPermission && device ? (
+            {hasPermission && device && format && !cameraError ? (
               <Camera
                 style={StyleSheet.absoluteFill}
                 device={device}
-                isActive={stage === 'scanning'}
+                format={format}
+                isActive={stage === 'scanning' && !timedOut}
                 frameProcessor={frameProcessor}
-                pixelFormat="rgb"
-                fps={30}
+                pixelFormat="yuv"
+                onError={() => {
+                  setCameraError(
+                    'Camera could not start. Close any other app using the camera and try again.',
+                  );
+                }}
               />
             ) : (
               <View style={styles.cameraOffline}>
                 <AppText style={styles.cameraOfflineTitle}>Camera unavailable</AppText>
                 <AppText style={styles.cameraOfflineBody}>
-                  {hasPermission
-                    ? 'This device has no front camera that Faazio can open.'
-                    : 'Faazio needs camera access to check your face.'}
+                  {cameraError
+                    ? cameraError
+                    : hasPermission
+                      ? 'This device has no front camera that Faazio can open.'
+                      : 'Faazio needs camera access to check your face.'}
                 </AppText>
                 {!hasPermission ? (
                   <Pressable
@@ -512,9 +675,31 @@ export function FaceGateScreen({ navigation, route }: Props) {
                   >
                     <AppText style={styles.secondaryCtaText}>Open settings</AppText>
                   </Pressable>
-                ) : null}
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry camera"
+                    onPress={() => {
+                      setCameraError(null);
+                      setError(null);
+                      void requestPermission();
+                      void startScanning();
+                    }}
+                    style={styles.secondaryCta}
+                  >
+                    <AppText style={styles.secondaryCtaText}>Retry camera</AppText>
+                  </Pressable>
+                )}
               </View>
             )}
+            {timedOut ? (
+              <View style={[styles.cameraOffline, styles.cameraPausedScrim]}>
+                <AppText style={styles.cameraOfflineTitle}>Camera paused</AppText>
+                <AppText style={styles.cameraOfflineBody}>
+                  The camera turns off after a minute to save battery.
+                </AppText>
+              </View>
+            ) : null}
             <Svg pointerEvents="none" style={StyleSheet.absoluteFill} viewBox="0 0 300 400">
               <Ellipse
                 cx={150}
@@ -531,16 +716,18 @@ export function FaceGateScreen({ navigation, route }: Props) {
 
           <View style={[styles.statusPill, locked && styles.statusPillLocked]}>
             {stage === 'checking' ? (
-              <ActivityIndicator size="small" color={COCKPIT.success} />
+              <ActivityIndicator size="small" color={C.success} />
             ) : (
               <View
                 style={[
                   styles.statusDot,
-                  { backgroundColor: faceVisible ? COCKPIT.brand : COCKPIT.inkMuted },
+                  { backgroundColor: faceVisible ? C.brand : C.inkMuted },
                 ]}
               />
             )}
-            <AppText style={[styles.statusText, locked && styles.statusTextLocked]}>{guide}</AppText>
+            <AppText style={[styles.statusText, locked && styles.statusTextLocked]}>
+              {timedOut ? 'Camera paused' : guide}
+            </AppText>
           </View>
 
           {challenge && mode === 'VERIFY' ? (
@@ -552,6 +739,28 @@ export function FaceGateScreen({ navigation, route }: Props) {
             </AppText>
           ) : null}
           {error ? <AppText style={styles.error}>{error}</AppText> : null}
+
+          {error && !locked && stage !== 'checking' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry face check"
+              onPress={() => void startScanning()}
+              style={styles.retryCta}
+            >
+              <AppText style={styles.retryCtaText}>Try again</AppText>
+            </Pressable>
+          ) : null}
+
+          {timedOut ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Start face scan"
+              onPress={() => void startScanning()}
+              style={styles.primaryCta}
+            >
+              <AppText style={styles.primaryCtaText}>Start now</AppText>
+            </Pressable>
+          ) : null}
 
           {preview ? (
             <View style={styles.simBar}>
@@ -583,6 +792,25 @@ export function FaceGateScreen({ navigation, route }: Props) {
           ) : null}
         </View>
       )}
+
+      <View style={styles.escapeRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Contact support"
+          onPress={leaveToSupport}
+          hitSlop={8}
+        >
+          <AppText style={styles.escapeLink}>Need help? Contact Support</AppText>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to sign in"
+          onPress={leaveToPhoneEntry}
+          hitSlop={8}
+        >
+          <AppText style={styles.escapeLink}>Back</AppText>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -591,89 +819,168 @@ function GuidanceCard({
   onStart,
   preview,
   onSimulate,
+  consented,
+  onConsent,
 }: {
   onStart: () => void;
   preview: boolean;
   onSimulate: () => void;
+  consented: boolean;
+  onConsent: () => void;
 }) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   return (
-    <View style={styles.guideWrap}>
+    <View style={styles.guideRoot}>
+      <ScrollView
+        style={styles.guideScroll}
+        contentContainerStyle={styles.guideWrap}
+        showsVerticalScrollIndicator={false}
+      >
       <View style={[styles.guideCard, styles.guideCardDo]}>
-        <AppText style={[styles.guideHeading, { color: COCKPIT.success }]}>DO</AppText>
+        <AppText style={[styles.guideHeading, { color: C.success }]}>DO</AppText>
         {[
           'Remove helmet, cap, mask & sunglasses',
           'Centre your face inside the oval in clear light',
           'Blink or turn your head when asked',
         ].map((line) => (
           <View key={line} style={styles.guideRow}>
-            <View style={[styles.guideBullet, { backgroundColor: COCKPIT.success }]} />
+            <View style={[styles.guideBullet, { backgroundColor: C.success }]} />
             <AppText style={styles.guideText}>{line}</AppText>
           </View>
         ))}
       </View>
 
       <View style={[styles.guideCard, styles.guideCardDont]}>
-        <AppText style={[styles.guideHeading, { color: COCKPIT.danger }]}>DON&apos;T</AppText>
+        <AppText style={[styles.guideHeading, { color: C.danger }]}>DON&apos;T</AppText>
         {[
           'Do not scan in dark areas or bright backlight',
           'Do not hold up a photo or phone screen',
           'Do not share your account or device with another rider',
         ].map((line) => (
           <View key={line} style={styles.guideRow}>
-            <View style={[styles.guideBullet, { backgroundColor: COCKPIT.danger }]} />
+            <View style={[styles.guideBullet, { backgroundColor: C.danger }]} />
             <AppText style={styles.guideText}>{line}</AppText>
           </View>
         ))}
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Start face scan"
-        onPress={onStart}
-        style={styles.primaryCta}
-      >
-        <AppText style={styles.primaryCtaText}>Start Face Scan</AppText>
-      </Pressable>
-
-      {preview ? (
-        <Pressable accessibilityRole="button" onPress={onSimulate} style={styles.previewLink}>
-          <AppText style={styles.previewLinkText}>Preview: simulate a scan</AppText>
+      <View style={styles.consentCard}>
+        <AppText style={styles.guideHeading}>CONSENT</AppText>
+        <AppText style={styles.consentText}>
+          Faazio checks your face on this phone to confirm you are the enrolled rider. Only a face
+          template is stored for delivery verification, never your photo. By continuing you consent
+          under the DPDP Act; you can withdraw consent through Support.
+        </AppText>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityLabel="I agree to on-device face verification"
+          accessibilityState={{ checked: consented }}
+          onPress={onConsent}
+          style={styles.consentRow}
+        >
+          <View style={[styles.checkbox, consented && styles.checkboxChecked]}>
+            {consented ? <AppText style={styles.checkmark}>✓</AppText> : null}
+          </View>
+          <AppText style={styles.consentLabel}>
+            I agree to on-device face verification
+          </AppText>
         </Pressable>
-      ) : null}
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel="Privacy Policy"
+          onPress={() => void openTrustedUrl(PRIVACY_URL)}
+        >
+          <AppText style={styles.privacyLink}>Privacy Policy</AppText>
+        </Pressable>
+      </View>
+      </ScrollView>
+
+      <View style={styles.guideFooter}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Start face scan"
+          accessibilityState={{ disabled: !consented }}
+          disabled={!consented}
+          onPress={onStart}
+          style={[styles.primaryCta, !consented && styles.primaryCtaDisabled]}
+        >
+          <AppText style={styles.primaryCtaText}>Start Face Scan</AppText>
+        </Pressable>
+
+        {preview ? (
+          <Pressable accessibilityRole="button" onPress={onSimulate} style={styles.previewLink}>
+            <AppText style={styles.previewLinkText}>Preview: simulate a scan</AppText>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COCKPIT.canvas, paddingTop: 56, paddingHorizontal: 20 },
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.canvas, paddingTop: 56, paddingHorizontal: 20 },
   header: { marginBottom: 18 },
-  eyebrow: { fontSize: 11, letterSpacing: 1.4, color: COCKPIT.inkMuted, fontWeight: '600' },
-  title: { fontSize: 26, fontWeight: '600', color: COCKPIT.ink, marginTop: 6 },
-  subtitle: { fontSize: 14, color: COCKPIT.inkMuted, marginTop: 6, lineHeight: 20 },
-  guideWrap: { gap: 14 },
+  eyebrow: { fontSize: 11, letterSpacing: 1.4, color: C.inkMuted, fontWeight: '600' },
+  title: { fontSize: 26, fontWeight: '600', color: C.ink, marginTop: 6 },
+  subtitle: { fontSize: 14, color: C.inkMuted, marginTop: 6, lineHeight: 20 },
+  guideRoot: { flex: 1, gap: 12 },
+  guideScroll: { flex: 1 },
+  guideWrap: { gap: 14, paddingBottom: 8 },
+  guideFooter: { paddingTop: 4, paddingBottom: 12 },
   guideCard: {
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
     borderRadius: 18,
     padding: 16,
-    borderWidth: 1,
     gap: 10,
   },
-  guideCardDo: { borderColor: 'rgba(22,163,74,0.28)' },
-  guideCardDont: { borderColor: 'rgba(220,38,38,0.22)' },
+  guideCardDo: { backgroundColor: 'rgba(22,163,74,0.10)' },
+  guideCardDont: { backgroundColor: 'rgba(220,38,38,0.08)' },
   guideHeading: { fontSize: 12, fontWeight: '600', letterSpacing: 1.2 },
   guideRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   guideBullet: { width: 6, height: 6, borderRadius: 3, marginTop: 7 },
-  guideText: { flex: 1, fontSize: 14, lineHeight: 20, color: COCKPIT.ink },
+  guideText: { flex: 1, fontSize: 14, lineHeight: 20, color: C.ink },
   primaryCta: {
     marginTop: 6,
-    backgroundColor: COCKPIT.brand,
+    backgroundColor: C.brand,
     borderRadius: 16,
     paddingVertical: 16,
     alignItems: 'center',
   },
-  primaryCtaText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
+  primaryCtaText: { color: C.onBrand, fontSize: 16, fontWeight: '600' },
+  primaryCtaDisabled: { opacity: 0.45 },
+  consentCard: {
+    backgroundColor: C.card,
+    borderRadius: 18,
+    padding: 16,
+    gap: 10,
+  },
+  consentText: { fontSize: 13, lineHeight: 19, color: C.inkMuted },
+  consentRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: C.inkMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxChecked: { backgroundColor: C.brand, borderColor: C.brand },
+  checkmark: { color: C.onBrand, fontSize: 14, fontWeight: '700', lineHeight: 16 },
+  consentLabel: { flex: 1, fontSize: 14, color: C.ink },
+  privacyLink: { fontSize: 13, fontWeight: '600', color: C.brand },
+  retryCta: { alignItems: 'center', paddingVertical: 10 },
+  retryCtaText: { color: C.brand, fontSize: 14, fontWeight: '600' },
+  escapeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
+  escapeLink: { color: C.inkMuted, fontSize: 13, fontWeight: '600' },
   previewLink: { alignItems: 'center', paddingVertical: 10 },
-  previewLinkText: { color: COCKPIT.inkMuted, fontSize: 13, fontWeight: '600' },
+  previewLinkText: { color: C.inkMuted, fontSize: 13, fontWeight: '600' },
   scanArea: { flex: 1, gap: 14 },
   cameraFrame: {
     flex: 1,
@@ -692,6 +999,7 @@ const styles = StyleSheet.create({
     padding: 28,
     gap: 8,
   },
+  cameraPausedScrim: { backgroundColor: 'rgba(11,18,32,0.78)' },
   cameraOfflineTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
   cameraOfflineBody: { color: 'rgba(255,255,255,0.72)', fontSize: 13, textAlign: 'center', lineHeight: 19 },
   secondaryCta: {
@@ -699,8 +1007,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 10,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.4)',
+    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   secondaryCtaText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
   statusPill: {
@@ -708,40 +1015,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     alignSelf: 'center',
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
     borderRadius: 999,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
   },
-  statusPillLocked: { borderColor: 'rgba(22,163,74,0.4)', backgroundColor: 'rgba(22,163,74,0.08)' },
+  statusPillLocked: { backgroundColor: 'rgba(22,163,74,0.10)' },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { fontSize: 13, fontWeight: '600', color: COCKPIT.inkMuted },
-  statusTextLocked: { color: COCKPIT.success },
-  challengeHint: { fontSize: 13, fontWeight: '700', color: COCKPIT.brand, textAlign: 'center' },
-  error: { color: COCKPIT.danger, fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  statusText: { fontSize: 13, fontWeight: '600', color: C.inkMuted },
+  statusTextLocked: { color: C.success },
+  challengeHint: { fontSize: 13, fontWeight: '700', color: C.brand, textAlign: 'center' },
+  error: { color: C.danger, fontSize: 13, textAlign: 'center', lineHeight: 19 },
   simBar: {
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
     padding: 12,
     gap: 10,
     marginBottom: 18,
   },
-  simLabel: { fontSize: 11, letterSpacing: 1.2, fontWeight: '600', color: COCKPIT.inkMuted },
+  simLabel: { fontSize: 11, letterSpacing: 1.2, fontWeight: '600', color: C.inkMuted },
   simRow: { flexDirection: 'row', gap: 8 },
   simButton: {
     flex: 1,
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
+    backgroundColor: C.canvas,
     paddingVertical: 11,
     alignItems: 'center',
   },
-  simButtonPrimary: { backgroundColor: COCKPIT.brand, borderColor: COCKPIT.brand },
-  simButtonText: { color: COCKPIT.ink, fontSize: 13, fontWeight: '600' },
-  simButtonPrimaryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
-  simHint: { fontSize: 11, color: COCKPIT.inkMuted, lineHeight: 16 },
+  simButtonPrimary: { backgroundColor: C.brand },
+  simButtonText: { color: C.ink, fontSize: 13, fontWeight: '600' },
+  simButtonPrimaryText: { color: C.onBrand, fontSize: 13, fontWeight: '600' },
+  simHint: { fontSize: 11, color: C.inkMuted, lineHeight: 16 },
 });

@@ -121,18 +121,18 @@ type BlackmarkInput struct {
 }
 
 type IncentiveRule struct {
-	RuleID      string `json:"ruleId"`
-	Title       string `json:"title"`
-	Metric      string `json:"metric"`
-	Threshold   int    `json:"threshold"`
-	BonusPaisa  int    `json:"bonusPaisa"`
-	Active      bool   `json:"active"`
-	ZoneID      string `json:"zoneId,omitempty"`
-	ValidFrom   string `json:"validFrom"`
-	ValidTo     string `json:"validTo,omitempty"`
-	CreatedBy   string `json:"createdBy,omitempty"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
+	RuleID     string `json:"ruleId"`
+	Title      string `json:"title"`
+	Metric     string `json:"metric"`
+	Threshold  int    `json:"threshold"`
+	BonusPaisa int    `json:"bonusPaisa"`
+	Active     bool   `json:"active"`
+	ZoneID     string `json:"zoneId,omitempty"`
+	ValidFrom  string `json:"validFrom"`
+	ValidTo    string `json:"validTo,omitempty"`
+	CreatedBy  string `json:"createdBy,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
 }
 
 type IncentiveRuleRequest struct {
@@ -147,38 +147,53 @@ type IncentiveRuleRequest struct {
 }
 
 type IncentiveProgress struct {
-	RuleID    string `json:"ruleId"`
-	Title     string `json:"title"`
-	Metric    string `json:"metric"`
-	Threshold int    `json:"threshold"`
-	BonusPaisa int   `json:"bonusPaisa"`
-	Current   int    `json:"current"`
-	Achieved  bool   `json:"achieved"`
-	Accrued   bool   `json:"accrued"`
-	Status    string `json:"status,omitempty"`
+	RuleID     string `json:"ruleId"`
+	Title      string `json:"title"`
+	Metric     string `json:"metric"`
+	Threshold  int    `json:"threshold"`
+	BonusPaisa int    `json:"bonusPaisa"`
+	Current    int    `json:"current"`
+	Achieved   bool   `json:"achieved"`
+	Accrued    bool   `json:"accrued"`
+	Status     string `json:"status,omitempty"`
+	ValidTo    string `json:"validTo,omitempty"`
+}
+
+type IncentiveAward struct {
+	IncentiveID string `json:"incentiveId"`
+	RuleID      string `json:"ruleId"`
+	Title       string `json:"title"`
+	AmountPaisa int    `json:"amountPaisa"`
+	Status      string `json:"status"`
+	PeriodStart string `json:"periodStart"`
+	CreatedAt   string `json:"createdAt"`
+	PaidAt      string `json:"paidAt,omitempty"`
 }
 
 type faceLogMeta struct {
-	Hash      string
-	SelfieKey string
+	Hash         string
+	SelfieKey    string
+	NonceHash    string
+	ModelVersion string
 }
 
 type RiderIncentiveStatus struct {
-	Restricted       bool                `json:"restricted"`
-	RestrictedUntil  string              `json:"restrictedUntil,omitempty"`
-	Rules            []IncentiveProgress `json:"rules"`
-	AccruedPaisa     int                 `json:"accruedPaisa"`
+	Restricted      bool                `json:"restricted"`
+	RestrictedUntil string              `json:"restrictedUntil,omitempty"`
+	Rules           []IncentiveProgress `json:"rules"`
+	AccruedPaisa    int                 `json:"accruedPaisa"`
+	History         []IncentiveAward    `json:"history"`
 }
 
 type RiderReferral struct {
-	ReferralID       string `json:"referralId"`
-	ReferrerRiderID  string `json:"referrerRiderId"`
-	ReferredRiderID  string `json:"referredRiderId"`
-	Code             string `json:"code"`
-	Status           string `json:"status"`
-	QualifiedAt      string `json:"qualifiedAt,omitempty"`
-	RewardPaisa      int    `json:"rewardPaisa"`
-	CreatedAt        string `json:"createdAt"`
+	ReferralID      string `json:"referralId"`
+	ReferrerRiderID string `json:"referrerRiderId"`
+	ReferredRiderID string `json:"referredRiderId"`
+	Code            string `json:"code"`
+	Status          string `json:"status"`
+	QualifiedAt     string `json:"qualifiedAt,omitempty"`
+	RewardPaisa     int    `json:"rewardPaisa"`
+	CreatedAt       string `json:"createdAt"`
 }
 
 // ---------------------------------------------------------------- repo
@@ -406,7 +421,7 @@ func (r *Repo) ApplyBlackmark(ctx context.Context, in BlackmarkInput) (Blackmark
 		insert into delivery.rider_blackmarks
 		  (blackmark_id, rider_id, order_id, reason, note, health_delta, created_by)
 		values ($1,$2,nullif($3,''),$4,$5,$6,$7)`,
-	bm.BlackmarkID, bm.RiderID, bm.OrderID, bm.Reason, bm.Note, bm.HealthDelta, in.ActorID); err != nil {
+		bm.BlackmarkID, bm.RiderID, bm.OrderID, bm.Reason, bm.Note, bm.HealthDelta, in.ActorID); err != nil {
 		return Blackmark{}, Rider{}, err
 	}
 	if _, err := tx.Exec(ctx, `
@@ -595,9 +610,10 @@ func (r *Repo) ListIncentiveRules(ctx context.Context, onlyActive bool) ([]Incen
 	}
 	q := `select rule_id, title, metric, threshold, bonus_paisa, active, coalesce(zone_id,''), valid_from, valid_to,
 	             created_by, created_at, updated_at
-	        from delivery.incentive_rules`
+	        from delivery.incentive_rules
+	       where archived_at is null`
 	if onlyActive {
-		q += ` where active and valid_from <= now() and (valid_to is null or valid_to > now())`
+		q += ` and active and valid_from <= now() and (valid_to is null or valid_to > now())`
 	}
 	q += ` order by created_at desc limit 200`
 	rows, err := r.pool.Query(ctx, q)
@@ -693,6 +709,55 @@ func (r *Repo) CreateIncentiveRule(ctx context.Context, req IncentiveRuleRequest
 	return IncentiveRule{}, ErrNotFound
 }
 
+// GetIncentiveRule returns one live (non-archived) rule, or ErrNotFound.
+func (r *Repo) GetIncentiveRule(ctx context.Context, ruleID string) (IncentiveRule, error) {
+	if err := r.ready(); err != nil {
+		return IncentiveRule{}, err
+	}
+	var ru IncentiveRule
+	var active bool
+	var validFrom, created, updated time.Time
+	var validTo *time.Time
+	err := r.pool.QueryRow(ctx, `select rule_id, title, metric, threshold, bonus_paisa, active, coalesce(zone_id,''),
+	       valid_from, valid_to, created_by, created_at, updated_at
+	  from delivery.incentive_rules where rule_id=$1 and archived_at is null`, ruleID).
+		Scan(&ru.RuleID, &ru.Title, &ru.Metric, &ru.Threshold, &ru.BonusPaisa, &active, &ru.ZoneID,
+			&validFrom, &validTo, &ru.CreatedBy, &created, &updated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IncentiveRule{}, ErrNotFound
+	}
+	if err != nil {
+		return IncentiveRule{}, err
+	}
+	ru.Active = active
+	ru.ValidFrom = validFrom.UTC().Format(time.RFC3339)
+	if validTo != nil {
+		ru.ValidTo = validTo.UTC().Format(time.RFC3339)
+	}
+	ru.CreatedAt = created.UTC().Format(time.RFC3339)
+	ru.UpdatedAt = updated.UTC().Format(time.RFC3339)
+	return ru, nil
+}
+
+// ArchiveIncentiveRule soft-deletes a rule: it stops accruing and disappears from admin/rider
+// reads, while delivery.rider_incentives rows that reference it stay intact.
+func (r *Repo) ArchiveIncentiveRule(ctx context.Context, ruleID, actorID string) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	tag, err := r.pool.Exec(ctx, `
+		update delivery.incentive_rules
+		   set active = false, status = 'ARCHIVED', archived_at = now(), archived_by = $2, updated_at = now()
+		 where rule_id = $1 and archived_at is null`, ruleID, actorID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *Repo) UpdateIncentiveRule(ctx context.Context, ruleID string, req IncentiveRuleRequest) (IncentiveRule, error) {
 	if err := r.ready(); err != nil {
 		return IncentiveRule{}, err
@@ -705,6 +770,14 @@ func (r *Repo) UpdateIncentiveRule(ctx context.Context, ruleID string, req Incen
 	active := true
 	if req.Active != nil {
 		active = *req.Active
+	}
+	var validFromParam *time.Time
+	if strings.TrimSpace(req.ValidFrom) != "" {
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(req.ValidFrom))
+		if err != nil {
+			return IncentiveRule{}, fmt.Errorf("%w: validFrom must be RFC3339", ErrConflict)
+		}
+		validFromParam = &t
 	}
 	var validTo *time.Time
 	if req.ValidTo != nil && strings.TrimSpace(*req.ValidTo) != "" {
@@ -727,8 +800,10 @@ func (r *Repo) UpdateIncentiveRule(ctx context.Context, ruleID string, req Incen
 	}
 	tag, err := r.pool.Exec(ctx, `
 		update delivery.incentive_rules
-		   set title=$2, metric=$3, threshold=$4, bonus_paisa=$5, active=$6, zone_id=$7, valid_to=$8, updated_at=now()
-		 where rule_id=$1`, ruleID, req.Title, req.Metric, req.Threshold, req.BonusPaisa, active, zoneParam, validTo)
+		   set title=$2, metric=$3, threshold=$4, bonus_paisa=$5, active=$6, zone_id=$7,
+		       valid_from=coalesce($9, valid_from), valid_to=$8, updated_at=now()
+		 where rule_id=$1 and archived_at is null`,
+		ruleID, req.Title, req.Metric, req.Threshold, req.BonusPaisa, active, zoneParam, validTo, validFromParam)
 	if err != nil {
 		return IncentiveRule{}, err
 	}
@@ -886,7 +961,37 @@ func (r *Repo) RiderIncentiveStatus(ctx context.Context, riderID string) (RiderI
 	if err != nil {
 		return RiderIncentiveStatus{}, err
 	}
-	out := RiderIncentiveStatus{Rules: []IncentiveProgress{}}
+	out := RiderIncentiveStatus{Rules: []IncentiveProgress{}, History: []IncentiveAward{}}
+	if rows, err := r.pool.Query(ctx, `
+		select i.incentive_id, i.rule_id, coalesce(ru.title, i.rule_id), i.amount_paisa, i.status,
+		       i.period_start, i.created_at, i.paid_at
+		  from delivery.rider_incentives i
+		  left join delivery.incentive_rules ru on ru.rule_id = i.rule_id
+		 where i.rider_id = $1
+		 order by i.created_at desc limit 50`, riderID); err != nil {
+		return RiderIncentiveStatus{}, err
+	} else {
+		for rows.Next() {
+			var a IncentiveAward
+			var periodStart, created time.Time
+			var paidAt *time.Time
+			if err := rows.Scan(&a.IncentiveID, &a.RuleID, &a.Title, &a.AmountPaisa, &a.Status,
+				&periodStart, &created, &paidAt); err != nil {
+				rows.Close()
+				return RiderIncentiveStatus{}, err
+			}
+			a.PeriodStart = periodStart.UTC().Format(time.RFC3339)
+			a.CreatedAt = created.UTC().Format(time.RFC3339)
+			if paidAt != nil {
+				a.PaidAt = paidAt.UTC().Format(time.RFC3339)
+			}
+			out.History = append(out.History, a)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return RiderIncentiveStatus{}, err
+		}
+	}
 	if rider.IncentiveRestricted {
 		out.Restricted = true
 		out.RestrictedUntil = rider.IncentiveRestrictedUntil
@@ -921,7 +1026,7 @@ func (r *Repo) RiderIncentiveStatus(ctx context.Context, riderID string) (RiderI
 		out.Rules = append(out.Rules, IncentiveProgress{
 			RuleID: ru.RuleID, Title: ru.Title, Metric: ru.Metric, Threshold: ru.Threshold,
 			BonusPaisa: ru.BonusPaisa, Current: current, Achieved: current >= ru.Threshold,
-			Accrued: status != "", Status: status,
+			Accrued: status != "", Status: status, ValidTo: ru.ValidTo,
 		})
 	}
 	if err := r.pool.QueryRow(ctx, `
@@ -1282,6 +1387,30 @@ func (h *Handler) adminUpdateIncentiveRule(w http.ResponseWriter, r *http.Reques
 	}
 	h.auditEvent(r.Context(), "DELIVERY_INCENTIVE_RULE_UPDATE", ru.RuleID, nil, ru)
 	httpx.JSON(w, http.StatusOK, ru)
+}
+
+func (h *Handler) adminIncentiveRule(w http.ResponseWriter, r *http.Request) {
+	ru, err := h.repo.GetIncentiveRule(r.Context(), chi.URLParam(r, "ruleId"))
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, ru)
+}
+
+func (h *Handler) adminArchiveIncentiveRule(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "ruleId")
+	before, err := h.repo.GetIncentiveRule(r.Context(), id)
+	if err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	if err := h.repo.ArchiveIncentiveRule(r.Context(), id, auth.UserID(r.Context())); err != nil {
+		h.writeErr(w, err)
+		return
+	}
+	h.auditEvent(r.Context(), "DELIVERY_INCENTIVE_RULE_ARCHIVE", id, before, nil)
+	httpx.JSON(w, http.StatusOK, map[string]any{"ruleId": id, "archived": true})
 }
 
 func (h *Handler) adminReferrals(w http.ResponseWriter, r *http.Request) {

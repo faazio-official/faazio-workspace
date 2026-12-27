@@ -94,11 +94,11 @@ func TestInsertPaymentPaidIsAtomic(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		select id from checkout.payments where order_id=$1 order by created_at asc limit 1`,
 		order.ID).Scan(&placeholderID); err != nil {
-		t.Skipf("no placeholder payment row after a UPI placement: %v", err)
+		t.Fatalf("no placeholder payment row after a UPI placement: %v", err)
 	}
 	pool.QueryRow(ctx, `select coalesce(payment_status,'') from checkout.orders where order_id=$1`, order.ID).Scan(&gate)
 	if gate == "PAID" {
-		t.Skipf("placement already marks this order PAID; the rollback assertion would be vacuous")
+		t.Fatalf("placement already marks this order PAID; the rollback assertion would be vacuous")
 	}
 
 	repo := NewWithCache(pool, c)

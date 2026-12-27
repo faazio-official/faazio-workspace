@@ -42,7 +42,7 @@ export function orderRowToPlaced(row: OrderRow): PlacedOrder {
     emoji: li.emoji ?? 'mart',
     addons: li.addons,
     imageUrl: li.imageUrl,
-    removed: li.itemRemoved === true,
+    removed: li.itemRemoved === true || li.isOos === true,
   }));
   const lineTotal = items.reduce(
     (sum, i) =>

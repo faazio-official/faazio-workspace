@@ -222,7 +222,7 @@ function DevicesCard({ sellerId }: { sellerId: string }) {
                 type="button"
                 onClick={() => void signOut(d.sessionId)}
                 disabled={busyId === d.sessionId}
-                className="shrink-0 rounded border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+                className="inline-flex min-h-11 shrink-0 items-center rounded border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted disabled:opacity-50 sm:min-h-0"
               >
                 {busyId === d.sessionId ? "…" : "Sign out"}
               </button>
@@ -954,8 +954,8 @@ function SellerSettings() {
                         onClick={() => void savePayoutCycle(cycle)}
                         className={
                           active
-                            ? "flex-1 rounded-lg bg-primary px-3 py-2 text-[12px] font-semibold text-primary-foreground"
-                            : "flex-1 rounded-lg px-3 py-2 text-[12px] font-medium text-muted-foreground hover:text-foreground"
+                            ? "min-h-11 flex-1 rounded-lg bg-primary px-3 py-2 text-[12px] font-semibold text-primary-foreground"
+                            : "min-h-11 flex-1 rounded-lg px-3 py-2 text-[12px] font-medium text-muted-foreground hover:text-foreground"
                         }
                       >
                         {cycle === "WEEKLY" ? "Weekly" : "Monthly"}
@@ -1118,7 +1118,7 @@ function SellerSettings() {
                         {user.status === "PENDING_INVITE" ? (
                           <button
                             onClick={() => void resendInvite(user.subUserId)}
-                            className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+                            className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted sm:min-h-0"
                           >
                             New link
                           </button>
@@ -1136,7 +1136,7 @@ function SellerSettings() {
                               }
                             })();
                           }}
-                          className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+                          className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted sm:min-h-0"
                         >
                           Revoke
                         </button>

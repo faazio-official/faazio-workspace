@@ -9,7 +9,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import * as api from "@/lib/api";
-import { computeBill, formatPaisa, type BillRates, type FulfillmentMode } from "@/lib/pricing/bill";
+import type { FulfillmentMode } from "@/lib/pricing/bill";
+import {
+  PricingSimulator,
+  SimulationDiffDialog,
+} from "@/components/admin/PricingSimulator";
+import {
+  formatINR,
+  simulatePricing,
+  type SimulateDiff,
+  type SimulationInput,
+} from "@/lib/api/pricingControl";
 
 /** Every editable number, held as text so a half-typed value never becomes NaN. */
 interface Draft {
@@ -52,19 +62,7 @@ const toCard = (draft: Draft): api.OrderPricingCard => ({
   festivalDiscountPct: asNumber(draft.festivalDiscountPct),
 });
 
-const toRates = (draft: Draft): BillRates => {
-  const card = toCard(draft);
-  return {
-    menuMarkupPct: card.menuMarkupPct,
-    deliveryChargePct: card.deliveryChargePct,
-    pickupChargePct: card.pickupChargePct,
-    rainSurgePaisa: card.rainSurgePaisa,
-    festivalDiscountPct: card.festivalDiscountPct,
-    baseDistanceKm: card.baseDistanceKm,
-    baseFeePaisa: card.baseFeePaisa,
-    perExtraKmPaisa: card.perExtraKmPaisa,
-  };
-};
+
 
 /** One labelled number field with a unit suffix and a hint under it. */
 function NumberField({
@@ -109,23 +107,6 @@ function NumberField({
   );
 }
 
-/** One bill line in the phone preview: label left, amount right, hint under the label. */
-function BillRow({ label, hint, value, muted }: { label: string; hint?: string; value: string; muted?: boolean }) {
-  return (
-    <div className="flex items-start justify-between gap-3 py-1.5">
-      <div className="min-w-0">
-        <p className="text-[12px] leading-4 text-statement-foreground">{label}</p>
-        {hint ? <p className="text-[10px] leading-4 text-statement-muted">{hint}</p> : null}
-      </div>
-      <p
-        className={`shrink-0 text-[12px] tabular-nums ${muted ? "text-statement-muted" : "text-statement-foreground"}`}
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
 export default function OrderPricingPage() {
   const [card, setCard] = useState<api.OrderPricingCard | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -135,7 +116,10 @@ export default function OrderPricingPage() {
   const [mode, setMode] = useState<FulfillmentMode>("DELIVERY");
   const [menuRupees, setMenuRupees] = useState("200");
   const [distanceKm, setDistanceKm] = useState("1.2");
-  const [couponRupees, setCouponRupees] = useState("0");
+  const [offerPct, setOfferPct] = useState("0");
+  const [simVersion, setSimVersion] = useState(0);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [saveDiff, setSaveDiff] = useState<SimulateDiff | null>(null);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -169,13 +153,58 @@ export default function OrderPricingPage() {
   const set = (key: keyof Draft) => (next: string) =>
     setDraft((prev) => (prev ? { ...prev, [key]: next } : prev));
 
-  const bill = useMemo(
-    () =>
-      draft
-        ? computeBill(rupeesToPaisa(menuRupees), toRates(draft), mode, asNumber(distanceKm), rupeesToPaisa(couponRupees))
-        : null,
-    [draft, menuRupees, mode, distanceKm, couponRupees],
+  const simInput: SimulationInput = useMemo(
+    () => ({
+      vertical: "FOOD",
+      fulfilmentMode: mode,
+      itemGrossPaisa: rupeesToPaisa(menuRupees),
+      distanceKm: mode === "PICKUP" ? 0 : asNumber(distanceKm),
+      offers:
+        asNumber(offerPct) > 0
+          ? [
+              {
+                title: "Preview offer",
+                valuePercent: asNumber(offerPct),
+                active: true,
+                approvalStatus: "ACTIVE",
+                sellerShareBps: 0,
+                platformShareBps: 10000,
+              },
+            ]
+          : [],
+    }),
+    [mode, menuRupees, distanceKm, offerPct],
   );
+
+  const simCandidate: SimulationInput | undefined = useMemo(() => {
+    if (!draft || !dirty) return undefined;
+    const cardDraft = toCard(draft);
+    return {
+      legacyMenuMarkupPct: cardDraft.menuMarkupPct,
+      legacyChargePct:
+        mode === "PICKUP" ? cardDraft.pickupChargePct : cardDraft.deliveryChargePct,
+      legacyFestivalDiscountPct: cardDraft.festivalDiscountPct,
+      legacyRainSurgePaisa: cardDraft.rainSurgePaisa,
+      legacyBaseDistanceKm: cardDraft.baseDistanceKm,
+      legacyBaseFeePaisa: cardDraft.baseFeePaisa,
+      legacyPerExtraKmPaisa: cardDraft.perExtraKmPaisa,
+    };
+  }, [draft, dirty, mode]);
+
+  const openSaveDialog = async () => {
+    if (!draft || !simCandidate) return;
+    setSaveDialogOpen(true);
+    setSaveDiff(null);
+    try {
+      const diff = await simulatePricing({ input: simInput, candidate: simCandidate });
+      setSaveDiff(diff);
+    } catch (err) {
+      toast.error("Could not compute the before/after preview", {
+        description: err instanceof Error ? err.message : undefined,
+      });
+      setSaveDialogOpen(false);
+    }
+  };
 
   const save = async () => {
     if (!draft) return;
@@ -184,6 +213,8 @@ export default function OrderPricingPage() {
       const saved = await api.saveOrderPricing(toCard(draft));
       setCard(saved);
       setDraft(toDraft(saved));
+      setSaveDialogOpen(false);
+      setSimVersion((n) => n + 1);
       toast.success("Order pricing saved — customers now see these numbers.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not save the pricing card.");
@@ -216,7 +247,7 @@ export default function OrderPricingPage() {
               <RotateCcw className="mr-1.5 h-3.5 w-3.5" /> Discard
             </Button>
           ) : null}
-          <Button size="sm" onClick={() => void save()} disabled={saving || !dirty}>
+          <Button size="sm" onClick={() => void openSaveDialog()} disabled={saving || !dirty}>
             {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
             {dirty ? "Save card" : "Saved"}
           </Button>
@@ -250,7 +281,7 @@ export default function OrderPricingPage() {
                     value={draft.menuMarkupPct}
                     onChange={set("menuMarkupPct")}
                     unit="%"
-                    hint={`₹200 menu → ${formatPaisa(20000 + Math.round((20000 * asNumber(draft.menuMarkupPct)) / 100))} Faazio menu`}
+                    hint={`₹200 menu → ${formatINR(20000 + Math.round((20000 * asNumber(draft.menuMarkupPct)) / 100))} Faazio menu`}
                   />
                 </div>
               </div>
@@ -264,7 +295,7 @@ export default function OrderPricingPage() {
                     value={draft.deliveryChargePct}
                     onChange={set("deliveryChargePct")}
                     unit="%"
-                    hint={`₹206 menu → ${formatPaisa(Math.round((20600 * asNumber(draft.deliveryChargePct)) / 100))}`}
+                    hint={`₹206 menu → ${formatINR(Math.round((20600 * asNumber(draft.deliveryChargePct)) / 100))}`}
                   />
                   <NumberField
                     id="pickup-charge"
@@ -272,7 +303,7 @@ export default function OrderPricingPage() {
                     value={draft.pickupChargePct}
                     onChange={set("pickupChargePct")}
                     unit="%"
-                    hint={`₹206 menu → ${formatPaisa(Math.round((20600 * asNumber(draft.pickupChargePct)) / 100))}`}
+                    hint={`₹206 menu → ${formatINR(Math.round((20600 * asNumber(draft.pickupChargePct)) / 100))}`}
                   />
                 </div>
               </div>
@@ -412,90 +443,55 @@ export default function OrderPricingPage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="preview-coupon" className="text-[10px] text-statement-muted">
-                    Coupon ₹
+                  <Label htmlFor="preview-offer" className="text-[10px] text-statement-muted">
+                    Offer %
                   </Label>
                   <Input
-                    id="preview-coupon"
+                    id="preview-offer"
                     type="number"
                     min="0"
                     step="1"
-                    value={couponRupees}
-                    onChange={(e) => setCouponRupees(e.target.value)}
+                    value={offerPct}
+                    onChange={(e) => setOfferPct(e.target.value)}
                     className="h-[36px] border-statement-rule bg-statement px-2 text-[12px] tabular-nums text-statement-foreground"
                   />
                 </div>
               </div>
 
               <div className="mt-3">
-                {bill ? (
-                  <>
-                    <BillRow
-                      label="Restaurant menu price"
-                      hint={`${bill.markupPct}% markup added next`}
-                      value={formatPaisa(bill.restaurantMenuPaisa)}
-                    />
-                    <BillRow
-                      label="Faazio menu price"
-                      hint={`+${formatPaisa(bill.markupPaisa)} markup`}
-                      value={formatPaisa(bill.faazioMenuPaisa)}
-                    />
-                    <BillRow
-                      label="GST & other charges"
-                      hint={`${bill.chargesPct}% of the Faazio menu price`}
-                      value={formatPaisa(bill.chargesPaisa)}
-                    />
-                    {bill.mode === "DELIVERY" ? (
-                      <BillRow
-                        label={`Delivery · first ${bill.baseDistanceKm} km`}
-                        value={formatPaisa(bill.baseFeePaisa)}
-                      />
-                    ) : null}
-                    {bill.extraKmPaisa > 0 ? (
-                      <BillRow
-                        label="Delivery · extra distance"
-                        hint={`${Math.max(0, bill.distanceKm - bill.baseDistanceKm).toFixed(1)} km × ${formatPaisa(bill.perExtraKmPaisa)}`}
-                        value={formatPaisa(bill.extraKmPaisa)}
-                      />
-                    ) : null}
-                    {bill.rainSurgePaisa > 0 ? (
-                      <BillRow label="Rain-time surge" value={`+${formatPaisa(bill.rainSurgePaisa)}`} />
-                    ) : null}
-                    <BillRow
-                      label="Festival offer"
-                      hint="Taken off the Faazio menu price"
-                      value={bill.festivalDiscountPaisa > 0 ? `−${formatPaisa(bill.festivalDiscountPaisa)}` : "(−)"}
-                      muted={bill.festivalDiscountPaisa === 0}
-                    />
-                    <BillRow
-                      label="Discount code"
-                      value={bill.couponDiscountPaisa > 0 ? `−${formatPaisa(bill.couponDiscountPaisa)}` : "(−)"}
-                      muted={bill.couponDiscountPaisa === 0}
-                    />
-                    <div className="mt-1 border-t border-statement-rule pt-2">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <p className="text-[12px] text-statement-muted">Total amount</p>
-                        <p className="font-display text-[22px] leading-7 tabular-nums text-statement-foreground">
-                          {formatPaisa(bill.totalPaisa)}
-                        </p>
-                      </div>
-                      <p className="mt-1 text-[11px] leading-4 text-statement-muted">
-                        {formatPaisa(bill.totalPaisa)} in total for{" "}
-                        {bill.mode === "DELIVERY"
-                          ? `delivery over ${bill.distanceKm.toFixed(1)} km`
-                          : "self pickup"}{" "}
-                        — what the customer sees before paying.
-                      </p>
-                    </div>
-                  </>
-                ) : (
-                  <Skeleton className="h-40 w-full" />
-                )}
               </div>
             </div>
           </div>
         </aside>
       </div>
+
+      <div className="mt-6">
+        <PricingSimulator
+          title="Four-chunk pricing preview (Go engine)"
+          input={simInput}
+          {...(simCandidate ? { candidate: simCandidate } : {})}
+          version={simVersion}
+        />
+        {saveDiff || dirty ? (
+          <p className="mt-2 text-xs text-statement-muted">
+            Example order: ₹{asNumber(menuRupees)} menu ·{" "}
+            {mode === "DELIVERY" ? `${asNumber(distanceKm)} km delivery` : "self pickup"} ·{" "}
+            {asNumber(offerPct)}% offer. Total shown: {saveDiff ? formatINR(saveDiff.candidate.buyerBill.totalPaisa) : "—"}
+          </p>
+        ) : null}
+      </div>
+
+      <SimulationDiffDialog
+        open={saveDialogOpen}
+        title="Save order pricing — before and after"
+        description="Confirm the customer bill and platform net change before saving."
+        diff={saveDiff}
+        busy={saving}
+        confirmLabel="Save pricing"
+        confirmDisabled={!saveDiff}
+        onConfirm={() => void save()}
+        onCancel={() => setSaveDialogOpen(false)}
+      />
     </>
   );
 }

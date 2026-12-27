@@ -64,7 +64,7 @@ export function SidebarNavLink({
       }}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "focus-ringed group mb-1 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-[14px] transition-colors",
+        "focus-ringed group mb-1 flex min-h-[44px] items-center gap-3 rounded-lg border px-3 py-2.5 text-[14px] leading-snug transition-colors",
         active
           ? "border-sidebar-border bg-sidebar-active font-medium text-sidebar-foreground"
           : "border-transparent text-sidebar-muted hover:bg-sidebar-active/60 hover:text-sidebar-foreground",
@@ -90,7 +90,7 @@ export function SidebarNavLink({
           )}
         />
       ) : null}
-      {collapsed ? null : <span className="truncate">{item.label}</span>}
+      {collapsed ? null : <span className="min-w-0 flex-1 whitespace-normal">{item.label}</span>}
     </Link>
   );
 }

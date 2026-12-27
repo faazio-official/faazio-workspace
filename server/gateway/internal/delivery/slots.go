@@ -23,14 +23,22 @@ const (
 
 // SlotView is one hourly cell in the booking grid.
 type SlotView struct {
-	Date           string `json:"date"`           // YYYY-MM-DD (IST calendar day)
-	Hour           int    `json:"hour"`           // start hour, 6..22
-	Label          string `json:"label"`          // "06:00–07:00"
-	Demand         string `json:"demand"`         // PEAK | STANDARD
-	Status         string `json:"status"`         // AVAILABLE | BOOKED | FULL
-	ZoneID         string `json:"zoneId,omitempty"`
-	PayoutMinPaisa int64  `json:"payoutMinPaisa"`
-	PayoutMaxPaisa int64  `json:"payoutMaxPaisa"`
+	Date             string  `json:"date"`   // YYYY-MM-DD (IST calendar day)
+	Hour             int     `json:"hour"`   // start hour, 6..22
+	Label            string  `json:"label"`  // "06:00–07:00"
+	Demand           string  `json:"demand"` // PEAK | STANDARD
+	Status           string  `json:"status"` // AVAILABLE | BOOKED | FULL
+	ZoneID           string  `json:"zoneId,omitempty"`
+	PayoutMinPaisa   int64   `json:"payoutMinPaisa"`
+	PayoutMaxPaisa   int64   `json:"payoutMaxPaisa"`
+	Tier             string  `json:"tier"`
+	NoMinLoginHours  bool    `json:"noMinLoginHours"`
+	BreakMinutes     int     `json:"breakMinutes"`
+	UnlockAt         *string `json:"unlockAt,omitempty"`
+	EstMinPaisa      int64   `json:"estMinPaisa"`
+	EstMaxPaisa      int64   `json:"estMaxPaisa"`
+	PayoutDisclaimer string  `json:"payoutDisclaimer,omitempty"`
+	BaseStoreID      string  `json:"baseStoreId,omitempty"`
 }
 
 // SlotGridResponse is GET /delivery/slots.
@@ -150,6 +158,7 @@ func slotViewForZone(date string, hour int, bookings int, mine bool, capacity in
 		Date: date, Hour: hour, Label: slotLabel(hour),
 		Demand: demand, Status: status, ZoneID: zoneID,
 		PayoutMinPaisa: minP, PayoutMaxPaisa: maxP,
+		Tier: "REGULAR", EstMinPaisa: minP, EstMaxPaisa: maxP,
 	}
 }
 
@@ -321,6 +330,13 @@ func (r *Repo) SlotAvailability(ctx context.Context, riderID string, now time.Ti
 			out = append(out, slotViewForZone(date, hour, booked[key], mine[key], capacity, zone.ZoneID, settings))
 		}
 	}
+	if overrides, err := loadSlotOverrides(ctx, r.pool, zone.ZoneID, dates[0], dates[len(dates)-1]); err == nil {
+		for i := range out {
+			if o, ok := overrides[slotKey(out[i].Date, out[i].Hour)]; ok {
+				out[i] = applySlotOverride(out[i], o)
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -349,6 +365,16 @@ func (r *Repo) BookSlots(ctx context.Context, riderID string, refs []slotRef, no
 		return nil, err
 	}
 	capacity := effectiveSlotCapacity(zone.Capacity, settings)
+	fromDate, toDate := refs[0].Date, refs[0].Date
+	for _, ref := range refs[1:] {
+		if ref.Date < fromDate {
+			fromDate = ref.Date
+		}
+		if ref.Date > toDate {
+			toDate = ref.Date
+		}
+	}
+	overrides, _ := loadSlotOverrides(ctx, tx, zone.ZoneID, fromDate, toDate)
 	var conflicts []SlotView
 	for _, ref := range refs {
 		key := fmt.Sprintf("delivery-slot:%s:%s:%d", zone.ZoneID, ref.Date, ref.Hour)
@@ -369,11 +395,25 @@ func (r *Repo) BookSlots(ctx context.Context, riderID string, refs []slotRef, no
 			conflicts = append(conflicts, slotViewForZone(ref.Date, ref.Hour, count, false, capacity, zone.ZoneID, settings))
 			continue
 		}
+		meta := slotViewForZone(ref.Date, ref.Hour, 0, false, capacity, zone.ZoneID, settings)
+		if o, ok := overrides[slotKey(ref.Date, ref.Hour)]; ok {
+			meta = applySlotOverride(meta, o)
+		}
+		var unlock *time.Time
+		if meta.UnlockAt != nil {
+			if t, err := time.Parse(time.RFC3339, *meta.UnlockAt); err == nil {
+				unlock = &t
+			}
+		}
 		if _, err := tx.Exec(ctx, `
-			insert into delivery.rider_slot_bookings (booking_id, rider_id, zone_id, slot_date, slot_hour)
-			values ($1, $2, $3, $4::date, $5)
+			insert into delivery.rider_slot_bookings
+			  (booking_id, rider_id, zone_id, slot_date, slot_hour, tier, no_min_login_hours,
+			   break_minutes, unlock_at, est_min_paisa, est_max_paisa, payout_disclaimer, base_store_id)
+			values ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			on conflict do nothing`,
-			"slot-"+shortID(), riderID, zone.ZoneID, ref.Date, ref.Hour); err != nil {
+			"slot-"+shortID(), riderID, zone.ZoneID, ref.Date, ref.Hour,
+			meta.Tier, meta.NoMinLoginHours, meta.BreakMinutes, unlock,
+			meta.EstMinPaisa, meta.EstMaxPaisa, meta.PayoutDisclaimer, meta.BaseStoreID); err != nil {
 			return nil, err
 		}
 	}
@@ -509,10 +549,12 @@ func (h *Handler) bookSlots(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	now := time.Now()
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"booked": len(booked),
-		"slots":  booked,
-		"grid":   grid,
+		"booked":    len(booked),
+		"slots":     booked,
+		"grid":      grid,
+		"activeNow": bookedActiveNow(now, req.Slots),
 	})
 }
 

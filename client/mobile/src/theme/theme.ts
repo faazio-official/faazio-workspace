@@ -42,7 +42,7 @@ export const lightPalette: AppPalette = {
   border: neutral.border,
   text: neutral.ink,
   textMuted: neutral.inkMuted,
-  textSubtle: neutral.inkSubtle,
+  textSubtle: '#64748B',
   accent: '#1627E9',
   accentSoft: '#DBEAFE',
   accentStrong: '#08264E',

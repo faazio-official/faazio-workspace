@@ -134,7 +134,7 @@ export function MobileNavDrawer({
           <Link
             href="/admin/super"
             onClick={onClose}
-            className="mx-2 mt-2 flex items-center gap-2 rounded-lg px-3 py-2 text-[12px] font-semibold text-primary hover:bg-secondary"
+            className="mx-2 mt-2 flex min-h-[44px] items-center gap-2 rounded-lg px-3 py-2 text-[12px] font-semibold text-primary hover:bg-secondary"
           >
             <ArrowLeft className="size-4 shrink-0" />
             Return to super admin

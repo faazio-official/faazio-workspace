@@ -19,6 +19,7 @@ import { WEB_PORTAL_URL } from '@/lib/config';
 import { FaazioLogo } from '@/components/FaazioLogo';
 import { OfflinePage } from '@/components/shared/OfflinePage';
 import { getSellerPushToken, loadSellerPushTokenIfGranted, readSellerNotificationStatus, requestOrOpenSellerNotificationSettings, startSellerOrderAlarm, startSellerPush, stopSellerOrderAlarm } from '@/services/sellerPush';
+import { sellerAlertNative } from '@/services/sellerAlarmNative';
 import { buildDeviceMeta, deviceContextScript, loadDeviceId, type DeviceMeta } from '@/features/seller-partner/deviceMeta';
 import { SELLER_LAST_VENDOR_KEY } from '@/features/seller-onboarding/sellerDraft';
 import { ms, vs } from '@/utils/responsive';
@@ -166,7 +167,14 @@ const SHELL_BRIDGE_SCRIPT = `(function(){
     getFcmToken:function(){
       if(window.__faazioPushToken) return Promise.resolve(window.__faazioPushToken);
       return call('faazio:shell-fcm-token',{});
-    }
+    },
+    getAlertHealth:function(){ return call('faazio:shell-alert-health',{}); },
+    ringTestAlarm:function(){ return call('faazio:shell-alert-ring',{}); },
+    openFullScreenIntentSettings:function(){ return call('faazio:shell-alert-open',{target:'fsi'}); },
+    openSoundSettings:function(){ return call('faazio:shell-alert-open',{target:'sound'}); },
+    openAppNotificationSettings:function(){ return call('faazio:shell-alert-open',{target:'notifications'}); },
+    openBatteryOptimizationSettings:function(){ return call('faazio:shell-alert-open',{target:'battery'}); },
+    openDndSettings:function(){ return call('faazio:shell-alert-open',{target:'dnd'}); }
   };
 })();`;
 
@@ -379,10 +387,13 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
         return;
       }
       if (message['type'] === NEW_ORDER_EVENT) {
-        // The portal saw a new order on its own 6 s poll. `state` is the alarm contract: "start"
-        // loops the native ring until the store acts, "stop" (or leaving the console) ends it.
+        // The portal saw a new order on its own poll. `state` is the alarm contract: "start"
+        // rings for a bounded burst, "stop" (or leaving the console) ends it.
         if (message['state'] === 'stop') stopSellerOrderAlarm();
-        else startSellerOrderAlarm();
+        else {
+          const burstMs = typeof message['burstMs'] === 'number' ? message['burstMs'] : undefined;
+          startSellerOrderAlarm(burstMs);
+        }
         return;
       }
       const requestId = typeof message['requestId'] === 'string' ? message['requestId'] : '';
@@ -403,6 +414,24 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
       }
       if (message['type'] === 'faazio:shell-fcm-token') {
         void loadSellerPushTokenIfGranted().then((token) => injectShellResponse(requestId, token));
+        return;
+      }
+      if (message['type'] === 'faazio:shell-alert-health') {
+        void sellerAlertNative.getAlertHealth().then((health) => injectShellResponse(requestId, health));
+        return;
+      }
+      if (message['type'] === 'faazio:shell-alert-ring') {
+        void sellerAlertNative.ringTest().then((ok) => injectShellResponse(requestId, ok));
+        return;
+      }
+      if (message['type'] === 'faazio:shell-alert-open') {
+        const target = String(message['target'] ?? '');
+        if (target === 'fsi') sellerAlertNative.openFullScreenIntentSettings();
+        else if (target === 'sound') sellerAlertNative.openSoundSettings();
+        else if (target === 'notifications') sellerAlertNative.openNotificationSettings();
+        else if (target === 'battery') sellerAlertNative.openBatteryOptimizationSettings();
+        else if (target === 'dnd') sellerAlertNative.openDndSettings();
+        injectShellResponse(requestId, true);
         return;
       }
       if (message['type'] !== 'faazio:permission') return;
@@ -487,6 +516,18 @@ export function SellerWebViewScreen({ onPortalReady }: SellerWebViewScreenProps 
       cleanup?.();
     };
   }, [injectToken, openOrder]);
+
+  // Native FCM events forwarded by SellerAlertMessagingService (the sender of the alarm service):
+  // a new order opens the order page, a handled stop clears the JS alarm for that order only.
+  useEffect(() => {
+    return sellerAlertNative.subscribe((event) => {
+      if (event.kind === 'handled') {
+        stopSellerOrderAlarm(event.orderId);
+        return;
+      }
+      if (event.orderId) openOrder(event.orderId, null, null);
+    });
+  }, [openOrder]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {

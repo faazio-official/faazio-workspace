@@ -3,7 +3,9 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import MapView, { Circle, Marker, Polyline } from 'react-native-maps';
 import { MapPinOff } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { useCockpitColors, type DeliveryTheme } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { hs, ms, vs } from '@/utils/responsive';
 import type { LatLng } from '../routeGeometry';
 
@@ -43,10 +45,10 @@ interface Props {
 const READY_TIMEOUT_MS = 4000;
 const PADDING = { top: vs(48), right: hs(48), bottom: vs(48), left: hs(48) };
 
-function pinColor(stop: MapStop): string {
-  if (stop.done) return DELIVERY.success;
-  if (stop.kind === 'pickup') return DELIVERY.warning;
-  return DELIVERY.brand;
+function pinColor(C: DeliveryTheme, stop: MapStop): string {
+  if (stop.done) return C.success;
+  if (stop.kind === 'pickup') return C.warning;
+  return C.brand;
 }
 
 /**
@@ -64,6 +66,8 @@ export function DeliveryMap({
   placeholderTitle = 'Map unavailable',
   placeholderBody = 'Turn on location to see your route on the map.',
 }: Props) {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
   const mapRef = useRef<MapView | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -116,7 +120,7 @@ export function DeliveryMap({
     return (
       <View style={[styles.fallback, style]}>
         <View style={styles.fallbackIcon}>
-          <MapPinOff size={ms(20)} color={DELIVERY.inkMuted} strokeWidth={1.75} />
+          <MapPinOff size={ms(20)} color={C.inkMuted} strokeWidth={1.75} />
         </View>
         <AppText style={styles.fallbackTitle}>{placeholderTitle}</AppText>
         <AppText style={styles.fallbackBody}>{placeholderBody}</AppText>
@@ -144,16 +148,16 @@ export function DeliveryMap({
             key={zone.id}
             center={{ latitude: zone.latitude, longitude: zone.longitude }}
             radius={zone.radiusMeters}
-            strokeColor={DELIVERY.brand}
+            strokeColor={C.brand}
             strokeWidth={1}
-            fillColor={DELIVERY.brandTint}
+            fillColor={C.brandTint}
           />
         ))}
         {(routes ?? []).map((line, index) => (
           <Polyline
             key={`route-${index}`}
             coordinates={line}
-            strokeColor={DELIVERY.brand}
+            strokeColor={C.brand}
             strokeWidth={4}
           />
         ))}
@@ -165,7 +169,7 @@ export function DeliveryMap({
             description={stop.subtitle}
             tracksViewChanges={false}
           >
-            <View style={[styles.pin, { backgroundColor: pinColor(stop) }]}>
+            <View style={[styles.pin, { backgroundColor: pinColor(C, stop) }]}>
               <AppText style={styles.pinLabel}>{stop.order ?? ''}</AppText>
             </View>
           </Marker>
@@ -175,8 +179,8 @@ export function DeliveryMap({
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { overflow: 'hidden', backgroundColor: DELIVERY.surfaceAlt },
+const makeStyles = (C: DeliveryTheme) => StyleSheet.create({
+  wrap: { overflow: 'hidden', backgroundColor: C.surfaceAlt },
   pin: {
     width: ms(26),
     height: ms(26),
@@ -184,15 +188,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: DELIVERY.onBrand,
+    borderColor: C.onBrand,
   },
-  pinLabel: { ...DP_TYPE.micro, color: DELIVERY.onBrand, fontWeight: '600' },
+  pinLabel: { ...DP_TYPE.micro, color: C.onBrand, fontWeight: '600' },
   fallback: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: hs(24),
     paddingVertical: vs(20),
-    backgroundColor: DELIVERY.surfaceAlt,
+    backgroundColor: C.surfaceAlt,
     gap: vs(4),
   },
   fallbackIcon: {
@@ -201,9 +205,9 @@ const styles = StyleSheet.create({
     borderRadius: ms(20),
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: DELIVERY.surface,
+    backgroundColor: C.surface,
     marginBottom: vs(6),
   },
-  fallbackTitle: { ...DP_TYPE.label, color: DELIVERY.ink, textAlign: 'center' },
-  fallbackBody: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, textAlign: 'center' },
+  fallbackTitle: { ...DP_TYPE.label, color: C.ink, textAlign: 'center' },
+  fallbackBody: { ...DP_TYPE.caption, color: C.inkMuted, textAlign: 'center' },
 });

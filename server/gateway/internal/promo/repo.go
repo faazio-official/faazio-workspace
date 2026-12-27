@@ -35,12 +35,12 @@ type Campaign struct {
 	StateCode  string `json:"stateCode,omitempty"`
 	// Sector is the vertical a campaign is limited to (0123); empty = every vertical. Mirrors
 	// promo.coupons.sector. An opt-in must match it (see ProductInCampaignSector).
-	Sector     string `json:"sector,omitempty"`
-	StartsAt   string `json:"startsAt"`
-	EndsAt     string `json:"endsAt"`
-	BannerURL  string `json:"bannerUrl"`
-	Status     string `json:"status"`
-	CreatedBy  string `json:"createdBy"`
+	Sector    string `json:"sector,omitempty"`
+	StartsAt  string `json:"startsAt"`
+	EndsAt    string `json:"endsAt"`
+	BannerURL string `json:"bannerUrl"`
+	Status    string `json:"status"`
+	CreatedBy string `json:"createdBy"`
 }
 
 // Optin is one promo.festival_optins row.

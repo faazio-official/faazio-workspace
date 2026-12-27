@@ -46,8 +46,8 @@ export function WidgetPalette({
             <span className="flex items-start gap-1.5">
               <Plus className="mt-0.5 h-3 w-3 shrink-0" />
               <span className="min-w-0">
-                <span className="block truncate font-medium">{widget.label}</span>
-                <span className="block truncate text-[10px] text-muted-foreground">
+                <span className="line-clamp-2 block break-words font-medium">{widget.label}</span>
+                <span className="line-clamp-2 block break-words text-[10px] text-muted-foreground">
                   {widget.hint}
                 </span>
               </span>

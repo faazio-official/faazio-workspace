@@ -40,11 +40,11 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	defer cancel()
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
-		t.Skipf("connect postgres: %v", err)
+		t.Fatalf("connect postgres: %v", err)
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		t.Skipf("ping postgres: %v", err)
+		t.Fatalf("ping postgres: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	return pool
@@ -58,7 +58,7 @@ func Cache(t *testing.T) *cache.Cache {
 	defer cancel()
 	c, err := cache.Connect(ctx, envOr("TEST_VALKEY_URL", os.Getenv("VALKEY_URL")))
 	if err != nil {
-		t.Skipf("connect valkey: %v", err)
+		t.Fatalf("connect valkey: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	return c

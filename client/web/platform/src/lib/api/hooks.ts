@@ -7,7 +7,12 @@ import { useLiveJson, type LiveRead } from "./live";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePortalStore } from "@/lib/api/store";
 import { isNativeApp } from "@/lib/appContext";
-import { playNewOrderChime, showNewOrderNotification } from "@/lib/notifications/newOrderAlarm";
+import {
+  SELLER_ALARM_BURST_MS,
+  showNewOrderNotification,
+  startSellerOrderAlarm,
+  stopSellerOrderAlarm,
+} from "@/lib/notifications/newOrderAlarm";
 import { remote } from "@/lib/api/http";
 import { remoteConfigured } from "@/lib/config";
 import * as api from "@/lib/api";
@@ -189,14 +194,22 @@ export function useLiveSellerOrders(enabled = true): void {
     alarm.current = next;
     if (isNativeApp() && window.ReactNativeWebView) {
       window.ReactNativeWebView.postMessage(
-        JSON.stringify({ type: "faazio:new-order", state: next, orderId: arrived[0] ?? "", count: fresh.length }),
+        JSON.stringify({
+          type: "faazio:new-order",
+          state: next,
+          orderId: arrived[0] ?? "",
+          count: fresh.length,
+          burstMs: SELLER_ALARM_BURST_MS,
+        }),
       );
       return;
     }
-    // Standalone browser: the native shell is absent, so the portal itself rings — but only after
-    // the seller unlocked audio via the Enable banner (playNewOrderChime is a no-op otherwise).
+    if (next === "stop") {
+      stopSellerOrderAlarm();
+      return;
+    }
     if (arrived.length === 0) return;
-    playNewOrderChime();
+    startSellerOrderAlarm(arrived[0] ?? fresh[0] ?? "");
     for (const id of arrived.slice(0, 3)) showNewOrderNotification(id);
   }, [data]);
 }
@@ -212,18 +225,19 @@ export interface AdminOrdersState {
  * SUPER_ADMIN "All orders" board (`GET /admin/orders`). A live server-filtered read (not the
  * hydrated `orders` slice), so status/state/search filters apply across every district instantly.
  */
-export function useAdminOrders(filter: api.AdminOrdersFilter = {}): AdminOrdersState {
-  return useAdminOrdersSource(filter, api.fetchAdminOrders);
+export function useAdminOrders(filter: api.AdminOrdersFilter = {}, enabled = true): AdminOrdersState {
+  return useAdminOrdersSource(filter, api.fetchAdminOrders, enabled);
 }
 
 /** DISTRICT_ADMIN board (`GET /admin/district/orders`), scoped server-side to the caller's district. */
-export function useDistrictAdminOrders(filter: api.AdminOrdersFilter = {}): AdminOrdersState {
-  return useAdminOrdersSource(filter, api.fetchDistrictAdminOrders);
+export function useDistrictAdminOrders(filter: api.AdminOrdersFilter = {}, enabled = true): AdminOrdersState {
+  return useAdminOrdersSource(filter, api.fetchDistrictAdminOrders, enabled);
 }
 
 function useAdminOrdersSource(
   filter: api.AdminOrdersFilter,
   fetcher: (f: api.AdminOrdersFilter) => Promise<OrderRecord[]>,
+  enabled = true,
 ): AdminOrdersState {
   const key = JSON.stringify(filter);
   const [data, setData] = useState<OrderRecord[]>([]);
@@ -233,8 +247,10 @@ function useAdminOrdersSource(
   const dataVersion = usePortalDataVersion();
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
-    if (!remoteConfigured()) {
+    if (!enabled || !remoteConfigured()) {
       setData([]);
+      setLoading(false);
+      setError(null);
       return;
     }
     let cancelled = false;
@@ -256,7 +272,7 @@ function useAdminOrdersSource(
     return () => {
       cancelled = true;
     };
-  }, [fetcher, key, version, dataVersion]);
+  }, [fetcher, key, version, dataVersion, enabled]);
   return { data, loading, error, refresh };
 }
 

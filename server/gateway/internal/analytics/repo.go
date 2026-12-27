@@ -116,7 +116,7 @@ func (r *Repo) Series(ctx context.Context, scope, id string, days int) ([]Point,
 		select to_char((o.placed_at at time zone 'Asia/Kolkata')::date, 'YYYY-MM-DD') as day,
 		       count(*) as orders, %s as gmv
 		  from checkout.orders o%s
-		 where o.placed_at >= $1 and %s and %s
+		 where o.placed_at >= $1 and %s%s
 		 group by 1 order by 1`, valueExpr, join, PaidOrderFilter, exists), args...)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: series: %w", err)
@@ -143,11 +143,11 @@ func (r *Repo) Ranks(ctx context.Context, days int) (*Ranks, error) {
 	ranks := &Ranks{Sellers: []Rank{}, States: []Rank{}, Products: []Rank{}}
 
 	sellers, err := r.pool.Query(ctx, `
-		select s.seller_id, count(distinct o.order_id), coalesce(sum(o.total_charged_paisa), 0)
+		select coalesce(s.seller_id, ''), count(distinct o.order_id), coalesce(sum(o.total_charged_paisa), 0)
 		  from checkout.orders o
 		  join directory.stores s on s.id = any(o.vendor_store_ids)
 		 where o.placed_at >= $1 and `+PaidOrderFilter+`
-		 group by s.seller_id order by 3 desc`, since)
+		 group by 1 order by 3 desc`, since)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: seller ranks: %w", err)
 	}
@@ -166,11 +166,11 @@ func (r *Repo) Ranks(ctx context.Context, days int) (*Ranks, error) {
 	}
 
 	states, err := r.pool.Query(ctx, `
-		select s.state_code, count(distinct o.order_id), coalesce(sum(o.total_charged_paisa), 0)
+		select coalesce(s.state_code, ''), count(distinct o.order_id), coalesce(sum(o.total_charged_paisa), 0)
 		  from checkout.orders o
 		  join directory.stores s on s.id = any(o.vendor_store_ids)
 		 where o.placed_at >= $1 and `+PaidOrderFilter+`
-		 group by s.state_code order by 3 desc`, since)
+		 group by 1 order by 3 desc`, since)
 	if err != nil {
 		return nil, fmt.Errorf("analytics: state ranks: %w", err)
 	}

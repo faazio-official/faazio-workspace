@@ -1,31 +1,58 @@
+---
+slug: <short-slug>
+type: feature | bugfix | refactor | rule-change
+status: PROPOSED | IN_PROGRESS | READY_TO_SYNC | ARCHIVED
+affected_flows: [<domain>.<flow-id>]
+adrs_needed: []
+---
+
 # Spec Delta: <slug>
 
 - **Date:** YYYY-MM-DD
 - **Author:** <name / agent>
-- **Affected flow:** `docs/flows/<flow-id>.md`
 - **Layers affected:** <DB schema | gateway handler | contracts | mobile | portal | landing>
-- **ADR needed:** yes/no — if yes, link `docs/decisions/ADR-NNNN.md`
 
-## Intent
+## Intent & Why
 
-One paragraph: what behavior changes and why.
+One paragraph: what business/user outcome changes and why.
 
-## Delta
+## Contract Changes
 
 ### ADDED
-- <new behavior / scenario / test>
+- <rule / permission / entity / status / event / API / schema / notification / edge case>
 
 ### MODIFIED
-- <changed behavior / scenario / test>
+- <changed contract item>
 
 ### REMOVED
-- <removed behavior / scenario / test>
+- <removed contract item>
 
 ### RENAMED
 - <renamed flow, route, key or test>
 
-## Acceptance Test Updates
+## Cross-Role Impact Matrix
+
+| Affected Flow | Role | Impacted? | Notes |
+|---|---|---|---|
+| <domain>.<flow-id> | <role> | yes / no (checked) | <effect> |
+
+Discovered via `INDEX.md` shared entities/statuses and
+`node scripts/check-flows.mjs --impact <changed paths>`.
+
+## Machine-Contract & Test Plan
+
+- Contract/schema/type/migration changes: <paths or "none">
+- Tests to add or update before sync:
 
 | Test | Action | File |
 |---|---|---|
 | <test name> | ADD / MODIFY / REMOVE | <path> |
+
+## Sync Checklist
+
+- [ ] Code updated
+- [ ] Contracts regenerated/verified
+- [ ] Linked tests pass (exit 0)
+- [ ] Canonical flow updated & status set
+- [ ] INDEX.md & TRACEABILITY.md updated
+- [ ] Delta moved to archive/

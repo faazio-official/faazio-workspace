@@ -754,11 +754,27 @@ export interface ActiveDiscount {
 }
 
 /** Lightweight owner-scoped order status (GET /orders/tracking/{id}) for the tracking poll. */
+/** Server-projected direct-call contact (phone_e164/phone_display or an honest unavailable reason). */
+export interface ContactView {
+  label: string;
+  phone_display?: string;
+  phone_e164?: string;
+  available: boolean;
+  unavailable_reason?: string;
+}
+
 export interface OrderTrackingView {
   id: string;
   status: string;
   statusDate?: string;
   placedAt: string;
+  /** Assigned rider, present only while the order is out for delivery and the rider accepted. */
+  riderName?: string;
+  riderPhone?: string;
+  /** Seller shop phone (directory.stores.phone, never the owner phone), active order window. */
+  shopContact?: ContactView;
+  /** Assigned rider's direct-call projection (same window as riderPhone). */
+  riderContact?: ContactView;
 }
 
 /** Immutable tax invoice for one order (`GET /orders/{id}/invoice`). Amounts are paisa. */
@@ -3430,7 +3446,10 @@ export class GatewayClient {
   }
 
   /** Mint a single-use challenge nonce (60 s TTL) plus the prompt the rider must perform. */
-  async getDeliveryFaceChallenge(): Promise<{
+  async getDeliveryFaceChallenge(
+    purpose: 'REGISTER' | 'VERIFY' = 'VERIFY',
+    deviceId?: string,
+  ): Promise<{
     nonce: string;
     challengeType: 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT';
     prompt: string;
@@ -3442,16 +3461,20 @@ export class GatewayClient {
       challengeType: 'BLINK' | 'TURN_LEFT' | 'TURN_RIGHT';
       prompt: string;
       expiresAt: string;
-    }>('/delivery/face/challenge', { method: 'POST' });
+    }>('/delivery/face/challenge', {
+      method: 'POST',
+      body: JSON.stringify({ purpose, ...(deviceId ? { deviceId } : {}) }),
+    });
   }
 
   /**
    * Store the rider's 3-pose reference (front anchor + left + right templates) once. The server
-   * rejects a second registration (409) and requires the single-use challenge nonce.
+   * rejects a second registration (409) and requires the single-use challenge nonce, minted for
+   * purpose REGISTER (and device, when supplied) — a VERIFY nonce is refused.
    */
   async registerDeliveryFace(
     embedding: readonly number[],
-    extra?: { left?: readonly number[]; right?: readonly number[]; livenessScore?: number; nonce?: string },
+    extra?: { left?: readonly number[]; right?: readonly number[]; livenessScore?: number; nonce?: string; deviceId?: string },
   ): Promise<DeliveryFaceRegistration> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DeliveryFaceRegistration>('/delivery/face/register', {
@@ -3462,18 +3485,20 @@ export class GatewayClient {
         right: extra?.right ?? embedding,
         livenessScore: extra?.livenessScore ?? 0,
         nonce: extra?.nonce ?? '',
+        ...(extra?.deviceId ? { deviceId: extra.deviceId } : {}),
       }),
     });
   }
 
   /**
-   * Match a fresh on-device embedding against the stored reference. The server answers 403 with
+   * Match a fresh on-device embedding against the stored reference. The nonce must be minted for
+   * purpose VERIFY (and the same device, when bound). The server answers 403 with
    * `{ ok:false, code, retriesRemaining, blockedUntil }` on a failure — never the raw score — so
    * this resolves with the verdict instead of throwing, and only a transport/5xx error rejects.
    */
   async verifyDeliveryFace(
     embedding: readonly number[],
-    extra?: { livenessScore?: number; nonce?: string; pose?: 'FRONT' | 'LEFT' | 'RIGHT' },
+    extra?: { livenessScore?: number; nonce?: string; pose?: 'FRONT' | 'LEFT' | 'RIGHT'; deviceId?: string },
   ): Promise<DeliveryFaceVerification> {
     if (!REMOTE_ENABLED) throw new GatewayOfflineError();
     return this.http<DeliveryFaceVerification>(
@@ -3485,6 +3510,7 @@ export class GatewayClient {
           livenessScore: extra?.livenessScore ?? 0,
           nonce: extra?.nonce ?? '',
           pose: extra?.pose ?? 'FRONT',
+          ...(extra?.deviceId ? { deviceId: extra.deviceId } : {}),
         }),
       },
       true,
@@ -3527,6 +3553,128 @@ export class GatewayClient {
       method: 'PUT',
       body: JSON.stringify({ available }),
     });
+  }
+
+  /** Ordered go-online gate: SUSPENDED → NO_ACTIVE_GIG → OUTSIDE_GEOFENCE → FACE → READY. */
+  async goDeliveryOnline(input: {
+    latitude?: number;
+    longitude?: number;
+  }): Promise<GoOnlineResponse> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<GoOnlineResponse>('/delivery/go-online', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  /** Rider's own booked gigs (Booking Status screen) plus whether one is active right now. */
+  async getDeliveryBookedSlots(): Promise<{ slots: DeliverySlotView[]; activeNow: boolean }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<{ slots: DeliverySlotView[]; activeNow: boolean }>('/delivery/slots/booked');
+  }
+
+  async getDeliveryPreferences(): Promise<DeliveryPreferences> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryPreferences>('/delivery/preferences');
+  }
+
+  async updateDeliveryPreferences(patch: Partial<DeliveryPreferences>): Promise<DeliveryPreferences> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryPreferences>('/delivery/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async getDeliveryPartnerContent(): Promise<PartnerContent> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<PartnerContent>('/delivery/partner/content');
+  }
+
+  async getDeliveryPartnerAssets(): Promise<{ assets: { id: string; name: string; kind?: string; details?: string; assignedAt?: string }[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http('/delivery/partner/assets');
+  }
+
+  async getDeliveryPartnerAgreements(): Promise<{ agreements: { id: string; title: string; pdfUrl: string; signedAt?: string }[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http('/delivery/partner/agreements');
+  }
+
+  async getDeliveryEarnings(period: 'day' | 'week' | 'month', anchor?: string): Promise<DeliveryEarnings> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    const params = new URLSearchParams({ period });
+    if (anchor) params.set('anchor', anchor);
+    return this.http<DeliveryEarnings>(`/delivery/earnings?${params.toString()}`);
+  }
+
+  async getDeliveryPocket(): Promise<DeliveryPocketSummary> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http<DeliveryPocketSummary>('/delivery/pocket');
+  }
+
+  async withdrawDeliveryPocket(amountPaisa: number, idempotencyKey: string): Promise<{ withdrawalId: string; amountPaisa: number; status: string; replayed: boolean }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http('/delivery/pocket/withdraw', {
+      method: 'POST',
+      body: JSON.stringify({ amountPaisa, idempotencyKey }),
+    });
+  }
+
+  async getDeliveryPocketStatement(limit = 50): Promise<{ entries: { id: string; type: string; label: string; amountPaisa: number; at: string; status?: string }[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http(`/delivery/pocket/statement?limit=${limit}`);
+  }
+
+  async getDeliveryDeductionStatement(limit = 50): Promise<{ entries: { id: string; reason: string; orderId?: string; paisa: number; status: string; createdAt: string }[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http(`/delivery/deduction-statement?limit=${limit}`);
+  }
+
+  async getDeliveryTipsStatement(limit = 50): Promise<{ entries: { orderId: string; paisa: number; deliveredAt?: string }[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http(`/delivery/tips-statement?limit=${limit}`);
+  }
+
+  async getDeliveryGigsHistory(limit = 50): Promise<{ entries: { bookingId: string; date: string; hour: number; zoneId: string; status: string; tier: string; breakMinutes: number; noMinLoginHours: boolean }[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http(`/delivery/gigs/history?limit=${limit}`);
+  }
+
+  async getDeliveryTripsHistory(limit = 50): Promise<{ entries: { orderId: string; status: string; distanceMeters: number; payoutPaisa: number; tipPaisa: number; completedAt?: string; createdAt?: string }[] }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http(`/delivery/trips/history?limit=${limit}`);
+  }
+
+  async getDeliverySupportTickets(): Promise<{
+    tickets: { ticketId: string; subject: string; body: string; status: string; createdAt: string; updatedAt: string }[];
+  }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http('/delivery/support/tickets');
+  }
+
+  async createDeliverySupportTicket(input: { subject: string; body: string }): Promise<{
+    ticketId: string; subject: string; body: string; status: string; createdAt: string; updatedAt: string;
+  }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http('/delivery/support/tickets', { method: 'POST', body: JSON.stringify(input) });
+  }
+
+  async closeDeliverySupportTicket(ticketId: string): Promise<{
+    ticketId: string; subject: string; body: string; status: string; createdAt: string; updatedAt: string;
+  }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http(`/delivery/support/tickets/${encodeURIComponent(ticketId)}`, { method: 'PATCH' });
+  }
+
+  async getDeliveryAvatar(): Promise<{ avatarUrl: string }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http('/delivery/me/avatar');
+  }
+
+  async updateDeliveryAvatar(avatarUrl: string): Promise<{ avatarUrl: string }> {
+    if (!REMOTE_ENABLED) throw new GatewayOfflineError();
+    return this.http('/delivery/me/avatar', { method: 'PUT', body: JSON.stringify({ avatarUrl }) });
   }
 
   /** Push the live coordinate (Valkey TTL 5 min; the Postgres mirror is best-effort). */
@@ -4143,6 +4291,18 @@ export interface DeliveryIncentiveProgress {
   achieved: boolean;
   accrued: boolean;
   status?: string;
+  validTo?: string;
+}
+
+export interface DeliveryIncentiveAward {
+  incentiveId: string;
+  ruleId: string;
+  title: string;
+  amountPaisa: number;
+  status: string;
+  periodStart: string;
+  createdAt: string;
+  paidAt?: string;
 }
 
 export interface DeliveryIncentiveStatus {
@@ -4150,6 +4310,7 @@ export interface DeliveryIncentiveStatus {
   restrictedUntil?: string;
   rules: DeliveryIncentiveProgress[];
   accruedPaisa: number;
+  history?: DeliveryIncentiveAward[];
 }
 
 export interface DeliveryReferral {
@@ -4278,10 +4439,123 @@ export interface DeliverySlotView {
   status: 'AVAILABLE' | 'BOOKED' | 'FULL';
   payoutMinPaisa: number;
   payoutMaxPaisa: number;
+  /** 0269 parity metadata (operator override; defaults keep the rate-card range). */
+  tier?: 'REGULAR' | 'SUPER' | 'FREE';
+  noMinLoginHours?: boolean;
+  breakMinutes?: number;
+  unlockAt?: string;
+  estMinPaisa?: number;
+  estMaxPaisa?: number;
+  payoutDisclaimer?: string;
+  baseStoreId?: string;
 }
 
 export interface DeliverySlotGrid {
   slots: DeliverySlotView[];
+}
+
+export type GoOnlineStatus =
+  | 'READY'
+  | 'SUSPENDED'
+  | 'NO_ACTIVE_GIG'
+  | 'OUTSIDE_GEOFENCE'
+  | 'FACE_CHECK_REQUIRED';
+
+export interface GoOnlineResponse {
+  status: GoOnlineStatus;
+  online: boolean;
+  reason?: string;
+  message: string;
+  distanceM?: number;
+  distanceKm?: number;
+  latitude?: number;
+  longitude?: number;
+  zoneCode?: string;
+  zoneName?: string;
+  store?: { id: string; name: string; latitude?: number; longitude?: number };
+  faceCheckRequired: boolean;
+  audioUrl?: string;
+}
+
+export interface DeliveryPreferences {
+  darkTheme: boolean;
+  appLanguage: string;
+  audioLanguage: string;
+  supportLanguage: string;
+  orderAlertSound: string;
+}
+
+export interface EarningsBucketView {
+  key: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  totalPaisa: number;
+}
+
+export interface DeliveryEarnings {
+  period: 'day' | 'week' | 'month';
+  anchor: string;
+  fromDate: string;
+  toDate: string;
+  label: string;
+  prevAnchor: string;
+  nextAnchor: string;
+  orderEarningPaisa: number;
+  incentivePaisa: number;
+  otherEarningsPaisa: number;
+  deductionsPaisa: number;
+  totalNetPaisa: number;
+  buckets: EarningsBucketView[];
+  kpis: { earningsPerHourPaisa: number; orders: number; loginHours: number };
+}
+
+export interface DeliveryPocketSummary {
+  balancePaisa: number;
+  availableCashLimitPaisa: number;
+  customerTipsPaisa: number;
+  pendingWithdrawalsPaisa: number;
+  withdraw: { enabled: boolean; minPaisa: number; reason?: string };
+  deposit: { methods: string[] };
+  latestPayout: {
+    batchId: string;
+    status: string;
+    netPaisa: number;
+    periodStart: string;
+    periodEnd: string;
+  } | null;
+  cycle: { from: string; to: string };
+}
+
+export interface PartnerBenefit {
+  key: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  sortOrder: number;
+  config: Record<string, unknown>;
+}
+
+export interface PartnerContent {
+  benefits: PartnerBenefit[];
+  enabled: Record<string, boolean>;
+  stories: { id: string; title: string; mediaUrl: string; thumbUrl?: string; sortOrder: number }[];
+  videos: {
+    id: string;
+    title: string;
+    videoUrl: string;
+    thumbUrl?: string;
+    durationSeconds: number;
+    viewCount: number;
+    likeCount: number;
+    sortOrder: number;
+  }[];
+  audioUrl: string;
+  audioLanguage: string;
+  fleetCoach: { id: string; name: string; phone?: string; zoneId?: string } | null;
+  assignedStore: { id: string; name: string; latitude?: number; longitude?: number } | null;
+  assignedZone: { zoneId: string; zoneCode: string; zoneName: string };
+  watchVideoUrl: string;
 }
 
 export interface DeliverySlotRef {
@@ -4337,13 +4611,19 @@ export interface DeliveryStop {
   latitude?: number;
   longitude?: number;
   customerName?: string;
+  /** Drop customer's phone, projected only on this rider's accepted, active DROP stop. */
+  customerPhone?: string;
   /** Store contact for a PICKUP stop, when the gateway projects one (tel: action). */
   phone?: string;
+  /** Structured store-phone projection for PICKUP stops (null when unavailable). */
+  shopPhone?: string;
+  shopContact?: ContactView;
+  customerContact?: ContactView;
   requiresOtp: boolean;
   failureReason?: string;
   arrivedAt?: string;
   completedAt?: string;
-  /** Set once the rider scans the seller's pickup QR (0088). */
+  /** Legacy field from 0088; pickup is verified with the seller's pickup OTP (0194). */
   pickupVerifiedAt?: string;
 }
 

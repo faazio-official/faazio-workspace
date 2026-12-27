@@ -1,10 +1,13 @@
 import React from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Check } from 'lucide-react-native';
-import { DPListRow, DPSectionCard } from '@/components/shared/dp';
 import { LANGUAGES } from '@/lib/languages';
-import { DELIVERY } from '@/theme/deliveryTokens';
 import { ms } from '@/utils/responsive';
 import { useRiderLanguageStore } from '@/state/riderLanguageStore';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
+import { Hairline, PRIMITIVE_LAYOUT, Tappable } from '@/delivery/theme/primitives';
+import { CT_GRID, CT_KEYLINE, CT_TYPE } from '@/delivery/theme/tokens';
+import AppText from '@/components/AppText';
 
 /**
  * The delivery partner's own language picker: English, தமிழ், ಕನ್ನಡ, हिन्दी and മലയാളം.
@@ -16,28 +19,50 @@ import { useRiderLanguageStore } from '@/state/riderLanguageStore';
  * reachable from More rather than hidden in the shopper's Account screen.
  */
 export function RiderLanguagePicker() {
+  const C = useCockpitColors();
   const language = useRiderLanguageStore((s) => s.language);
   const setLanguage = useRiderLanguageStore((s) => s.setLanguage);
 
   return (
-    <DPSectionCard title="Language">
-      {LANGUAGES.map((option) => {
+    <View>
+      {LANGUAGES.map((option, index) => {
         const selected = option.id === language;
         return (
-          <DPListRow
-            key={option.id}
-            title={option.id === 'en' ? option.native : `${option.native} (${option.english})`}
-            subtitle={selected ? 'Selected' : undefined}
-            right={
-              selected ? <Check size={ms(16)} color={DELIVERY.brand} strokeWidth={2.6} /> : undefined
-            }
-            onPress={() => setLanguage(option.id)}
-            accessibilityLabel={`Rider app language: ${option.english}`}
-          />
+          <View key={option.id}>
+            <Tappable
+              onPress={() => setLanguage(option.id)}
+              accessibilityLabel={`Rider app language: ${option.english}`}
+              style={styles.row}
+            >
+              <View style={styles.text}>
+                <AppText style={[styles.label, { color: C.ink }]} numberOfLines={1}>
+                  {option.id === 'en' ? option.native : `${option.native} (${option.english})`}
+                </AppText>
+                {selected ? (
+                  <AppText style={[styles.selected, { color: C.brand }]}>Selected</AppText>
+                ) : null}
+              </View>
+              {selected ? <Check size={ms(16)} color={C.brand} strokeWidth={2.6} /> : null}
+            </Tappable>
+            {index < LANGUAGES.length - 1 ? <Hairline inset={CT_KEYLINE} /> : null}
+          </View>
         );
       })}
-    </DPSectionCard>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: CT_GRID[12],
+    minHeight: PRIMITIVE_LAYOUT.touch,
+    paddingRight: CT_GRID[4],
+  },
+  text: { flex: 1, gap: CT_GRID[4] },
+  label: { ...CT_TYPE.body },
+  selected: { ...CT_TYPE.caption },
+});
 
 export default RiderLanguagePicker;

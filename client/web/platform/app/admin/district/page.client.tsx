@@ -90,7 +90,7 @@ function StateDashboard() {
           description="Your state plus global campaigns you must obey"
           actions={
             <div className="flex items-center gap-1.5">
-              <Link href="/admin/district/festival" className="text-[12px] font-medium text-primary">
+              <Link href="/admin/district/festival" className="inline-flex min-h-[44px] items-center text-[12px] font-medium text-primary sm:min-h-0">
                 Manage
               </Link>
               <ComponentHelp id="manage-campaigns-link" label="About managing campaigns" />
@@ -126,7 +126,7 @@ function StateDashboard() {
               <li className="flex items-center gap-1.5">
                 <Link
                   href="/admin/district/sellers"
-                  className="flex flex-1 items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[13px]"
+                  className="flex min-h-[44px] flex-1 items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[13px] sm:min-h-0"
                 >
                   <AlertTriangle className="size-4 text-warning" />
                   {pendingKyc} seller application{pendingKyc > 1 ? "s" : ""} awaiting KYC review

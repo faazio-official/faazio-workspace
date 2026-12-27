@@ -67,7 +67,7 @@ export function AlertPermissionBanner({ className }: { className?: string | unde
           type="button"
           aria-label="Dismiss alert reminder for 24 hours"
           onClick={dismissBanner}
-          className="rounded-md p-1 text-muted-foreground transition hover:bg-card/70 hover:text-foreground"
+          className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-card/70 hover:text-foreground sm:h-auto sm:w-auto sm:p-1"
         >
           <X className="size-3.5" aria-hidden />
         </button>

@@ -10,7 +10,6 @@ import {
   Bell,
   ChevronRight,
   ClipboardList,
-  ScanLine,
   Store,
   Wallet,
 } from "lucide-react";
@@ -28,6 +27,7 @@ import { useSession } from "@/lib/hooks/useSession";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { SellerPushBridge } from "@/components/layout/SellerPushBridge";
 import { AlertPermissionBanner } from "@/components/notifications/AlertPermissionBanner";
+import { IncomingOrderOverlay } from "@/components/sellers/IncomingOrderOverlay";
 import { useSessionExpired } from "@/lib/api/sessionExpired";
 import { enableOrderAlerts, soundOptIn, soundReady } from "@/lib/notifications/newOrderAlarm";
 import { AlertStatusDot } from "@/components/notifications/AlertStatusDot";
@@ -89,6 +89,7 @@ export function sellerTabs(sector?: Sector | null): SellerTab[] {
         "/seller/analytics",
         "/seller/reviews",
         "/seller/settings",
+        "/seller/alert-health",
         "/seller/support",
         "/seller/explore",
         "/seller/fee-history",
@@ -262,7 +263,7 @@ export function OutletHeader({
         <Link
           href="/seller/notifications"
           aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
-          className="relative shrink-0 rounded-full p-1.5 hover:bg-muted"
+          className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-muted sm:h-8 sm:w-8"
         >
           <Bell className="h-5 w-5" />
           <AlertStatusDot />
@@ -275,7 +276,7 @@ export function OutletHeader({
         <Link
           href="/seller/stores"
           aria-label="Store profile"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-info text-[11px] font-bold text-primary-foreground"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-info text-[11px] font-bold text-primary-foreground sm:h-7 sm:w-7"
         >
           {initialsFor(name)}
         </Link>
@@ -300,9 +301,9 @@ export function HubHeader({
 }) {
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-card px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <OutletHeader showData />
-        {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
+        {actions ? <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div> : null}
       </div>
       {sticky && <div className="mt-3">{sticky}</div>}
     </header>
@@ -328,7 +329,7 @@ export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
         <Link
           href="/seller/restaurant-status"
           aria-label="Shop status and opening hours"
-          className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground"
+          className="flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-muted-foreground sm:min-h-0"
         >
           Shop status <ChevronRight className="h-3 w-3" />
         </Link>
@@ -337,16 +338,6 @@ export function OrdersTopBar({ extra }: { extra?: ReactNode }) {
     </header>
   );
 }
-
-export const OrdersHeaderIcons = ({ onScan }: { onScan: () => void }) => (
-  <button
-    aria-label="Pickup QR"
-    onClick={onScan}
-    className="rounded-full p-1.5 hover:bg-muted"
-  >
-    <ScanLine className="h-5 w-5" />
-  </button>
-);
 
 /**
  * The seller's real account state, stated plainly at the top of every console page: a shop under
@@ -463,7 +454,7 @@ function SellerSoundBanner() {
               if (soundReady()) setEnabled(true);
             });
           }}
-          className="rounded-md bg-info px-2.5 py-1 text-[12px] font-semibold text-white"
+          className="inline-flex min-h-11 items-center rounded-md bg-info px-2.5 py-1 text-[12px] font-semibold text-white sm:min-h-0"
         >
           Enable
         </button>
@@ -471,7 +462,7 @@ function SellerSoundBanner() {
           type="button"
           aria-label="Dismiss order sound alert banner"
           onClick={() => setDismissed(true)}
-          className="px-1 text-info/80"
+          className="inline-flex h-11 w-11 items-center justify-center text-info/80 sm:h-auto sm:w-auto sm:px-1"
         >
           ×
         </button>
@@ -525,6 +516,7 @@ export function SellerAppShell({ children }: { children: ReactNode }) {
             </main>
             <SellerBottomNav sector={activeStore?.sector} className="md:hidden" />
           </div>
+          <IncomingOrderOverlay />
         </div>
       </SellerLocaleProvider>
     </RoleGate>

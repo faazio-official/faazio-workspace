@@ -612,7 +612,7 @@ export function PortalPillTabs({
 /**
  * One order card from `/seller/orders`: sector chip, `#id`, customer, placed time,
  * the `Details` / `Total bill` rows, then the footer — an SLA note with
- * `Reject` + `Accept` on a new order, or `Pickup QR` + the next-step button once
+ * `Reject` + `Accept` on a new order, or `Pickup OTP` + the next-step button once
  * it is packed.
  */
 export function PortalOrderCard({
@@ -621,16 +621,16 @@ export function PortalOrderCard({
   active = false,
   rejectTarget,
   rejectActive = false,
-  qrTarget,
-  qrActive = false,
+  otpTarget,
+  otpActive = false,
   nextTarget,
   nextActive = false,
 }: {
   stage?: "new" | "packed";
   rejectTarget?: string;
   rejectActive?: boolean;
-  qrTarget?: string;
-  qrActive?: boolean;
+  otpTarget?: string;
+  otpActive?: boolean;
   nextTarget?: string;
   nextActive?: boolean;
 } & TargetProps) {
@@ -676,10 +676,10 @@ export function PortalOrderCard({
           <>
             <span
               className="tp-order-reject"
-              data-tour-target={qrTarget}
-              data-active={qrActive || undefined}
+              data-tour-target={otpTarget}
+              data-active={otpActive || undefined}
             >
-              Pickup QR
+              Pickup OTP
             </span>
             <span
               className="tp-order-accept"
@@ -1310,51 +1310,11 @@ export function PortalRadioRow({
   );
 }
 
-/** The pickup QR from the orders sheet (`qrcode.react` in the console). */
-export function PortalQr({ target, active = false }: TargetProps) {
+/** The pickup OTP sheet content from `/seller/orders` (4-digit code, 0194). */
+export function PortalOtp({ target, active = false }: TargetProps) {
   return (
-    <div className="tp-qrbox" data-tour-target={target} data-active={active || undefined}>
-      <svg viewBox="0 0 29 29" aria-hidden="true">
-        <g fill="currentColor">
-          <rect x="0" y="0" width="7" height="7" />
-          <rect x="22" y="0" width="7" height="7" />
-          <rect x="0" y="22" width="7" height="7" />
-        </g>
-        <g fill="var(--tp-card)">
-          <rect x="1" y="1" width="5" height="5" />
-          <rect x="23" y="1" width="5" height="5" />
-          <rect x="1" y="23" width="5" height="5" />
-        </g>
-        <g fill="currentColor">
-          <rect x="2" y="2" width="3" height="3" />
-          <rect x="24" y="2" width="3" height="3" />
-          <rect x="2" y="24" width="3" height="3" />
-          <rect x="9" y="2" width="2" height="2" />
-          <rect x="13" y="5" width="2" height="2" />
-          <rect x="9" y="9" width="2" height="2" />
-          <rect x="12" y="12" width="2" height="2" />
-          <rect x="15" y="9" width="2" height="2" />
-          <rect x="18" y="13" width="2" height="2" />
-          <rect x="21" y="10" width="2" height="2" />
-          <rect x="25" y="9" width="2" height="2" />
-          <rect x="9" y="15" width="2" height="2" />
-          <rect x="12" y="18" width="2" height="2" />
-          <rect x="15" y="16" width="2" height="2" />
-          <rect x="18" y="19" width="2" height="2" />
-          <rect x="21" y="15" width="2" height="2" />
-          <rect x="25" y="18" width="2" height="2" />
-          <rect x="9" y="21" width="2" height="2" />
-          <rect x="13" y="24" width="2" height="2" />
-          <rect x="16" y="22" width="2" height="2" />
-          <rect x="18" y="25" width="2" height="2" />
-          <rect x="22" y="22" width="2" height="2" />
-          <rect x="25" y="24" width="2" height="2" />
-          <rect x="20" y="5" width="2" height="2" />
-          <rect x="5" y="10" width="2" height="2" />
-          <rect x="5" y="14" width="2" height="2" />
-          <rect x="5" y="18" width="2" height="2" />
-        </g>
-      </svg>
+    <div className="tp-otpbox" data-tour-target={target} data-active={active || undefined}>
+      4821
     </div>
   );
 }

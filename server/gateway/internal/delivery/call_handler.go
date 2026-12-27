@@ -22,6 +22,22 @@ type initiateCallRequest struct {
 	ForcePSTN bool `json:"forcePstn"`
 }
 
+// featureDisabledMessage is returned on every parked in-app voice / masked toll-free route while
+// ENABLE_IN_APP_VOICE and ENABLE_TOLL_FREE_MASKING are off (the default).
+const featureDisabledMessage = "Direct native phone calling is active; in-app/toll-free calling is parked for future reference"
+
+// requireCalling refuses every parked call route with 501 FEATURE_DISABLED unless at least one of
+// the two parked-feature flags is explicitly enabled. It never mocks success.
+func (h *Handler) requireCalling(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.calls.InAppVoiceEnabled || h.calls.TollFreeMaskingEnabled {
+			next.ServeHTTP(w, r)
+			return
+		}
+		httpx.Fail(w, http.StatusNotImplemented, "FEATURE_DISABLED", featureDisabledMessage)
+	})
+}
+
 // initiateCall starts a rider→customer call. The server decides the mode: VOIP when 100ms is
 // configured and a room can be provisioned, otherwise PSTN_BRIDGING with the masked virtual number.
 // The customer's raw phone never leaves the database.
@@ -136,7 +152,7 @@ func (h *Handler) startCall(w http.ResponseWriter, r *http.Request, p callPartic
 		Mode:        "",
 	}
 	authToken := ""
-	if !forcePSTN && h.calls.CanVoIP() {
+	if !forcePSTN && h.calls.VoipActive() {
 		roomID, roomErr := h.calls.newVoIPRoom(r.Context(), call.CallID)
 		if roomErr == nil {
 			token, tokenErr := h.calls.signVoIPToken(roomID, voipUserID(p, call.CallID), h.calls.role(), 2*time.Hour)
@@ -147,7 +163,7 @@ func (h *Handler) startCall(w http.ResponseWriter, r *http.Request, p callPartic
 			}
 		}
 		// A provider failure is not fatal when PSTN is available: fall through to the masked leg.
-		if call.Mode == "" && !h.calls.CanPSTN() {
+		if call.Mode == "" && !h.calls.PSTNActive() {
 			h.writeErr(w, fmt.Errorf("%w: voip room unavailable", ErrCallingUnavailable))
 			return
 		}
@@ -155,7 +171,7 @@ func (h *Handler) startCall(w http.ResponseWriter, r *http.Request, p callPartic
 	if call.Mode == "" {
 		// Clear any partially-provisioned room before persisting the PSTN leg.
 		call.RoomID = ""
-		if !h.calls.CanPSTN() {
+		if !h.calls.PSTNActive() {
 			h.writeErr(w, ErrCallingUnavailable)
 			return
 		}
@@ -352,7 +368,7 @@ func (h *Handler) endCall(w http.ResponseWriter, r *http.Request) {
 // the server also places the bridge, so the handoff stays a real connection instead of a number the
 // peer would have to dial themselves.
 func (h *Handler) fallbackCall(w http.ResponseWriter, r *http.Request) {
-	if !h.calls.CanPSTN() {
+	if !h.calls.PSTNActive() {
 		h.writeErr(w, fmt.Errorf("%w: no pstn number configured", ErrCallingUnavailable))
 		return
 	}
@@ -452,7 +468,7 @@ func (h *Handler) endCustomerCall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fallbackCustomerCall(w http.ResponseWriter, r *http.Request) {
-	if !h.calls.CanPSTN() {
+	if !h.calls.PSTNActive() {
 		h.writeErr(w, fmt.Errorf("%w: no pstn number configured", ErrCallingUnavailable))
 		return
 	}
@@ -625,7 +641,7 @@ func (h *Handler) enrichCall(c *Call) {
 	if c.Mode == CallModeVoIP && c.Status == CallStatusRinging && c.RingingAckAt == "" {
 		if created, err := time.Parse(time.RFC3339, c.CreatedAt); err == nil {
 			if time.Since(created) >= time.Duration(c.FallbackAfterSeconds)*time.Second {
-				c.FallbackAvailable = h.calls.CanPSTN()
+				c.FallbackAvailable = h.calls.PSTNActive()
 				c.VirtualNumber = h.calls.VirtualNumber
 			}
 		}

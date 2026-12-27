@@ -18,6 +18,12 @@ interface StoreOffer {
   active: boolean;
   currentUses: number;
   maxTotalUses: number;
+  approvalStatus: string;
+  sellerShareBps: number;
+  platformShareBps: number;
+  stackingPolicy: string;
+  budgetCapPaisa: number;
+  spentPaisa: number;
 }
 
 type Raw = Record<string, unknown>;
@@ -35,6 +41,12 @@ function mapOffer(raw: Raw): StoreOffer {
     active: Boolean(raw["active"]),
     currentUses: Number(raw["currentUses"] ?? 0),
     maxTotalUses: Number(raw["maxTotalUses"] ?? 0),
+    approvalStatus: String(raw["approvalStatus"] ?? ""),
+    sellerShareBps: Number(raw["sellerShareBps"] ?? 10000),
+    platformShareBps: Number(raw["platformShareBps"] ?? 0),
+    stackingPolicy: String(raw["stackingPolicy"] ?? ""),
+    budgetCapPaisa: Number(raw["budgetCapPaisa"] ?? 0),
+    spentPaisa: Number(raw["spentPaisa"] ?? 0),
   };
 }
 
@@ -49,8 +61,9 @@ export default function SellerOffers() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const rows = await remote.get<Raw[]>(`/seller/store-offers`);
-      setOffers((Array.isArray(rows) ? rows : []).map(mapOffer));
+      const data = await remote.get<Raw[] | { items?: Raw[] }>(`/seller/store-offers`);
+      const rows = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+      setOffers(rows.map(mapOffer));
     } catch {
       setOffers([]);
     } finally {
@@ -93,16 +106,16 @@ export default function SellerOffers() {
       <section aria-labelledby="store-offers">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 id="store-offers" className="flex items-center gap-2 text-base font-semibold text-[var(--heading)]">
-              <BadgePercent className="size-4 text-[var(--accent)]" aria-hidden />
+            <h2 id="store-offers" className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <BadgePercent className="size-4 text-primary" aria-hidden />
               Store offers
             </h2>
-            <p className="text-sm text-[var(--muted)]">Customer discounts scoped to this store.</p>
+            <p className="text-sm text-muted-foreground">Customer discounts scoped to this store.</p>
           </div>
           <button
             type="button"
             onClick={() => setCreating((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-[var(--radius)] bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
           >
             <Plus className="size-4" aria-hidden /> New offer
           </button>
@@ -119,53 +132,90 @@ export default function SellerOffers() {
         )}
 
         {loading ? (
-          <p className="mt-4 text-sm text-[var(--muted)]">Loading offers…</p>
+          <p className="mt-4 text-sm text-muted-foreground">Loading offers…</p>
         ) : offers.length === 0 ? (
-          <p className="mt-4 text-sm text-[var(--muted)]">No store offers yet.</p>
+          <p className="mt-4 text-sm text-muted-foreground">No store offers yet.</p>
         ) : (
           <ul className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {offers.map((offer) => (
               <li
                 key={offer.couponId}
-                className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4"
+                className="rounded-lg border border-border bg-card p-4"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-sm font-semibold text-[var(--heading)]">{offer.title}</p>
-                    <p className="font-mono text-xs text-[var(--muted)]">{offer.code}</p>
+                    <p className="text-sm font-semibold text-foreground">{offer.title}</p>
+                    <p className="font-mono text-xs text-muted-foreground">{offer.code}</p>
                   </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                      offer.active
-                        ? "bg-[var(--accent-soft,rgba(14,124,91,.12))] text-[var(--accent)]"
-                        : "bg-[var(--border)] text-[var(--muted)]"
+                      offer.approvalStatus === "ACTIVE" && offer.active
+                        ? "bg-success/10 text-success"
+                        : offer.approvalStatus === "REJECTED" || offer.approvalStatus === "KILLED"
+                          ? "bg-destructive/10 text-destructive"
+                          : "bg-muted text-muted-foreground"
                     }`}
                   >
-                    {offer.active ? "Live" : "Paused"}
+                    {offer.approvalStatus === "PENDING_REVIEW"
+                      ? "In review"
+                      : offer.approvalStatus === "KILLED"
+                        ? "Killed"
+                        : offer.approvalStatus === "REJECTED"
+                          ? "Rejected"
+                          : offer.active
+                            ? "Live"
+                            : "Paused"}
                   </span>
                 </div>
+                {offer.approvalStatus === "PENDING_REVIEW" && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Waiting for admin approval before customers can see this offer.
+                  </p>
+                )}
                 <dl className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-                  <div className="rounded-md bg-[var(--bg,#F7F8FA)] p-2">
-                    <dt className="text-[var(--muted)]">Off</dt>
-                    <dd className="font-semibold text-[var(--heading)]">{offer.valuePercent}%</dd>
+                  <div className="rounded-md bg-muted p-2">
+                    <dt className="text-muted-foreground">Off</dt>
+                    <dd className="font-semibold text-foreground">{offer.valuePercent}%</dd>
                   </div>
-                  <div className="rounded-md bg-[var(--bg,#F7F8FA)] p-2">
-                    <dt className="text-[var(--muted)]">Min order</dt>
-                    <dd className="font-semibold text-[var(--heading)]">{rupees(offer.minOrderPaisa)}</dd>
+                  <div className="rounded-md bg-muted p-2">
+                    <dt className="text-muted-foreground">Min order</dt>
+                    <dd className="font-semibold text-foreground">{rupees(offer.minOrderPaisa)}</dd>
                   </div>
-                  <div className="rounded-md bg-[var(--bg,#F7F8FA)] p-2">
-                    <dt className="text-[var(--muted)]">Used</dt>
-                    <dd className="font-semibold text-[var(--heading)]">
+                  <div className="rounded-md bg-muted p-2">
+                    <dt className="text-muted-foreground">Used</dt>
+                    <dd className="font-semibold text-foreground">
                       {offer.currentUses}
                       {offer.maxTotalUses > 0 ? `/${offer.maxTotalUses}` : ""}
                     </dd>
                   </div>
                 </dl>
+                <div className="mt-2 space-y-1 text-xs text-muted-foreground">
+                  <p>
+                    Funding: you {Math.round(offer.sellerShareBps / 100)}% · Faazio{" "}
+                    {Math.round(offer.platformShareBps / 100)}%
+                    {offer.stackingPolicy ? ` · stacking: ${offer.stackingPolicy}` : ""}
+                  </p>
+                  {offer.budgetCapPaisa > 0 && (
+                    <div>
+                      <p className="tabular-nums">
+                        Budget used: {rupees(offer.spentPaisa)} / {rupees(offer.budgetCapPaisa)}
+                      </p>
+                      <div className="mt-1 h-1.5 rounded-full bg-muted" aria-hidden>
+                        <div
+                          className="h-1.5 rounded-full bg-primary"
+                          style={{
+                            width: `${Math.min(100, Math.round((offer.spentPaisa / offer.budgetCapPaisa) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <div className="mt-3 flex items-center justify-between">
                   <button
                     type="button"
                     onClick={() => void toggle(offer)}
-                    className="rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--heading)]"
+                    className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground"
                   >
                     {offer.active ? "Pause" : "Resume"}
                   </button>
@@ -173,7 +223,7 @@ export default function SellerOffers() {
                     type="button"
                     onClick={() => void remove(offer)}
                     aria-label={`Delete offer ${offer.title}`}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--muted)] hover:text-red-600"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-red-600"
                   >
                     <Trash2 className="size-3.5" aria-hidden /> Delete
                   </button>
@@ -208,6 +258,10 @@ function StoreOfferForm({ storeId, onDone }: { storeId: string; onDone: () => vo
       toast.error("Give the offer a name");
       return;
     }
+    if (!validTill) {
+      toast.error("Pick the date the offer ends");
+      return;
+    }
     setBusy(true);
     try {
       await remote.post("/seller/store-offers", {
@@ -216,7 +270,7 @@ function StoreOfferForm({ storeId, onDone }: { storeId: string; onDone: () => vo
         valuePercent: percent,
         maxDiscountRupees: maxRupees,
         minOrderRupees: minRupees,
-        validTill,
+        validTill: new Date(`${validTill}T23:59:59`).toISOString(),
       });
       toast.success("Offer created");
       onDone();
@@ -227,26 +281,26 @@ function StoreOfferForm({ storeId, onDone }: { storeId: string; onDone: () => vo
     }
   };
 
-  const field = "w-full rounded-md border border-[var(--border)] bg-white px-2.5 py-1.5 text-sm";
+  const field = "w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-sm";
   return (
-    <form onSubmit={submit} className="mt-4 grid gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 sm:grid-cols-2 xl:grid-cols-5">
-      <label className="text-xs font-medium text-[var(--muted)] sm:col-span-2 xl:col-span-1">
+    <form onSubmit={submit} className="mt-4 grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2 xl:grid-cols-5">
+      <label className="text-xs font-medium text-muted-foreground sm:col-span-2 xl:col-span-1">
         Name
         <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Monsoon 15% off" />
       </label>
-      <label className="text-xs font-medium text-[var(--muted)]">
+      <label className="text-xs font-medium text-muted-foreground">
         % off
         <input type="number" min={1} max={90} className={field} value={percent} onChange={(e) => setPercent(Number(e.target.value))} />
       </label>
-      <label className="text-xs font-medium text-[var(--muted)]">
+      <label className="text-xs font-medium text-muted-foreground">
         Max discount ₹
         <input type="number" min={1} className={field} value={maxRupees} onChange={(e) => setMaxRupees(Number(e.target.value))} />
       </label>
-      <label className="text-xs font-medium text-[var(--muted)]">
+      <label className="text-xs font-medium text-muted-foreground">
         Min order ₹
         <input type="number" min={0} className={field} value={minRupees} onChange={(e) => setMinRupees(Number(e.target.value))} />
       </label>
-      <label className="text-xs font-medium text-[var(--muted)]">
+      <label className="text-xs font-medium text-muted-foreground">
         Valid till
         <input type="date" className={field} value={validTill} onChange={(e) => setValidTill(e.target.value)} />
       </label>
@@ -254,7 +308,7 @@ function StoreOfferForm({ storeId, onDone }: { storeId: string; onDone: () => vo
         <button
           type="submit"
           disabled={busy}
-          className="rounded-[var(--radius)] bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-60"
+          className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-60"
         >
           {busy ? "Saving…" : "Create offer"}
         </button>

@@ -15,8 +15,9 @@ import (
 )
 
 type fakeCache struct {
-	values map[string][]byte
-	ints   map[string]int64
+	values  map[string][]byte
+	ints    map[string]int64
+	lastTTL time.Duration
 }
 
 func newFakeCache() *fakeCache {
@@ -31,7 +32,8 @@ func (f *fakeCache) GetJSON(_ context.Context, key string, dst any) bool {
 	return json.Unmarshal(b, dst) == nil
 }
 
-func (f *fakeCache) SetJSON(_ context.Context, key string, v any, _ time.Duration) {
+func (f *fakeCache) SetJSON(_ context.Context, key string, v any, ttl time.Duration) {
+	f.lastTTL = ttl
 	b, err := json.Marshal(v)
 	if err == nil {
 		f.values[key] = b
@@ -247,5 +249,76 @@ func TestFinancialYearEndIsFuture(t *testing.T) {
 		if end.Month() != time.April || end.Day() != 1 || end.Hour() != 0 {
 			t.Errorf("FinancialYearEnd(%v) = %v, want Apr 1 00:00", at, end)
 		}
+	}
+}
+
+type fakeOverrideUsage struct {
+	fakeUsage
+	override Override
+	found    bool
+}
+
+func (f *fakeOverrideUsage) ListOverrides(context.Context, bool) ([]Override, error) {
+	if f.found {
+		return []Override{f.override}, nil
+	}
+	return nil, nil
+}
+func (f *fakeOverrideUsage) CreateOverride(_ context.Context, o Override) (Override, error) {
+	f.override = o
+	f.found = true
+	return o, nil
+}
+func (f *fakeOverrideUsage) RevertOverride(context.Context, string, string) error {
+	f.found = false
+	return nil
+}
+func (f *fakeOverrideUsage) ActiveOverride(_ context.Context, _ string, now time.Time) (Override, bool, error) {
+	if !f.found {
+		return Override{}, false, nil
+	}
+	if exp, err := time.Parse(time.RFC3339, f.override.ExpiresAt); err == nil && !now.Before(exp) {
+		return Override{}, false, nil
+	}
+	return f.override, true, nil
+}
+
+func TestDBOverrideBeatsCacheAndKeepsLongTTL(t *testing.T) {
+	now := time.Now().UTC()
+	expires := now.Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	cache := newFakeCache()
+	api := &fakeAPI{raining: false}
+	usage := &fakeOverrideUsage{
+		override: Override{ID: "wo-1", Mode: "MANUAL_OVERRIDE", ExpiresAt: expires, ActorID: "admin"},
+		found:    true,
+	}
+	c := NewChecker(cache, api, usage, AnnualCallLimit)
+	c.now = func() time.Time { return now }
+	cell := geo.GeoCell(17.3850, 78.4867)
+	raining, err := c.IsRaining(context.Background(), cell)
+	if err != nil || !raining {
+		t.Fatalf("DB override check = %v, %v; want true, nil", raining, err)
+	}
+	if api.calls != 0 {
+		t.Fatalf("provider called %d times despite active DB override", api.calls)
+	}
+	if cache.lastTTL <= 30*time.Minute {
+		t.Fatalf("cache TTL = %v, want > 30m for a 2h override", cache.lastTTL)
+	}
+}
+
+func TestLegacyOverrideWritesDBAndCache(t *testing.T) {
+	cache := newFakeCache()
+	api := &fakeAPI{}
+	usage := &fakeOverrideUsage{}
+	c := NewChecker(cache, api, usage, AnnualCallLimit)
+	c.now = func() time.Time { return time.Date(2026, 6, 1, 10, 0, 0, 0, IST) }
+	c.SaveLegacyOverride(context.Background(), "cell-1", true, "admin")
+	if !usage.found || usage.override.Mode != "MANUAL_OVERRIDE" {
+		t.Fatalf("legacy override not persisted as MANUAL_OVERRIDE: %+v", usage.override)
+	}
+	var cached bool
+	if !cache.GetJSON(context.Background(), "faazio:v1:weather:override:cell-1", &cached) || !cached {
+		t.Fatal("legacy override did not update cache")
 	}
 }

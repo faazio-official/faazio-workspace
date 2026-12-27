@@ -1136,9 +1136,17 @@ type SellerProduct struct {
 	ImageKey       string   `json:"imageKey,omitempty"`
 	IsVeg          *bool    `json:"isVeg,omitempty"`
 	IsPrescription bool     `json:"isPrescription"`
-	// InStock is the seller's In stock / Out of stock toggle (catalog.products.in_stock). The
-	// numeric stock counts it replaced are gone (0187).
+	// DrugSchedule is the CDSCO schedule (OTC | H | H1 | X, 0265). H/H1/X require a prescription.
+	DrugSchedule string `json:"drugSchedule,omitempty"`
+	// HSNCode is the GST HSN/SAC classification (4-8 digits, 0265) used on tax invoices.
+	HSNCode string `json:"hsnCode,omitempty"`
+	// InStock is the seller's In stock / Out of stock toggle (catalog.products.in_stock).
 	InStock bool `json:"inStock"`
+	// Wave 3 unit counts and order limits (0265). Nil stock_qty is unlimited; nil min/max unbounded.
+	StockQty          *int64 `json:"stockQty,omitempty"`
+	LowStockThreshold *int64 `json:"lowStockThreshold,omitempty"`
+	MinQty            *int64 `json:"minQty,omitempty"`
+	MaxQty            *int64 `json:"maxQty,omitempty"`
 	// AvailabilitySlots are the item's IST selling windows (0195); empty inherits the store window.
 	AvailabilitySlots []storehours.TimeSlot `json:"availabilitySlots"`
 	Available         bool                  `json:"available"`
@@ -1186,7 +1194,9 @@ select p.id, p.name, p.app::text, p.category, p.status::text, coalesce(st.seller
        coalesce((select s.allowed_units from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[]),
        coalesce((select s.pack_size_specs from taxonomy.category_pack_specs s where s.category_id = p.taxonomy_category_id), '{}'::text[]),
        coalesce(p.availability_slots, '[]'::jsonb),
-       coalesce(st.name, ''), coalesce(sl.owner_name, '')
+       coalesce(st.name, ''), coalesce(sl.owner_name, ''),
+       s.stock_qty, s.low_stock_threshold, s.min_qty, s.max_qty,
+       coalesce(p.drug_schedule, 'OTC'), coalesce(p.hsn_code, '')
 from catalog.products p
 left join inventory.stock s on s.product_id = p.id
 left join directory.stores st on st.id = p.store_id
@@ -1395,6 +1405,8 @@ type ProductCreateInput struct {
 	ImageAssetID       *string
 	IsVeg              *bool
 	IsPrescription     bool
+	DrugSchedule       string
+	HSNCode            string
 	Attributes         map[string]any
 	// InStock is the seller's In stock / Out of stock toggle (defaults true).
 	InStock *bool
@@ -1649,12 +1661,59 @@ type pgxQuerier interface {
 // (both empty) may create under any existing store. The product's app is derived from the store,
 // never trusted from the client, and the stored seller_id is the store owner for admin creates.
 // Returns ok=false when the store is absent or outside the caller's scope.
+// ErrInvalidDrugSchedule rejects anything outside the CDSCO schedules stored in 0265.
+var ErrInvalidDrugSchedule = errors.New("catalog: invalid drug schedule")
+
+// ErrInvalidHSNCode rejects an HSN/SAC that is not 4-8 digits.
+var ErrInvalidHSNCode = errors.New("catalog: invalid hsn code")
+
+// NormalizeHSNCode trims and validates a GST HSN/SAC code (empty clears it).
+func NormalizeHSNCode(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if len(s) < 4 || len(s) > 8 {
+		return "", ErrInvalidHSNCode
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return "", ErrInvalidHSNCode
+		}
+	}
+	return s, nil
+}
+
+// NormalizeDrugSchedule canonicalises the seller-supplied schedule. Empty defaults to OTC.
+func NormalizeDrugSchedule(raw string) (string, error) {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	if s == "" {
+		return "OTC", nil
+	}
+	switch s {
+	case "OTC", "H", "H1", "X":
+		return s, nil
+	}
+	return "", ErrInvalidDrugSchedule
+}
+
 func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e ProductCreateInput) (SellerProduct, bool, error) {
 	if r.pool == nil {
 		return SellerProduct{}, false, fmt.Errorf("catalog: database not configured")
 	}
 	if e.Price < 0 || e.Price > 10_000_000 {
 		return SellerProduct{}, false, fmt.Errorf("catalog: invalid price")
+	}
+	schedule, err := NormalizeDrugSchedule(e.DrugSchedule)
+	if err != nil {
+		return SellerProduct{}, false, err
+	}
+	if schedule != "OTC" {
+		e.IsPrescription = true
+	}
+	hsnCode, err := NormalizeHSNCode(e.HSNCode)
+	if err != nil {
+		return SellerProduct{}, false, err
 	}
 	storeID := strings.TrimSpace(e.StoreID)
 	name := strings.TrimSpace(e.Name)
@@ -1835,12 +1894,12 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			   is_veg, attributes, taxonomy_category_id, status, name_ta, desc_text_ta,
 			   mrp_paisa, pack_type, net_qty, net_unit, gallery_keys,
 			   variant_group_id, variant_label, variant_order, phonetic_aliases, in_stock, availability_slots,
-			   translations, submitted_at)
+			   translations, submitted_at, drug_schedule, hsn_code)
 			values ($1, $2::app_brand, $3, $4, $5, $6, 0, 0,
 			        $7, $8, $9, $10, $11, $12, $13, $14,
 			        $15, $16, $17, 'PENDING_REVIEW'::product_status, $18, $19,
 			        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30::jsonb,
-			        $31::jsonb, now())`,
+			        $31::jsonb, now(), $32, $33)`,
 			row.rowID, app, category, name,
 			searchTokens(name, category, e.Desc, taxonomyName, taxonomyQuery), row.pricePaisa,
 			strings.TrimSpace(e.Emoji), imageURLForWrite(r.cdnBase, e.ImageURL, deref(e.ImageKey)), e.ImageKey, e.ImageAssetID,
@@ -1850,7 +1909,7 @@ func (r *Repo) CreateProduct(ctx context.Context, sellerID, district string, e P
 			nullIfEmpty(row.pack.NetUnit), galleryKeys,
 			nullIfEmpty(groupID), nullIfEmpty(row.pack.Label), row.order,
 			translit.Aliases(name, nameTA), row.inStock, slotsJSON(e.AvailabilitySlots),
-			string(translationsJSON)); err != nil {
+			string(translationsJSON), schedule, hsnCode); err != nil {
 			return SellerProduct{}, false, err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -1945,6 +2004,8 @@ type ProductEdit struct {
 	TaxonomyCategoryID *string
 	IsVeg              *bool
 	IsPrescription     *bool
+	DrugSchedule       *string
+	HSNCode            *string
 	// Rich PDP attributes (0137). Nil = leave unchanged; a pointer to "" clears a text column.
 	Mrp            *int64 // rupees
 	PackType       *string
@@ -2031,6 +2092,22 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			return SellerProduct{}, false, nil
 		}
 	}
+	var newSchedule string
+	if e.DrugSchedule != nil {
+		s, err := NormalizeDrugSchedule(*e.DrugSchedule)
+		if err != nil {
+			return SellerProduct{}, false, err
+		}
+		newSchedule = s
+	}
+	var newHSN string
+	if e.HSNCode != nil {
+		s, err := NormalizeHSNCode(*e.HSNCode)
+		if err != nil {
+			return SellerProduct{}, false, err
+		}
+		newHSN = s
+	}
 	newName, newDesc, newCategory := curName, curDesc, curCategory
 	if e.Name != nil || e.Description != nil || e.NameTA != nil || e.DescriptionTA != nil || e.Category != nil || e.TaxonomyCategoryID != nil || e.IsVeg != nil || e.IsPrescription != nil {
 		if e.Name != nil {
@@ -2098,6 +2175,23 @@ func (r *Repo) UpdateProduct(ctx context.Context, id, sellerID, district string,
 			update catalog.products
 			   set price_paisa = coalesce($2, price_paisa)
 			 where id = $1`, id, mul100(e.Price)); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
+	if e.DrugSchedule != nil {
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set drug_schedule = $2,
+			       is_prescription = case when $2 <> 'OTC' then true else is_prescription end
+			 where id = $1`, id, newSchedule); err != nil {
+			return SellerProduct{}, false, err
+		}
+	}
+	if e.HSNCode != nil {
+		if _, err := tx.Exec(ctx, `
+			update catalog.products
+			   set hsn_code = $2
+			 where id = $1`, id, newHSN); err != nil {
 			return SellerProduct{}, false, err
 		}
 	}
@@ -2811,7 +2905,9 @@ func scanSellerProduct(row sellerProductScanner, cdnBase string) (SellerProduct,
 		&submitted,
 		&p.GalleryKeys, &p.VariantGroupID, &p.VariantLabel, &p.VariantOrder, &attrsRaw, &p.TaxonomyCategoryID,
 		&p.ParentCategoryID, &p.ParentCategoryName, &p.GSTRatePct, &p.AllowedUnits, &p.PackSizeSpecs, &slotsRaw,
-		&p.StoreName, &p.SellerName); err != nil {
+		&p.StoreName, &p.SellerName,
+		&p.StockQty, &p.LowStockThreshold, &p.MinQty, &p.MaxQty,
+		&p.DrugSchedule, &p.HSNCode); err != nil {
 		return SellerProduct{}, err
 	}
 	if len(slotsRaw) > 0 {

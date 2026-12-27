@@ -51,5 +51,17 @@ export function gatewayUrl(): string {
 export function mapsKey(): string | undefined {
   const key = (import.meta.env as Record<string, string | undefined>)["VITE_GOOGLE_MAPS_API_KEY"];
   const trimmed = (key ?? "").trim();
-  return trimmed === "" ? undefined : trimmed;
+  // Placeholder values (e.g. `test`) pass the non-empty check but make Maps call `gm_authFailure`
+  // with a console error; treating them as absent lets the picker show its phone/email fallback.
+  if (!trimmed || !trimmed.startsWith("AIza")) {
+    // A production build must not silently ship without a working map key: warn loudly so the
+    // deploy log shows the map is in the ENV_MISSING_KEY state rather than looking configured.
+    if (import.meta.env.PROD) {
+      console.warn(
+        "[landing] VITE_GOOGLE_MAPS_API_KEY is missing or invalid: interactive map disabled (ENV_MISSING_KEY)",
+      );
+    }
+    return undefined;
+  }
+  return trimmed;
 }

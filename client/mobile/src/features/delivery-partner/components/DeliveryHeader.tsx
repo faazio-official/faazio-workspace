@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, AppState, Linking, Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { AlertTriangle, Bell } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { FaazioLogo } from '@/components/FaazioLogo';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
 import { gateway } from '@/services/api/GatewayClient';
 import { requestLocationPermission } from '@/services/location';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
@@ -11,6 +10,8 @@ import { hs, ms, vs } from '@/utils/responsive';
 import { toggleDeliveryOnline } from '../availability';
 import { deliveryNavigationRef } from '../navigationRef';
 import { useLocationAvailability } from '../useLocationAvailability';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
+import { CT_TOUCH, type CockpitPalette } from '@/delivery/theme/tokens';
 
 /**
  * The rider cockpit's compact top bar: the Faazio mark, the live hub/zone line, the duty switch and
@@ -18,13 +19,19 @@ import { useLocationAvailability } from '../useLocationAvailability';
  * a rider who cannot be located is a rider dispatch cannot send work to.
  */
 export function DeliveryHeader() {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const rider = useDeliveryPartnerStore((s) => s.rider);
   const online = useDeliveryPartnerStore((s) => s.online);
   const unread = useDeliveryPartnerStore((s) => s.unread);
   const setRider = useDeliveryPartnerStore((s) => s.setRider);
   const setOnline = useDeliveryPartnerStore((s) => s.setOnline);
   const setUnread = useDeliveryPartnerStore((s) => s.setUnread);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<boolean | null>(null);
+  const busy = pending !== null;
+  const visualOn = pending ?? online;
+  const pendingRef = useRef<boolean | null>(null);
+  pendingRef.current = pending;
   const locationIssue = useLocationAvailability();
 
   // Deep-link cold starts can open a pushed page before Home has loaded the rider.
@@ -66,17 +73,25 @@ export function DeliveryHeader() {
   }, [setUnread]);
 
   const onToggleOnline = useCallback(async () => {
-    setBusy(true);
+    if (pendingRef.current !== null) return;
+    const next = !online;
+    pendingRef.current = next;
+    setPending(next);
     try {
-      await toggleDeliveryOnline(!online);
+      await toggleDeliveryOnline(next);
     } catch (err) {
+      setPending(null);
+      pendingRef.current = null;
       Alert.alert(
         'Could not change availability',
         err instanceof Error ? err.message : 'Please try again.',
       );
-    } finally {
-      setBusy(false);
+      return;
     }
+    // A gate rejection resolves without flipping the store — the pill springs back to the real
+    // online state while the gate sheet is already on screen.
+    setPending(null);
+    pendingRef.current = null;
   }, [online]);
 
   const onFixLocation = useCallback(async () => {
@@ -114,7 +129,6 @@ export function DeliveryHeader() {
   return (
     <View style={styles.wrap}>
       <View style={styles.row}>
-        <FaazioLogo size={ms(22)} variant="welcome" />
         <View style={styles.titles}>
           <AppText style={styles.title} numberOfLines={1}>
             Delivery
@@ -126,19 +140,23 @@ export function DeliveryHeader() {
 
         <Pressable
           accessibilityRole="switch"
-          accessibilityState={{ checked: online, disabled: busy }}
-          accessibilityLabel={online ? 'Online. Tap to go offline' : 'Offline. Tap to go online'}
+          accessibilityState={{ checked: visualOn, disabled: busy, busy }}
+          accessibilityLabel={visualOn ? 'Online. Tap to go offline' : 'Offline. Tap to go online'}
           onPress={() => void onToggleOnline()}
           disabled={busy}
           style={({ pressed }) => [
             styles.duty,
-            online ? styles.dutyOn : styles.dutyOff,
+            visualOn ? styles.dutyOn : styles.dutyOff,
             (pressed || busy) && styles.pressed,
           ]}
         >
-          <View style={[styles.dutyDot, online ? styles.dutyDotOn : styles.dutyDotOff]} />
-          <AppText style={[styles.dutyText, online ? styles.dutyTextOn : styles.dutyTextOff]}>
-            {online ? 'ONLINE' : 'OFFLINE'}
+          {busy ? (
+            <ActivityIndicator size="small" color={visualOn ? C.onBrand : C.ink} />
+          ) : (
+            <View style={[styles.dutyDot, visualOn ? styles.dutyDotOn : styles.dutyDotOff]} />
+          )}
+          <AppText style={[styles.dutyText, visualOn ? styles.dutyTextOn : styles.dutyTextOff]}>
+            {visualOn ? 'ONLINE' : 'OFFLINE'}
           </AppText>
         </Pressable>
 
@@ -146,10 +164,10 @@ export function DeliveryHeader() {
           accessibilityRole="button"
           accessibilityLabel={unread > 0 ? `Alerts, ${unread} unread` : 'Alerts'}
           onPress={onOpenAlerts}
-          hitSlop={hs(8)}
+          hitSlop={hs(4)}
           style={({ pressed }) => [styles.bell, pressed && styles.pressed]}
         >
-          <Bell size={ms(18)} color={DELIVERY.ink} strokeWidth={1.75} />
+          <Bell size={ms(18)} color={C.ink} strokeWidth={1.75} />
           {unread > 0 ? (
             <View style={styles.badge}>
               <AppText style={styles.badgeText}>{unread > 9 ? '9+' : String(unread)}</AppText>
@@ -161,11 +179,11 @@ export function DeliveryHeader() {
       {locationIssue ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${gpsCopy} Tap to fix location.`}
+          accessibilityLabel="Fix location"
           onPress={() => void onFixLocation()}
           style={({ pressed }) => [styles.gps, pressed && styles.pressed]}
         >
-          <AlertTriangle size={ms(14)} color={DELIVERY.warning} strokeWidth={1.75} />
+          <AlertTriangle size={ms(14)} color={C.warning} strokeWidth={1.75} />
           <AppText style={styles.gpsText} numberOfLines={2}>
             {gpsCopy}
           </AppText>
@@ -176,68 +194,67 @@ export function DeliveryHeader() {
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    backgroundColor: DELIVERY.card,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: DELIVERY.border,
-    paddingHorizontal: hs(16),
-    paddingVertical: vs(6),
-    gap: vs(6),
-  },
-  row: { flexDirection: 'row', alignItems: 'center', gap: hs(10) },
-  titles: { flex: 1, minWidth: 0 },
-  title: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
-  subtitle: { ...DP_TYPE.micro, color: DELIVERY.inkMuted, fontWeight: '400' },
-  duty: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: hs(6),
-    minHeight: vs(30),
-    paddingHorizontal: hs(10),
-    borderRadius: DELIVERY.radius.pill,
-  },
-  dutyOn: { backgroundColor: DELIVERY.success },
-  dutyOff: { backgroundColor: DELIVERY.neutral },
-  dutyDot: { width: ms(6), height: ms(6), borderRadius: ms(3) },
-  dutyDotOn: { backgroundColor: DELIVERY.onBrand },
-  dutyDotOff: { backgroundColor: DELIVERY.surfaceAlt },
-  dutyText: { ...DP_TYPE.micro, fontWeight: '600', letterSpacing: 0.4 },
-  dutyTextOn: { color: DELIVERY.onBrand },
-  dutyTextOff: { color: DELIVERY.onBrand },
-  bell: {
-    width: ms(34),
-    height: ms(34),
-    borderRadius: DELIVERY.radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: DELIVERY.border,
-    backgroundColor: DELIVERY.card,
-  },
-  badge: {
-    position: 'absolute',
-    top: -ms(2),
-    right: -ms(2),
-    minWidth: ms(18),
-    height: ms(18),
-    borderRadius: ms(9),
-    paddingHorizontal: ms(4),
-    backgroundColor: DELIVERY.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badgeText: { ...DP_TYPE.micro, color: DELIVERY.onBrand },
-  gps: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: hs(8),
-    backgroundColor: DELIVERY.warningTint,
-    borderRadius: DELIVERY.radius.sm,
-    paddingHorizontal: hs(10),
-    paddingVertical: vs(6),
-  },
-  gpsText: { ...DP_TYPE.micro, color: DELIVERY.ink, flex: 1 },
-  gpsAction: { ...DP_TYPE.micro, color: DELIVERY.warning, fontWeight: '600' },
-  pressed: { opacity: 0.85 },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    wrap: {
+      backgroundColor: C.card,
+      paddingHorizontal: hs(16),
+      paddingVertical: vs(6),
+      gap: vs(6),
+    },
+    row: { flexDirection: 'row', alignItems: 'center', gap: hs(10), minHeight: CT_TOUCH },
+    titles: { flex: 1, minWidth: 0 },
+    title: { ...DP_TYPE.label, color: C.ink, fontWeight: '600' },
+    subtitle: { ...DP_TYPE.micro, color: C.inkMuted, fontWeight: '400' },
+    duty: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: hs(6),
+      minHeight: CT_TOUCH,
+      minWidth: 96,
+      paddingHorizontal: hs(12),
+      borderRadius: 999,
+    },
+    dutyOn: { backgroundColor: C.success },
+    dutyOff: { backgroundColor: C.canvas },
+    dutyDot: { width: ms(6), height: ms(6), borderRadius: ms(3) },
+    dutyDotOn: { backgroundColor: C.onBrand },
+    dutyDotOff: { backgroundColor: C.inkSubtle },
+    dutyText: { ...DP_TYPE.micro, fontWeight: '600', letterSpacing: 0.4 },
+    dutyTextOn: { color: C.onBrand },
+    dutyTextOff: { color: C.inkMuted },
+    bell: {
+      width: CT_TOUCH,
+      height: CT_TOUCH,
+      borderRadius: 999,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.canvas,
+    },
+    badge: {
+      position: 'absolute',
+      top: ms(4),
+      right: ms(4),
+      minWidth: ms(18),
+      height: ms(18),
+      borderRadius: ms(9),
+      paddingHorizontal: ms(4),
+      backgroundColor: C.brand,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    badgeText: { ...DP_TYPE.micro, color: C.onBrand },
+    gps: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: hs(8),
+      backgroundColor: C.warningSoft,
+      borderRadius: 10,
+      paddingHorizontal: hs(10),
+      minHeight: CT_TOUCH,
+    },
+    gpsText: { ...DP_TYPE.micro, color: C.ink, flex: 1 },
+    gpsAction: { ...DP_TYPE.micro, color: C.warning, fontWeight: '600' },
+    pressed: { opacity: 0.85 },
+  });

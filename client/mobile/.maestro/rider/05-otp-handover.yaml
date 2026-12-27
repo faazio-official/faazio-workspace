@@ -16,4 +16,4 @@ appId: com.faazio.deliverypartner
     timeout: 30000
 - assertVisible: "Back to home"
 - tapOn: "Back to home"
-- assertVisible: "Offers"
+- assertVisible: "Feed"

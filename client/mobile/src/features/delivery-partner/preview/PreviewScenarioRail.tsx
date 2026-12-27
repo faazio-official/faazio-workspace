@@ -37,7 +37,7 @@ interface Jump {
   key: string;
   label: string;
   /** Tab jumps land on `Main` with the tab preselected. */
-  tab?: 'Dashboard' | 'Payouts' | 'OrderHistory' | 'Notifications' | 'RiderProfile';
+  tab?: 'Feed' | 'Pocket' | 'Gigs';
   route?: StackRoute;
   params?: object;
   /** Sheets are mounted by the rail rather than navigated to. */
@@ -49,17 +49,16 @@ const JUMPS: Jump[] = [
   { key: 'otp', label: 'OTP verify', route: 'OtpVerify', params: { phone: '+919000000001' } },
   { key: 'register', label: 'Registration + KYC', route: 'Register' },
   { key: 'status', label: 'Application status', route: 'SubmissionSuccess' },
-  { key: 'dashboard', label: 'Dashboard', tab: 'Dashboard' },
+  { key: 'dashboard', label: 'Feed', tab: 'Feed' },
   { key: 'offer', label: 'Offer sheet', route: 'AcceptReject', params: { orderId: 'preview-offer-single' } },
   { key: 'route', label: 'Active route', route: 'Route' },
   { key: 'rto', label: 'RTO return', route: 'Route' },
   { key: 'pickup-otp', label: 'Pickup OTP sheet', sheet: 'pickup-otp' },
-  { key: 'payouts', label: 'Payouts', tab: 'Payouts' },
+  { key: 'payouts', label: 'Pocket', tab: 'Pocket' },
   { key: 'breakdown', label: 'Payout breakdown', sheet: 'payout-breakdown' },
   { key: 'earnings', label: 'Earnings detail', route: 'EarningsDetail', params: { orderId: 'FZ-2608-118427' } },
-  { key: 'history', label: 'Order history', tab: 'OrderHistory' },
-  { key: 'alerts', label: 'Notifications', tab: 'Notifications' },
-  { key: 'profile', label: 'Rider profile', tab: 'RiderProfile' },
+  { key: 'history', label: 'Gigs', tab: 'Gigs' },
+  { key: 'profile', label: 'Rider profile', route: 'More' },
   { key: 'edit', label: 'Edit profile', route: 'EditProfile' },
   { key: 'settings', label: 'Settings', route: 'Settings' },
   { key: 'support', label: 'Support / SOS', route: 'Support' },
@@ -268,11 +267,6 @@ const styles = StyleSheet.create({
     borderRadius: DELIVERY.radius.pill,
     backgroundColor: DELIVERY.ink,
     zIndex: 40,
-    elevation: 12,
-    shadowColor: DELIVERY.shadow,
-    shadowOpacity: 0.24,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
   },
   pillLabel: { ...DP_TYPE.caption, color: DELIVERY.onBrand, letterSpacing: 0.4 },
   backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(9, 14, 24, 0.44)' },
@@ -325,11 +319,9 @@ const styles = StyleSheet.create({
     gap: hs(10),
     padding: hs(12),
     borderRadius: DELIVERY.radius.lg,
-    borderWidth: 1,
-    borderColor: DELIVERY.border,
     backgroundColor: DELIVERY.card,
   },
-  scenarioRowActive: { borderColor: DELIVERY.brand, backgroundColor: DELIVERY.brandTint },
+  scenarioRowActive: { backgroundColor: DELIVERY.brandTint },
   scenarioCopy: { flex: 1, gap: vs(2) },
   rowLabelActive: { color: DELIVERY.brandDark },
   activeTag: { ...DP_TYPE.micro, color: DELIVERY.brandDark },

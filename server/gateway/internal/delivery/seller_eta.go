@@ -52,7 +52,7 @@ func (r *Repo) SellerRiderNextStop(ctx context.Context, orderID, sellerID string
 		return "", "", "", "", 0, 0, false, errors.New("delivery: database not configured")
 	}
 	err = r.pool.QueryRow(ctx, `
-		select d.rider_id, coalesce(b.name, ''),
+		select d.rider_id, coalesce(b.full_name, ''),
 		       case when st.stop_type::text = 'PICKUP' then 'SHOP' else 'CUSTOMER' end,
 		       st.status::text, st.latitude, st.longitude
 		  from delivery.delivery_orders d

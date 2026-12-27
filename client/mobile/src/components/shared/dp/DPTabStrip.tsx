@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import AppText from '@/components/AppText';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { hs, vs } from '@/utils/responsive';
 
 export interface DPTabStripItem {
@@ -17,11 +19,9 @@ interface DPTabStripProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/**
- * Underline tab strip with counts (reference "My orders" Active/History switcher).
- * The count is quiet muted text, not a glowing pill.
- */
 export function DPTabStrip({ tabs, active, onChange, style }: DPTabStripProps) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   return (
     <View style={[styles.strip, style]} accessibilityRole="tablist">
       {tabs.map((tab) => {
@@ -54,28 +54,29 @@ export function DPTabStrip({ tabs, active, onChange, style }: DPTabStripProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  strip: {
-    flexDirection: 'row',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: DELIVERY.border,
-  },
-  tab: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: hs(6),
-    height: vs(46),
-    borderBottomWidth: 2,
-    marginBottom: -StyleSheet.hairlineWidth,
-  },
-  tabActive: { borderBottomColor: DELIVERY.brand },
-  tabInactive: { borderBottomColor: 'transparent' },
-  pressed: { opacity: 0.8 },
-  label: { ...DP_TYPE.label },
-  labelActive: { color: DELIVERY.brand, fontWeight: '600' },
-  labelInactive: { color: DELIVERY.inkMuted },
-  count: { ...DP_TYPE.caption, color: DELIVERY.inkSubtle },
-  countActive: { color: DELIVERY.brand },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    strip: {
+      flexDirection: 'row',
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: C.hairline,
+    },
+    tab: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: hs(6),
+      minHeight: Math.max(48, vs(46)),
+      borderBottomWidth: 2,
+      marginBottom: -StyleSheet.hairlineWidth,
+    },
+    tabActive: { borderBottomColor: C.brand },
+    tabInactive: { borderBottomColor: 'transparent' },
+    pressed: { opacity: 0.8 },
+    label: { ...DP_TYPE.label },
+    labelActive: { color: C.brand, fontWeight: '600' },
+    labelInactive: { color: C.inkMuted },
+    count: { ...DP_TYPE.caption, color: C.inkSubtle },
+    countActive: { color: C.brand },
+  });

@@ -16,15 +16,21 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime, formatINR, formatNumber, formatPercent } from "@/lib/format";
-import { useDistrictAdminOrders } from "@/lib/api/hooks";
+import { useAdminOrders, useDistrictAdminOrders } from "@/lib/api/hooks";
+import { useSession } from "@/lib/hooks/useSession";
 import { escalateDistrictOrder } from "@/lib/api";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 
 
 function StateOrders() {
-  // District-scoped server board (`GET /admin/district/orders`): the gateway scopes rows to the
-  // caller's district claim, so there is no client-side stateCode filter (or hardcoded fallback).
-  const { data: orders, loading, error } = useDistrictAdminOrders();
+  // DISTRICT_ADMIN reads its district-scoped board (`GET /admin/district/orders`); SUPER_ADMIN
+  // reads the Super Admin board (`GET /admin/orders`), since the district route has no district
+  // claim to scope by. Only the board matching the caller's role is fetched.
+  const session = useSession();
+  const isSuperAdmin = session?.role === "SUPER_ADMIN";
+  const superBoard = useAdminOrders({}, isSuperAdmin);
+  const districtBoard = useDistrictAdminOrders({}, !isSuperAdmin);
+  const { data: orders, loading, error } = isSuperAdmin ? superBoard : districtBoard;
   const [tick, setTick] = useState(0);
   const [escalatingId, setEscalatingId] = useState<string | null>(null);
 

@@ -169,6 +169,7 @@ export function checkoutErrorMessage(
     openOverrideUntil?: string;
     pausedUntil?: string;
   },
+  apps?: string,
 ): string {
   switch (code) {
     case 'item_unavailable':
@@ -178,6 +179,21 @@ export function checkoutErrorMessage(
       return itemName?.trim()
         ? `${itemName.trim()} is unavailable right now. Remove it and try again.`
         : 'An item in your cart is unavailable right now. Remove it and try again.';
+    case 'vertical_mix': {
+      const labels = (apps ?? '')
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean);
+      return labels.length > 1
+        ? `Items from ${labels.join(' and ')} can't be ordered together. Remove one section's items or switch to that section to order them separately.`
+        : "Items from different sections can't be ordered together. Remove one section's items or order them separately.";
+    }
+    case 'rx_required':
+      return 'A prescribed medicine in your cart needs a valid prescription. Upload it in the Pharma section and try again.';
+    case 'rx_online_only':
+      return 'Prescription orders must be paid online. Choose UPI to place this order.';
+    case 'min_order_value':
+      return serverMessage?.trim() || 'Your order is below the minimum order value for this store. Add a few more items and try again.';
     case 'duplicate':
     case 'duplicate_order':
       return 'This order is already being placed. Please check My Orders before trying again.';

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/platform/contact"
 	"github.com/faazio/server/gateway/internal/platform/db"
 	"github.com/jackc/pgx/v5"
 )
@@ -911,17 +912,8 @@ func (r *Repo) ApproveProfile(ctx context.Context, riderID, reviewer string) err
 	if bankStatus != "VERIFIED" {
 		return fmt.Errorf("%w: the payout account must be verified first", ErrConflict)
 	}
-	// 0241: no approval without an enrolled 3-pose face anchor — the gate must have something
-	// to compare against, otherwise the rider is unverifiable from the first shift.
-	var hasAnchor bool
-	if err := tx.QueryRow(ctx, `
-		select face_embedding_anchor is not null from delivery.delivery_boys where rider_id=$1`,
-		riderID).Scan(&hasAnchor); err != nil {
-		return err
-	}
-	if !hasAnchor {
-		return fmt.Errorf("%w: the rider must enrol their face before approval", ErrConflict)
-	}
+	// Face anchor enrollment is post-approval only (0274): the approved rider enrolls before
+	// the go-online gate, so approval never depends on a pre-approval biometric capture.
 	if _, err = tx.Exec(ctx, `
 		update delivery.delivery_boys set status='VERIFIED', updated_at=now()
 		 where rider_id=$1 and status in ('PENDING_REVIEW','APPLIED','REJECTED')`, riderID); err != nil {
@@ -958,7 +950,8 @@ func (r *Repo) SetAvailability(ctx context.Context, riderID string, available bo
 	}
 	ct, err := r.pool.Exec(ctx, `
 		update delivery.delivery_boys
-		   set is_available = $2, updated_at = now()
+		   set is_available = $2, updated_at = now(),
+		       last_heartbeat_at = case when $2 then now() else last_heartbeat_at end
 		 where rider_id = $1 and status = 'ACTIVE'`, riderID, available)
 	if err != nil {
 		return err
@@ -1061,7 +1054,7 @@ type GhostRider struct {
 }
 
 // SweepGhostRiders marks riders offline whose last heartbeat is older than staleAfter, skipping
-// riders with an in-flight delivery (they keep availability through their active leg).
+// riders with an in-flight delivery or return trip (ASSIGNED, ACCEPTED, RTO).
 func (r *Repo) SweepGhostRiders(ctx context.Context, staleAfter time.Duration) ([]GhostRider, error) {
 	if err := r.ready(); err != nil {
 		return nil, err
@@ -1075,7 +1068,7 @@ func (r *Repo) SweepGhostRiders(ctx context.Context, staleAfter time.Duration) (
 		   and not exists (
 		       select 1 from delivery.delivery_orders o
 		        where o.rider_id = b.rider_id
-		          and o.status in ('ASSIGNED', 'ACCEPTED'))
+		          and o.status in ('ASSIGNED', 'ACCEPTED', 'RTO'))
 		returning b.rider_id, b.hub_zone`, staleAfter.Seconds())
 	if err != nil {
 		return nil, err
@@ -1159,10 +1152,12 @@ func (r *Repo) CreateOrder(ctx context.Context, o Order, stops []Stop, otpHash s
 		   total_distance_meters, estimated_duration_seconds, payout_amount_paisa, require_otp,
 		   district_code, payout_mode, calculated_fare_paisa, manual_distance_km, manual_fare_paisa,
 		   fare_override_reason, assigned_at, accepted_at, expires_at,
-		   payment_method, payment_status, payment_required, split_id, tip_paisa, zone_id,
+		   payment_method, payment_mode, payment_status, payment_required, split_id, tip_paisa, zone_id,
 		   surge_amount_paisa)
 		values ($1,$2,$3,$4,$20,$5,$6,$7,$8,$9,nullif($10,''),$11::delivery_payout_mode,
-		        $12,$13,$14,nullif($15,''),now(),$21,$16,coalesce(nullif($17,''),''),coalesce(nullif($18,''),'PAID'),$19,
+		        $12,$13,$14,nullif($15,''),now(),$21,$16,coalesce(nullif($17,''),''),
+		        coalesce((select o.payment_mode::text from checkout.orders o where o.order_id = $2), 'UPI'),
+		        coalesce(nullif($18,''),'PAID'),$19,
 		        nullif($22,''),$23,nullif($24,''),$25)`,
 		o.OrderID, o.CustomerOrderID, o.StoreID, o.RiderID, o.RouteSequence,
 		o.TotalDistanceMeters, o.EstimatedDurationSecs, o.PayoutAmountPaisa, o.RequireOTP,
@@ -1356,7 +1351,8 @@ func (r *Repo) UpdateStop(ctx context.Context, riderID, stopID, status, failureR
 	if err := validStopTransition(stopType, current, status); err != nil {
 		return Order{}, err
 	}
-	// Pickup QR gate (0088): the plain status endpoint may not complete a pickup without a scan.
+	// Pickup OTP gate (0194): the plain status endpoint may not complete a pickup without a
+	// verified pickup OTP.
 	if stopType == "PICKUP" && status == StopPickedUp && pickupVerified == nil {
 		return Order{}, ErrPickupUnverified
 	}
@@ -1665,6 +1661,22 @@ func (r *Repo) PickupStopByCustomerOrder(ctx context.Context, customerOrderID st
 }
 
 // Route returns one order with its ordered stops, scoped to the rider.
+// stopCustomerPhoneForRider returns the drop customer's phone only for the assigned rider's own
+// ACCEPTED job while the DROP stop is still active. Offers, PICKUP stops, terminal stops and
+// internal callers (empty riderID) never receive it.
+func stopCustomerPhoneForRider(riderID string, o Order, s Stop, phone string) string {
+	if riderID == "" || o.Status != "ACCEPTED" || s.StopType != "DROP" {
+		return ""
+	}
+	if o.RiderID != "" && o.RiderID != riderID {
+		return ""
+	}
+	if s.Status == "DELIVERED" || s.Status == "FAILED" {
+		return ""
+	}
+	return phone
+}
+
 func (r *Repo) Route(ctx context.Context, riderID, orderID string) (Order, error) {
 	return r.orderByID(ctx, riderID, orderID)
 }
@@ -1749,7 +1761,7 @@ func (r *Repo) PackedOrdersAwaitingDispatch(ctx context.Context, after time.Dura
 		              select 1 from delivery.delivery_orders d
 		               where d.customer_order_id = o.order_id
 		                 and d.store_id = sid.store_id
-		                 and `+openJobFilter+`)
+		                 and d.status not in ('REJECTED','CANCELLED','ROUTE_COMPLETE','RTO'))
 		        and (select count(*) from delivery.delivery_orders d
 		              where d.customer_order_id = o.order_id
 		                and d.store_id = sid.store_id) < $2)
@@ -1821,9 +1833,29 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 	o.CreatedAt = created.UTC().Format(time.RFC3339)
 	o.PaymentReceivedAt = iso(payReceived)
 	o.RTOAt = iso(rtoAt)
+	// Shop contact (direct tel:): the store's own phone column, never a fallback to any owner
+	// number. Withheld entirely outside the assigned rider's ACCEPTED/RTO window.
+	shopPhone := ""
+	if contact.CanExposeDirectPhone(contact.RoleRider, contact.RoleSeller, o.Status, riderID == "" || o.RiderID == riderID) {
+		var raw string
+		err := r.pool.QueryRow(ctx, `
+			select coalesce(s.phone,'')
+			  from delivery.delivery_orders d
+			  left join directory.stores s on s.id = d.store_id
+			 where d.order_id = $1`, orderID).Scan(&raw)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Order{}, err
+		}
+		shopPhone = contact.NormalizeE164(raw)
+		cv := contact.Contact("Shop", raw)
+		if !cv.Available {
+			cv = contact.Unavailable("Shop", "SHOP_PHONE_UNAVAILABLE")
+		}
+		o.ShopContact = &cv
+	}
 	rows, err := r.pool.Query(ctx, `
 			select stop_id, delivery_order_id, sequence, stop_type::text, status::text, label, address,
-			       latitude, longitude, customer_name,
+			       latitude, longitude, customer_name, coalesce(customer_phone,''),
 			       (customer_otp_hash is not null) as requires_otp, coalesce(failure_reason,''),
 			       arrived_at, completed_at, pickup_verified_at
 			  from delivery.delivery_stops where delivery_order_id=$1 order by sequence`, orderID)
@@ -1835,10 +1867,23 @@ func (r *Repo) orderByID(ctx context.Context, riderID, orderID string) (Order, e
 	for rows.Next() {
 		var s Stop
 		var arrived, done, pickupVerified *time.Time
+		var customerPhone string
 		if err := rows.Scan(&s.StopID, &s.DeliveryOrderID, &s.Sequence, &s.StopType, &s.Status,
-			&s.Label, &s.Address, &s.Latitude, &s.Longitude, &s.CustomerName,
+			&s.Label, &s.Address, &s.Latitude, &s.Longitude, &s.CustomerName, &customerPhone,
 			&s.RequiresOTP, &s.FailureReason, &arrived, &done, &pickupVerified); err != nil {
 			return Order{}, err
+		}
+		s.CustomerPhone = stopCustomerPhoneForRider(riderID, o, s, customerPhone)
+		if s.CustomerPhone != "" {
+			cv := contact.Contact("Customer", s.CustomerPhone)
+			s.CustomerContact = &cv
+		}
+		// Shop phone stays visible on the PICKUP stop for the whole active leg (pickup, in transit
+		// and RTO hand-back) so the rider can reach the seller about a wrong/damaged bag; the
+		// gateway withholds it outside ACCEPTED/RTO (see shopPhone above).
+		if s.StopType == "PICKUP" && o.ShopContact != nil && (o.Status == "ACCEPTED" || o.Status == "RTO") {
+			s.ShopContact = o.ShopContact
+			s.ShopPhone = shopPhone
 		}
 		s.ArrivedAt = iso(arrived)
 		s.CompletedAt = iso(done)
@@ -2224,77 +2269,23 @@ func (r *Repo) ConsumeOTPAttempt(ctx context.Context, riderID, stopID string) (b
 	return attempts <= maxOTPAttempts, nil
 }
 
-// EnsurePickupOTP stores a pickup code on the stop and returns what the seller should display. A code
-// that is still inside its window wins, so reopening the seller console never rotates live digits; a
-// fresh code resets the failed-attempt counter (0194).
-func (r *Repo) EnsurePickupOTP(ctx context.Context, stopID, candidate string, expires time.Time) (string, time.Time, error) {
+// PickupStopExists verifies the stop belongs to a PICKUP leg of this rider's ACCEPTED job. It no
+// longer reads the historical pickup_otp_* columns: the code itself lives in Valkey.
+func (r *Repo) PickupStopExists(ctx context.Context, riderID, stopID string) error {
 	if err := r.ready(); err != nil {
-		return "", time.Time{}, err
+		return err
 	}
-	var (
-		code string
-		exp  time.Time
-	)
+	var present int
 	err := r.pool.QueryRow(ctx, `
-		update delivery.delivery_stops
-		   set pickup_otp_code = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
-		                              then pickup_otp_code else $2 end,
-		       pickup_otp_hash = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
-		                              then pickup_otp_hash else $3 end,
-		       pickup_otp_expires_at = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
-		                                    then pickup_otp_expires_at else $4 end,
-		       pickup_otp_attempts = case when pickup_otp_hash is not null and pickup_otp_expires_at > now()
-		                                  then pickup_otp_attempts else 0 end
-		 where stop_id=$1 and stop_type='PICKUP' and status in ('PENDING','AT_PICKUP')
-		returning pickup_otp_code, pickup_otp_expires_at`,
-		stopID, candidate, hashOTP(candidate, stopID), expires).Scan(&code, &exp)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", time.Time{}, ErrNotFound
-	}
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	return code, exp, nil
-}
-
-// PickupOTPTarget returns the pickup code hash + expiry for the rider's accept-scoped stop.
-func (r *Repo) PickupOTPTarget(ctx context.Context, riderID, stopID string) (hash string, expires *time.Time, err error) {
-	if err := r.ready(); err != nil {
-		return "", nil, err
-	}
-	err = r.pool.QueryRow(ctx, `
-		select coalesce(s.pickup_otp_hash,''), s.pickup_otp_expires_at
+		select 1
 		  from delivery.delivery_stops s
 		  join delivery.delivery_orders o on o.order_id = s.delivery_order_id
 		 where s.stop_id=$1 and o.rider_id=$2 and o.status='ACCEPTED' and s.stop_type='PICKUP'`,
-		stopID, riderID).Scan(&hash, &expires)
+		stopID, riderID).Scan(&present)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, ErrNotFound
+		return ErrNotFound
 	}
-	return hash, expires, err
-}
-
-// ConsumePickupOTPAttempt atomically increments the pickup code's failure counter and reports whether
-// another guess is allowed. Shares maxOTPAttempts with the customer handover OTP.
-func (r *Repo) ConsumePickupOTPAttempt(ctx context.Context, riderID, stopID string) (bool, error) {
-	if err := r.ready(); err != nil {
-		return false, err
-	}
-	var attempts int
-	err := r.pool.QueryRow(ctx, `
-		update delivery.delivery_stops s
-		   set pickup_otp_attempts = s.pickup_otp_attempts + 1
-		  from delivery.delivery_orders o
-		 where s.stop_id=$1 and o.order_id=s.delivery_order_id
-		   and o.rider_id=$2 and o.status='ACCEPTED'
-		returning s.pickup_otp_attempts`, stopID, riderID).Scan(&attempts)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrNotFound
-	}
-	if err != nil {
-		return false, err
-	}
-	return attempts <= maxOTPAttempts, nil
+	return err
 }
 
 // Cancellation modes reported by CancelForCustomerOrder.

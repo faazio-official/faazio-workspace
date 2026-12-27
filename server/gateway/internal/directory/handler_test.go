@@ -43,7 +43,7 @@ func storeWithPII(t *testing.T, pool *pgxpool.Pool) string {
 		select id from directory.stores
 		 where phone is not null and address is not null limit 1`).Scan(&id)
 	if err != nil {
-		t.Skipf("no seeded store with PII: %v", err)
+		t.Fatalf("no seeded store with PII: %v", err)
 	}
 	return id
 }
@@ -271,7 +271,7 @@ func TestNearbyStoresOrderedAndPIIFree(t *testing.T) {
 		t.Fatalf("decode nearby stores: %v", err)
 	}
 	if len(stores) == 0 {
-		t.Skip("no seeded stores with coordinates (apply 0041 + reseed)")
+		t.Fatal("no seeded stores with coordinates (apply 0041 + reseed)")
 	}
 	last := -1.0
 	for _, s := range stores {
@@ -289,12 +289,8 @@ func TestNearbyStoresRequiresLatLng(t *testing.T) {
 	rec := httptest.NewRecorder()
 	testRouter(t, testenv.Pool(t), false).ServeHTTP(rec,
 		httptest.NewRequest(http.MethodGet, "/stores/nearby", nil))
-	if rec.Code != http.StatusBadRequest && rec.Code != http.StatusOK {
-		// testenv.Pool may skip the whole test before routing; 400 is the expected path.
+	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
-	}
-	if rec.Code == http.StatusOK {
-		t.Skip("database unconfigured")
 	}
 }
 

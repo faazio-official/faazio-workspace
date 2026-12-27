@@ -176,8 +176,11 @@ func NewRouter(d Deps) http.Handler {
 	// write, Valkey cap guard, never slowing dispatch).
 	mapsBillingRepo := mapsbilling.NewRepo(d.Pool)
 	mapsTracker := mapsbilling.NewTracker(d.Cache, mapsBillingRepo).WithClock(time.Now)
-	deliveryMatrix := delivery.WithMapsUsage(
-		delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache), mapsTracker)
+	var deliveryMatrix delivery.RoadMatrix = delivery.NewRoutesMatrix(d.Config.GoogleRoutesAPIKey, d.Cache)
+	if d.Config.LocalStraightLineMatrix {
+		deliveryMatrix = delivery.StraightLineMatrix{}
+	}
+	deliveryMatrix = delivery.WithMapsUsage(deliveryMatrix, mapsTracker)
 	deliveryHandler := delivery.NewHandler(deliveryRepo, d.Cache, adminsRepo, notificationsRepo, deliveryMatrix, checkoutRepo,
 		d.Config.DeliveryMaxDispatchAttempts).
 		WithOfferTTL(time.Duration(d.Config.DeliveryOfferTTLSeconds) * time.Second).
@@ -201,6 +204,8 @@ func NewRouter(d Deps) http.Handler {
 			HMSRole:              d.Config.HMSRole,
 			HMSEndpoint:          d.Config.HMSEndpoint,
 			RingingAckSeconds:    d.Config.HMSRingingAckSeconds,
+			InAppVoiceEnabled:      d.Config.EnableInAppVoice,
+			TollFreeMaskingEnabled: d.Config.EnableTollFreeMasking,
 		}).WithPushNudger(d.PushNudger).WithSellerMapsUsage(mapsTracker).
 		WithDropPhotoSigner(d.Signer)
 	// The expiry/offer/call sweeper and the packed-order retry sweeper are started after
@@ -305,6 +310,7 @@ func NewRouter(d Deps) http.Handler {
 	blood.NewHandler(bloodRepo, d.Cache, adminsRepo, notificationsRepo).Register(r)
 	checkoutHandler := checkout.NewHandler(checkoutRepo, checkoutService, d.Cache, adminsRepo, notificationsRepo, promoRepo,
 		directoryRepo, deliveryHandler, d.Signer).WithRxBlobDeleter(pharmaStorage).WithPaymentGateway(razorpayPay).
+		WithStockReserver(cartRepo).
 		WithRxQuotes(pharmaRepo).WithPickupHandover(deliveryHandler).WithDeliveryCanceller(deliveryHandler).
 		WithSellerDeletionDrainer(sellersRepo).WithDispatchAlerts(alertsRepo).
 		WithRefunder(razorpayRefunder).
@@ -318,6 +324,24 @@ func NewRouter(d Deps) http.Handler {
 	if d.WorkersCtx != nil && d.Pool != nil {
 		go deliveryHandler.RunExpiry(d.WorkersCtx)
 		go checkout.NewRefundWorker(checkoutRepo, razorpayRefunder, 15*time.Second, slog.Default()).Run(d.WorkersCtx)
+		// Wave 3 maintenance: release expired FEFO reservations and retry invoice PDFs.
+		go func() {
+			t := time.NewTicker(60 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-d.WorkersCtx.Done():
+					return
+				case <-t.C:
+					if n, err := cartRepo.ReleaseExpiredReservations(d.WorkersCtx, time.Now().UTC()); err != nil {
+						slog.Warn("cartstock: release expired reservations failed", "err", err)
+					} else if n > 0 {
+						slog.Info("cartstock: released expired reservations", "count", n)
+					}
+					checkoutHandler.RetryPendingInvoicePDFs(d.WorkersCtx)
+				}
+			}
+		}()
 	}
 	reviews.NewHandler(reviewsRepo, reviewsService, d.Cache, adminsRepo).Register(r)
 	reco.NewHandler(recoRepo, recoService).Register(r)
@@ -406,6 +430,11 @@ func NewRouter(d Deps) http.Handler {
 	// Public media without a CDN custom domain: a stable /assets/{key} URL that 302-redirects to a
 	// short-lived presigned GET, so cached JSON can hold a non-expiring URL (R2_CDN_BASE unset).
 	r.Get("/assets/*", publicAssetRedirect(d.Signer))
+	if d.Signer != nil && d.Signer.Local() {
+		r.Get("/local-media/{bucket}/{key...}", localMediaHandler(d.Signer))
+		r.Put("/local-media/{bucket}/{key...}", localMediaHandler(d.Signer))
+		r.Delete("/local-media/{bucket}/{key...}", localMediaHandler(d.Signer))
+	}
 
 	// ---- Commerce / RBAC / analytics workstreams: keep the newest Wire lines at the end of the
 	// block, one per owning context. Each Wire call must stay a no-op when its repo is nil.
@@ -421,6 +450,17 @@ func publicAssetRedirect(signer *r2.Signer) http.HandlerFunc {
 		key := strings.TrimLeft(chi.URLParam(r, "*"), "/")
 		if signer == nil || !signer.Enabled() || key == "" || strings.Contains(key, "..") {
 			http.NotFound(w, r)
+			return
+		}
+		if signer.Local() {
+			body, err := signer.LocalPublicRead(key)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "private, no-store, max-age=0")
+			w.Header().Set("Content-Type", mediaContentType(key))
+			_, _ = w.Write(body)
 			return
 		}
 		url, err := signer.PresignGet(r.Context(), signer.PublicBucket(), key, 300*time.Second)

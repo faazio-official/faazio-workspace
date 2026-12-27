@@ -22,16 +22,16 @@ func TestProfileContactEmailCrossRoleGuard(t *testing.T) {
 	ctx := context.Background()
 
 	const (
-		oldEmail     = "contact-guard-seller@example.com"
-		freeEmail    = "contact-guard-free@example.com"
-		adminEmail   = "contact-guard-admin@example.com"
-		adminName    = "Faizal Basha S"
-		adminUserID  = "pu-contact-guard-admin"
-		sellerLogin  = "pu-contact-guard-seller"
-		rosterID     = "adm-contact-guard"
-		rosterEmail  = "contact-guard-roster@example.com"
-		otherEmail   = "contact-guard-other@example.com"
-		otherPhone   = "9876500799"
+		oldEmail    = "contact-guard-seller@example.com"
+		freeEmail   = "contact-guard-free@example.com"
+		adminEmail  = "contact-guard-admin@example.com"
+		adminName   = "Faizal Basha S"
+		adminUserID = "pu-contact-guard-admin"
+		sellerLogin = "pu-contact-guard-seller"
+		rosterID    = "adm-contact-guard"
+		rosterEmail = "contact-guard-roster@example.com"
+		otherEmail  = "contact-guard-other@example.com"
+		otherPhone  = "9876500799"
 	)
 
 	// Two sellers, one admin login, one pending district-admin roster row.

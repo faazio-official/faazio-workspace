@@ -5,7 +5,9 @@ import { MapPin, RefreshCw } from 'lucide-react-native';
 import AppText from '@/components/AppText';
 import SelectDropdown from '@/components/shared/SelectDropdown';
 import { DPButton, DPField, DPStatusPill } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { useCockpitColors, type DeliveryTheme } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import {
   getHighAccuracyPosition,
   requestLocationAccess,
@@ -132,6 +134,8 @@ export function LiveZoneCard({
   initialLocation,
   onLocation,
 }: Props) {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
   const [status, setStatus] = useState<ZoneStatus>(value ? 'ready' : 'locating');
   const [matched, setMatched] = useState<ResolvedZone | null>(value);
   const [polygon, setPolygon] = useState<Point[]>([]);
@@ -295,7 +299,7 @@ export function LiveZoneCard({
           variant="outline"
           fullWidth={false}
           onPress={() => void locate()}
-          icon={<RefreshCw size={ms(15)} color={DELIVERY.brand} strokeWidth={2} />}
+          icon={<RefreshCw size={ms(15)} color={C.brand} strokeWidth={2} />}
           accessibilityLabel="Refresh location"
         />
       </View>
@@ -345,14 +349,14 @@ export function LiveZoneCard({
         </MapView>
         {status === 'locating' ? (
           <View style={styles.mapOverlay}>
-            <ActivityIndicator color={DELIVERY.brand} />
+            <ActivityIndicator color={C.brand} />
           </View>
         ) : null}
       </View>
 
       {status === 'ready' && matched ? (
         <View style={styles.badge}>
-          <MapPin size={ms(14)} color={DELIVERY.brand} strokeWidth={2.2} />
+          <MapPin size={ms(14)} color={C.brand} strokeWidth={2.2} />
           <AppText
             style={styles.badgeText}
             accessibilityLabel={`Delivery zone: ${matched.zoneName}`}
@@ -418,23 +422,21 @@ export function LiveZoneCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: DeliveryTheme) => StyleSheet.create({
   card: {
-    borderWidth: 1,
-    borderColor: DELIVERY.border,
-    backgroundColor: DELIVERY.card,
-    borderRadius: DELIVERY.radius.md,
+    backgroundColor: C.surfaceAlt,
+    borderRadius: C.radius.md,
     padding: hs(12),
     marginBottom: vs(12),
   },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(8) },
-  label: { ...DP_TYPE.label, color: DELIVERY.inkMuted },
+  label: { ...DP_TYPE.label, color: C.inkMuted },
   mapWrap: {
     height: vs(150),
-    borderRadius: DELIVERY.radius.md,
+    borderRadius: C.radius.md,
     overflow: 'hidden',
     marginTop: vs(10),
-    backgroundColor: DELIVERY.surfaceAlt,
+    backgroundColor: C.surfaceAlt,
   },
   mapOverlay: {
     position: 'absolute',
@@ -450,24 +452,24 @@ const styles = StyleSheet.create({
     width: ms(14),
     height: ms(14),
     borderRadius: ms(7),
-    backgroundColor: DELIVERY.brand,
+    backgroundColor: C.brand,
     borderWidth: 2,
-    borderColor: DELIVERY.onBrand,
+    borderColor: C.onBrand,
   },
   badge: {
     marginTop: vs(10),
     flexDirection: 'row',
     alignItems: 'center',
     gap: hs(6),
-    backgroundColor: DELIVERY.brandTint,
-    borderRadius: DELIVERY.radius.sm,
+    backgroundColor: C.brandTint,
+    borderRadius: C.radius.sm,
     paddingVertical: vs(8),
     paddingHorizontal: hs(10),
   },
-  badgeText: { ...DP_TYPE.label, color: DELIVERY.brand, flex: 1 },
+  badgeText: { ...DP_TYPE.label, color: C.brand, flex: 1 },
   pick: { marginTop: vs(4) },
   pillRow: { marginTop: vs(10) },
-  hint: { ...DP_TYPE.caption, color: DELIVERY.inkSubtle, marginTop: vs(8) },
+  hint: { ...DP_TYPE.caption, color: C.inkSubtle, marginTop: vs(8) },
   location: { marginTop: vs(12) },
   row: { flexDirection: 'row', gap: hs(10) },
   rowItem: { flex: 1 },

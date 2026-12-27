@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import AppText from '@/components/AppText';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { hs, vs } from '@/utils/responsive';
 import { usePressScale } from './DPPress';
 
@@ -34,10 +36,9 @@ interface DPButtonProps {
 }
 
 /**
- * Delivery button. The reference mobile view is a flat brand primary (`bg-primary`)
- * with ghost/outline/destructive siblings, so `solid` fills with the brand anchor
- * (no gradient library, no re-literal). Preserves `accessibilityRole="button"` so
- * existing behaviour tests keep querying by role + label.
+ * Delivery button. Flat brand primary with filled/tonal/ghost/destructive siblings — no
+ * outlined boxes. Preserves `accessibilityRole="button"` so existing behaviour tests keep
+ * querying by role + label.
  */
 export function DPButton({
   label,
@@ -52,12 +53,14 @@ export function DPButton({
   accessibilityLabel,
   style,
 }: DPButtonProps) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const inert = disabled || loading;
   const isSolid = variant === 'solid';
   const isDanger = variant === 'danger';
   const isGhost = variant === 'ghost';
 
-  const spinnerColor = isSolid || isDanger ? DELIVERY.onBrand : DELIVERY.brand;
+  const spinnerColor = isSolid || isDanger ? C.onBrand : C.brand;
   const { onPressIn, onPressOut, animatedStyle } = usePressScale();
 
   return (
@@ -76,7 +79,7 @@ export function DPButton({
         isSolid && styles.solid,
         isDanger && styles.danger,
         isGhost && styles.ghost,
-        variant === 'outline' && styles.outline,
+        variant === 'outline' && styles.tonal,
         inert && styles.inert,
         style,
         animatedStyle,
@@ -104,29 +107,26 @@ export function DPButton({
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    borderRadius: DELIVERY.radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: hs(16),
-  },
-  default: { minHeight: Math.max(DELIVERY.touch.min, vs(48)) },
-  sm: { minHeight: DELIVERY.touch.min, paddingHorizontal: hs(12) },
-  fullWidth: { alignSelf: 'stretch' },
-  solid: { backgroundColor: DELIVERY.brand },
-  danger: { backgroundColor: DELIVERY.danger },
-  ghost: { backgroundColor: 'transparent' },
-  outline: {
-    backgroundColor: DELIVERY.card,
-    borderWidth: 1,
-    borderColor: DELIVERY.border,
-  },
-  inert: { opacity: 0.5 },
-  content: { flexDirection: 'row', alignItems: 'center', gap: hs(8) },
-  icon: { alignItems: 'center', justifyContent: 'center' },
-  label: { ...DP_TYPE.label },
-  labelSm: { ...DP_TYPE.caption, fontWeight: '500' },
-  labelOnBrand: { color: DELIVERY.onBrand },
-  labelBrand: { color: DELIVERY.brand },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    base: {
+      borderRadius: DELIVERY.radius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: hs(16),
+    },
+    default: { minHeight: Math.max(DELIVERY.touch.min, vs(48)) },
+    sm: { minHeight: DELIVERY.touch.min, paddingHorizontal: hs(12) },
+    fullWidth: { alignSelf: 'stretch' },
+    solid: { backgroundColor: C.brand },
+    danger: { backgroundColor: C.danger },
+    ghost: { backgroundColor: 'transparent' },
+    tonal: { backgroundColor: C.hudSoft },
+    inert: { opacity: 0.5 },
+    content: { flexDirection: 'row', alignItems: 'center', gap: hs(8) },
+    icon: { alignItems: 'center', justifyContent: 'center' },
+    label: { ...DP_TYPE.label },
+    labelSm: { ...DP_TYPE.caption, fontWeight: '500' },
+    labelOnBrand: { color: C.onBrand },
+    labelBrand: { color: C.brand },
+  });

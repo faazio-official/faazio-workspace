@@ -148,6 +148,7 @@ func (r *Repo) EnsureInStock(ctx context.Context, q contracts.Querier, productID
 	var ok bool
 	err := q.QueryRow(ctx, `
 		select coalesce(p.in_stock, true) and s.available
+		       and (s.stock_qty is null or s.stock_qty > 0)
 		       and (s.expiry_date is null or s.expiry_date >= current_date)
 		  from catalog.products p
 		  join inventory.stock s on s.product_id = p.id
@@ -353,7 +354,16 @@ func assertSellableNow(ctx context.Context, q contracts.Querier, productID strin
 	if err != nil {
 		return err
 	}
-	return itemWindowError(productID, item, time.Now())
+	return windowErr(productID, item, time.Now())
+}
+
+// windowErr returns an untyped nil when the window allows the sale — returning the typed
+// *ItemWindowError directly would wrap a nil pointer in the error interface.
+func windowErr(productID string, item sellableItem, now time.Time) error {
+	if e := itemWindowError(productID, item, now); e != nil {
+		return e
+	}
+	return nil
 }
 
 // sellableItem is the window input `itemWindowError` decides on: the item's own name and slots plus
@@ -411,7 +421,7 @@ func itemWindow(ctx context.Context, q contracts.Querier, productID string) (sel
 		  from directory.menus m
 		  left join directory.stores st on st.id = m.venue_id
 		 where m.dish_id = $1
-		 order by m.updated_at desc nulls last, m.created_at desc
+		 order by m.approved_at desc nulls last
 		 limit 1`, productID).
 		Scan(&item.Name, &item.OpenTime, &item.CloseTime, &raw,
 			&item.ManualClosed, &item.PausedUntil, &item.OpenOverrideUntil)

@@ -6,6 +6,9 @@ import AppText from '@/components/AppText';
 import OverlaySurface from '@/components/shared/OverlaySurface';
 import { DPButton } from '@/components/shared/dp';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import type { RiderPayout } from '@/services/api/GatewayClient';
 import { hs, ms, vs } from '@/utils/responsive';
 import { PayoutBreakdownCard } from '../components/PayoutBreakdownCard';
@@ -38,6 +41,8 @@ export function PayoutBreakdownModal({ visible, payout, orderRef, baseDistanceKm
 
 function BreakdownBody({ payout, orderRef, baseDistanceKm, onClose }: Omit<Props, 'visible'>) {
   const insets = useSafeAreaInsets();
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
 
   if (!payout) {
     return <View style={styles.page} />;
@@ -57,7 +62,7 @@ function BreakdownBody({ payout, orderRef, baseDistanceKm, onClose }: Omit<Props
           hitSlop={hs(8)}
           style={styles.close}
         >
-          <X size={ms(20)} color={DELIVERY.ink} strokeWidth={2} />
+          <X size={ms(20)} color={C.ink} strokeWidth={2} />
         </Pressable>
       </View>
 
@@ -77,37 +82,34 @@ function BreakdownBody({ payout, orderRef, baseDistanceKm, onClose }: Omit<Props
   );
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: DELIVERY.surface },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: hs(12),
-    paddingHorizontal: hs(16),
-    paddingBottom: vs(12),
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: DELIVERY.border,
-    backgroundColor: DELIVERY.card,
-  },
-  headerText: { flexShrink: 1 },
-  title: { ...DP_TYPE.title, color: DELIVERY.ink, fontWeight: '600' },
-  subtitle: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
-  close: {
-    width: DELIVERY.touch.min,
-    height: DELIVERY.touch.min,
-    borderRadius: DELIVERY.radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: DELIVERY.surfaceAlt,
-  },
-  body: { padding: hs(16), paddingBottom: vs(24) },
-  note: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(12) },
-  footer: {
-    paddingHorizontal: hs(16),
-    paddingTop: vs(12),
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: DELIVERY.border,
-    backgroundColor: DELIVERY.card,
-  },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    page: { flex: 1, backgroundColor: C.canvas },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: hs(12),
+      paddingHorizontal: hs(16),
+      paddingBottom: vs(12),
+      backgroundColor: C.canvas,
+    },
+    headerText: { flexShrink: 1 },
+    title: { ...DP_TYPE.title, color: C.ink, fontWeight: '600' },
+    subtitle: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+    close: {
+      width: DELIVERY.touch.min,
+      height: DELIVERY.touch.min,
+      borderRadius: DELIVERY.radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: C.hudSoft,
+    },
+    body: { padding: hs(16), paddingBottom: vs(24) },
+    note: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(12) },
+    footer: {
+      paddingHorizontal: hs(16),
+      paddingTop: vs(12),
+      backgroundColor: C.canvas,
+    },
+  });

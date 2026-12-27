@@ -324,6 +324,11 @@ func (h *Handler) cancelOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if conflict != "CANCELLED" {
 		h.purgeOrderBoards(r.Context(), order.UserID)
+		if h.stockReserver != nil {
+			if err := h.stockReserver.ReleaseStockForOrder(r.Context(), orderID); err != nil {
+				slog.Warn("checkout: stock reservation release failed", "order_id", orderID, "err", err)
+			}
+		}
 		h.log(r, "ORDER_CANCELLED", orderID)
 		if h.notifier != nil {
 			if err := h.notifier.Enqueue(r.Context(), order.UserID, "ORDER_CANCELLED",
@@ -354,6 +359,11 @@ func (h *Handler) AutoCancelStaleSellerOrders(ctx context.Context) error {
 	for _, o := range cancelled {
 		if err := h.closeDelivery(ctx, o.OrderID, "seller_ignored"); err != nil {
 			slog.Warn("checkout: auto-cancel delivery close failed", "order_id", o.OrderID, "err", err)
+		}
+		if h.stockReserver != nil {
+			if err := h.stockReserver.ReleaseStockForOrder(ctx, o.OrderID); err != nil {
+				slog.Warn("checkout: auto-cancel stock reservation release failed", "order_id", o.OrderID, "err", err)
+			}
 		}
 		if h.dispatchAlerts != nil {
 			if err := h.dispatchAlerts.Resolve(ctx, o.OrderID, "STALE_SELLER_ACCEPT"); err != nil {

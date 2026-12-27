@@ -81,7 +81,7 @@ function SuperDistrictDrilldown() {
           title="Unknown district"
           description={`No district named ${districtCode} is in the master.`}
           actions={
-            <Link href="/admin/super/districts" className="text-[13px] font-semibold text-primary hover:underline">
+            <Link href="/admin/super/districts" className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-primary hover:underline sm:min-h-0">
               Back to district coverage
             </Link>
           }
@@ -107,7 +107,7 @@ function SuperDistrictDrilldown() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/admin/super/districts"
-              className="text-[13px] font-semibold text-primary hover:underline"
+              className="inline-flex min-h-[44px] items-center text-[13px] font-semibold text-primary hover:underline sm:min-h-0"
             >
               All districts
             </Link>

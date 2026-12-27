@@ -342,7 +342,7 @@ func (r *Repo) Velocity(ctx context.Context, f GeoFilter) ([]VerticalCount, erro
 		return nil, errDisabled
 	}
 	args := []any{}
-	scope := f.where(&args)
+	scope := " and " + f.where(&args)
 	rows, err := r.pool.Query(ctx, `
 		select coalesce(nullif(p.app::text, ''), 'UNKNOWN') as vertical,
 		       count(distinct o.order_id),
@@ -433,7 +433,7 @@ func (r *Repo) ProductStats(ctx context.Context, productID, period string, f Geo
 		interval = "365 days"
 	}
 	args := []any{productID}
-	scope := f.where(&args)
+	scope := " and " + f.where(&args)
 	var out ProductStats
 	out.ProductID = productID
 	err := r.pool.QueryRow(ctx, fmt.Sprintf(`

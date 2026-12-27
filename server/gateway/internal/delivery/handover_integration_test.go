@@ -18,12 +18,12 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Workflows 2–6 — rider offer accept/reject, seller-QR pickup scan, the
-// AT_PICKUP→PICKED_UP scan gate, COD payment-received gate, and the customer
+// Workflows 2–6 — rider offer accept/reject, seller-OTP pickup handover, the
+// AT_PICKUP→PICKED_UP OTP gate, COD payment-received gate, and the customer
 // OTP delivery. These drive the real delivery HTTP handler + repo against a
 // real Postgres (testenv.Pool skips when unconfigured). The handler is built
-// in-package so tests can mint signed pickup tokens and OTP hashes with the
-// same unexported helpers production uses.
+// in-package so tests can mint OTP hashes with the same unexported helpers
+// production uses.
 // ---------------------------------------------------------------------------
 
 func newDeliveryRouter(t *testing.T) (http.Handler, *pgxpool.Pool, *cache.Cache, *Handler) {
@@ -144,20 +144,20 @@ func riderCall(t *testing.T, h http.Handler, method, path, body, phone string) *
 	return rec
 }
 
-// seedPickupOTP writes the seller pickup code the way IssuePickupHandover does: plaintext for the
-// seller console, stop-bound hash for verification, and a fresh attempt counter.
-func seedPickupOTP(t *testing.T, pool *pgxpool.Pool, stopID, code string, expires time.Time) {
+// seedPickupOTP writes the seller pickup code the way IssuePickupHandover does: a stop-bound hash
+// and plaintext seller code in Valkey with a TTL; nothing touches Postgres.
+func seedPickupOTP(t *testing.T, c *cache.Cache, stopID, code string, ttl time.Duration) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `
-		update delivery.delivery_stops
-		   set pickup_otp_code=$2, pickup_otp_hash=$3, pickup_otp_expires_at=$4, pickup_otp_attempts=0
-		 where stop_id=$1`, stopID, code, hashOTP(code, stopID), expires); err != nil {
+	if c == nil {
+		t.Fatalf("pickup OTP requires Valkey (TEST_VALKEY_URL)")
+	}
+	if _, err := c.IssuePickupOTP(context.Background(), stopID, code, hashOTP(code, stopID), ttl); err != nil {
 		t.Fatalf("seed pickup otp: %v", err)
 	}
 }
 
-// freshPickupExpiry is inside the 2-hour pickup window.
-func freshPickupExpiry() time.Time { return time.Now().UTC().Add(90 * time.Minute) }
+// freshPickupTTL is inside the 2-hour pickup window.
+func freshPickupTTL() time.Duration { return 90 * time.Minute }
 
 func orderStatus(t *testing.T, pool *pgxpool.Pool, orderID string) string {
 	t.Helper()
@@ -242,9 +242,9 @@ func TestDeliveryRejectOrder(t *testing.T) {
 // --- Workflow 3: seller pickup OTP -----------------------------------------
 
 func TestDeliveryVerifyPickupValid(t *testing.T) {
-	h, pool, _, _ := newDeliveryRouter(t)
+	h, pool, c, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
-	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
+	seedPickupOTP(t, c, f.pickupStopID, "4821", freshPickupTTL())
 
 	rec := riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
 		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f.pickupStopID), f.phone)
@@ -262,7 +262,7 @@ func TestDeliveryVerifyPickupValid(t *testing.T) {
 }
 
 func TestDeliveryVerifyPickupRejectsWrongExpiredAndMissingOtp(t *testing.T) {
-	h, pool, _, _ := newDeliveryRouter(t)
+	h, pool, c, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
 
 	// No code issued yet: the seller has not opened the pickup OTP for this order.
@@ -273,18 +273,17 @@ func TestDeliveryVerifyPickupRejectsWrongExpiredAndMissingOtp(t *testing.T) {
 	}
 
 	// Wrong code for the stop.
-	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
+	seedPickupOTP(t, c, f.pickupStopID, "4821", freshPickupTTL())
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
 		fmt.Sprintf(`{"stopId":%q,"otp":"1111"}`, f.pickupStopID), f.phone)
 	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_pickup_otp") {
 		t.Fatalf("wrong code: status = %d body=%s, want 401 invalid_pickup_otp", rec.Code, rec.Body.String())
 	}
 
-	// A code minted for a different stop never verifies here.
-	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
-	if _, err := pool.Exec(context.Background(), `
-		update delivery.delivery_stops set pickup_otp_hash=$2 where stop_id=$1`,
-		f.pickupStopID, hashOTP("4821", "stop-other")); err != nil {
+	// A code minted for a different stop never verifies here. IssuePickupOTP is idempotent while
+	// a code is live, so clear the stop's live record before installing the foreign-bound hash.
+	c.Del(context.Background(), cache.PickupOTPKey(f.pickupStopID), cache.PickupOTPAttemptsKey(f.pickupStopID), cache.PickupOTPIssuedKey(f.pickupStopID))
+	if _, err := c.IssuePickupOTP(context.Background(), f.pickupStopID, "4821", hashOTP("4821", "stop-other"), freshPickupTTL()); err != nil {
 		t.Fatalf("rebind hash: %v", err)
 	}
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
@@ -295,7 +294,8 @@ func TestDeliveryVerifyPickupRejectsWrongExpiredAndMissingOtp(t *testing.T) {
 
 	// Expired code.
 	f2 := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
-	seedPickupOTP(t, pool, f2.pickupStopID, "4821", time.Now().UTC().Add(-time.Minute))
+	seedPickupOTP(t, c, f2.pickupStopID, "4821", time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
 		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f2.pickupStopID), f2.phone)
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pickup_otp_expired") {
@@ -304,7 +304,7 @@ func TestDeliveryVerifyPickupRejectsWrongExpiredAndMissingOtp(t *testing.T) {
 
 	// Valid code but the rider has not arrived at the store yet (still PENDING).
 	f3 := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopPending})
-	seedPickupOTP(t, pool, f3.pickupStopID, "4821", freshPickupExpiry())
+	seedPickupOTP(t, c, f3.pickupStopID, "4821", freshPickupTTL())
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
 		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f3.pickupStopID), f3.phone)
 	if rec.Code != http.StatusConflict {
@@ -313,9 +313,9 @@ func TestDeliveryVerifyPickupRejectsWrongExpiredAndMissingOtp(t *testing.T) {
 }
 
 func TestDeliveryVerifyPickupLockout(t *testing.T) {
-	h, pool, _, _ := newDeliveryRouter(t)
+	h, pool, c, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopAtPickup})
-	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
+	seedPickupOTP(t, c, f.pickupStopID, "4821", freshPickupTTL())
 
 	// maxOTPAttempts = 5: five wrong guesses are consumed, the sixth locks out — even the right code.
 	for i := 0; i < maxOTPAttempts; i++ {
@@ -349,14 +349,14 @@ func TestDeliveryPlainStatusRefusesPickedUpWithoutOtp(t *testing.T) {
 }
 
 func TestDeliveryPickupAdvancesAtPickupThenPickedUp(t *testing.T) {
-	h, pool, _, _ := newDeliveryRouter(t)
+	h, pool, c, _ := newDeliveryRouter(t)
 	f := seedDelivery(t, pool, deliverySeed{status: OrderAccepted, pickupStatus: StopPending})
 
 	rec := riderCall(t, h, http.MethodPut, "/delivery/stop/"+f.pickupStopID+"/status", `{"status":"AT_PICKUP"}`, f.phone)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("arrive status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	seedPickupOTP(t, pool, f.pickupStopID, "4821", freshPickupExpiry())
+	seedPickupOTP(t, c, f.pickupStopID, "4821", freshPickupTTL())
 	rec = riderCall(t, h, http.MethodPost, "/delivery/pickup/verify",
 		fmt.Sprintf(`{"stopId":%q,"otp":"4821"}`, f.pickupStopID), f.phone)
 	if rec.Code != http.StatusOK {

@@ -5,6 +5,10 @@ Single waypoint map for every agent harness. `CLAUDE.md` imports this file; Open
 files; repeatable multi-step workflows live in `.opencode/skills/` (3-level: `SKILL.md` +
 `references/*.md`). Read this file, then the nested file for the directory you are changing.
 
+## Session resume (`continue`)
+
+When the user writes `continue` (or resumes in a fresh session) and `SCRATCHPAD.md` + `TODOS.md` exist, read both first and execute only the single next `[ ]`/`[~]` clip from the `TODOS.md` Active Story Queue.
+
 ## Mandate
 
 Build **lightweight, fast, secure**. No dead code, no unused deps, no secrets/PII in logs; tokens
@@ -23,7 +27,7 @@ via `react-native-keychain`; prescriptions and payments never in plain logs.
 | `server/gateway/` | Go Chi modular monolith (production API) | **Shipping** (see `server/AGENTS.md`) |
 | `server/supabase/` | Postgres migrations + seed | **Shipping** (see `server/AGENTS.md`) |
 | `data/` | SDUI source of truth (`@data/*`), ownership in `data/DATA_CONTROL.md` | — |
-| `docs/` | Architecture, `user-interaction-workflow/`, `RUNBOOKS/`, `UI_DESIGN_SYSTEM.md`, `FAAZIO_USER_FLOW_GUIDE.md` | — |
+| `docs/` | Architecture, `MASTER_AUDIT.md` (single living audit), `flows/`, `RUNBOOKS/`, `UI_DESIGN_SYSTEM.md` | — |
 | `.opencode/skills/` | Canonical project skills (graphify, e2e-flow-verifier, forensic-audit, systematic-debugging, faazio-verify-stack, faazio-audit-readonly) | — |
 
 Terminology: "web app" = `client/web/` (portal, plus landing page when stated). "app" = `client/mobile/`.
@@ -85,8 +89,12 @@ Migrations: CI applies them on merge to `main` (`deploy-migrations.yml`); manual
 
 ## Spec-Anchored Behavior Guardrails
 
-- **Source of truth:** Read only the relevant flow spec(s) in `docs/flows/` and superseding
-  ADRs in `docs/decisions/`. Do NOT load `docs/FAAZIO_USER_FLOW_GUIDE.md` (legacy master guide)
+- **Flow registry:** `docs/flows/INDEX.md` lists every flow (shared entities/statuses/events).
+  Before editing, run `node scripts/check-flows.mjs --impact <paths>` and read the matched
+  `docs/flows/<domain>/<flow-id>.md`; validate with `node scripts/check-flows.mjs`.
+  Playbooks: `/flow-audit`, `/flow-impact`, `/spec-delta`, `/spec-sync`.
+- **Source of truth:** Read only the relevant flow spec(s) in `docs/flows/<domain>/` and
+  superseding ADRs in `docs/decisions/`. Do NOT load `docs/FAAZIO_USER_FLOW_GUIDE.md` (legacy master guide)
   into context unless explicitly asked for historical comparison.
 - **Delta-first for behavior changes:** For new features or business-rule changes, run
   `/spec-delta` to draft `ADDED / MODIFIED / REMOVED / RENAMED` deltas before editing code.
@@ -100,12 +108,31 @@ Migrations: CI applies them on merge to `main` (`deploy-migrations.yml`); manual
 - **Separation of concerns:** Keep active slices/TODOs in `.planning/STATE.md`, never inside
   `docs/flows/` or `docs/decisions/`.
 
+## Execution Loop Guardrails (Strict)
+
+Anti-loop workflow: `.planning/STATE.md` is the single source of task state (keep it ≤35 lines).
+Commands: `/plan-slices` (read-only decomposition into atomic vertical slices), `/next-slice`
+(execute exactly one `[ ]` row in a fresh session).
+
+- **Plan first, execute one slice at a time.** Do not bundle multi-layer work into one run; split
+  into vertical slices that each touch one concern end-to-end.
+- **State lives in `.planning/STATE.md`.** Update status and the 4-bullet handoff as slices finish;
+  never rely on chat memory or prose scratchpads as the checklist.
+- **Done means a deterministic exit code `0`.** A slice is `[x]` only when its listed verify
+  command exits `0` (typecheck alone is not verification). Record the command and result.
+- **Local env safety.** Run local runtime/DB/E2E checks through `scripts/verify-local.sh` so
+  `.env` files cannot silently point dev work at hosted/prod APIs, DBs or caches. Report "Not
+  verified" rather than claiming a skip passed.
+- **No premature completion.** Do not mark a slice done or report a long open-items list in place
+  of finishing a slice that fits in scope; stop and split instead.
+
 ## Git & Branching Guardrails (Strict)
 
 Full workflow: `.agents/skills/git-hygiene/SKILL.md`.
 
-- **Never commit or push directly to `main`.** Check `git branch --show-current` first; if on
-  `main`, branch as `<type>/<short-kebab-description>` (or `ai/<task-name>`).
+- **Never commit or push directly to protected branches (`main`, `master`,
+  `client/updatedwebui`).** Check `git branch --show-current` first; if on a protected branch,
+  branch as `<type>/<short-kebab-description>` (or `ai/<task-name>`).
 - **Zero noisy commits.** Do NOT create separate commits for lint fixes, typos, debugging, or
   follow-up tweaks to the same task.
 - **Amend instead of stacking WIP commits.** If the previous unpushed commit on the current branch
@@ -117,12 +144,17 @@ Full workflow: `.agents/skills/git-hygiene/SKILL.md`.
   `git push --force-with-lease`.
 - **Never rewrite pushed history** on `main` or `client/updatedwebui` (Lovable-connected).
 
+## Single living audit (mandatory)
+
+Update `docs/MASTER_AUDIT.md` whenever any feature, route, action, migration, or test status
+changes; never create new standalone audit markdown files.
+
 ## Docs map (authoritative references)
 
 - `ARCHITECTURE.md` — mobile + backend design; `docs/README.md` — docs index.
 - `docs/architecture/mvp-backend.md` — production backend; `monolith-breakdown.md` — context →
   package map; `db-schema.md`, `web-portal.md`, `mobile-app.md`, `data-layer-sdui.md`.
-- `docs/user-interaction-workflow/` — end-to-end flow authority (+ `KNOWN_GAPS.md`).
+- `docs/user-interaction-workflow/` — non-normative historical flow detail (+ `KNOWN_GAPS.md`); canonical flow authority is `docs/flows/INDEX.md`.
 - `docs/UI_DESIGN_SYSTEM.md` — UI direction, tokens, done checklist (read before UI work).
 - `docs/FAAZIO_USER_FLOW_GUIDE.md` — client-facing visual flow map.
 - `docs/RUNBOOKS/` — release, CI, migrations, troubleshooting, Firebase auth, portal auth.
@@ -137,6 +169,15 @@ Full workflow: `.agents/skills/git-hygiene/SKILL.md`.
 it is not in git). Use graph queries **only if `graphify-out/GRAPH_REPORT.md` exists**; otherwise
 fall back to `rg` + `Read`. Never read `graphify-out/graph.json` directly. Full recipe:
 `.opencode/skills/graphify/SKILL.md`.
+
+## Pre-test roadmap & action inventory
+
+- Root `TODOS.md` is the batch-by-batch execution checklist (health, seed matrix, batches 1A–12).
+- `node scripts/inventory-actions.mjs` parses source on disk and writes `e2e/artifacts/action-inventory.json`;
+  `--write-todos` refreshes the table in `TODOS.md`; `--verify-todos` exits `1` if any discovered page,
+  screen, Go route, SQL table, action or cross-platform connection is missing from `TODOS.md`.
+- Evidence videos: `e2e/videos/INDEX.md` + `e2e/helpers/videoRecorder.ts` (web) and
+  `e2e/scripts/record_android_feature.sh` (Android).
 
 ## Verification runner
 

@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { DELIVERY } from '@/theme/deliveryTokens';
 import { useCallStore } from '@/state/callStore';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { CallSurface, type CallSurfaceColors } from '@/features/call/CallSurface';
 import type { DeliveryPartnerStackParamList } from '../navigation';
 import {
@@ -18,22 +18,6 @@ import {
 
 const OPEN_PHASES = new Set(['connecting', 'ringing', 'active', 'ending']);
 
-const COLORS: CallSurfaceColors = {
-  surface: DELIVERY.surface,
-  card: DELIVERY.card,
-  border: DELIVERY.border,
-  ink: DELIVERY.ink,
-  inkMuted: DELIVERY.inkMuted,
-  brand: DELIVERY.brand,
-  brandTint: DELIVERY.brandTint,
-  onBrand: DELIVERY.onBrand,
-  danger: DELIVERY.danger,
-  warning: DELIVERY.warning,
-  warningTint: DELIVERY.warningTint,
-  radius: DELIVERY.radius,
-  touchMin: DELIVERY.touch.min,
-};
-
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'ActiveCall'>;
 
 /**
@@ -41,6 +25,25 @@ type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'ActiveCall'>
  * only supplies the delivery theme and navigation.
  */
 export function ActiveCallScreen({ navigation }: Props) {
+  const C = useCockpitColors();
+  const colors = useMemo<CallSurfaceColors>(
+    () => ({
+      surface: C.surface,
+      card: C.card,
+      border: C.border,
+      ink: C.ink,
+      inkMuted: C.inkMuted,
+      brand: C.brand,
+      brandTint: C.brandTint,
+      onBrand: C.onBrand,
+      danger: C.danger,
+      warning: C.warning,
+      warningTint: C.warningTint,
+      radius: C.radius,
+      touchMin: C.touch.min,
+    }),
+    [C],
+  );
   const phase = useCallStore((s) => s.phase);
   const call = useCallStore((s) => s.call);
   const orderId = useCallStore((s) => s.orderId);
@@ -93,7 +96,7 @@ export function ActiveCallScreen({ navigation }: Props) {
 
   return (
     <CallSurface
-      colors={COLORS}
+      colors={colors}
       peerLabel={peerLabel}
       orderId={orderId}
       subtitle="Delivery call"

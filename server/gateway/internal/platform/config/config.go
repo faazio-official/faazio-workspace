@@ -65,6 +65,12 @@ type Config struct {
 	R2SecretKey     string
 	R2PublicBucket  string
 	R2PrivateBucket string
+	// LocalMediaDir enables the local-only filesystem media store for the E2E harness. Never set in
+	// production; when set the gateway media plane stores bytes locally instead of R2.
+	LocalMediaDir string
+	// LocalStraightLineMatrix opts the local E2E harness into the haversine dev/test RoadMatrix when
+	// no Google Routes key is configured. Never set in production (dispatch fails closed there).
+	LocalStraightLineMatrix bool
 	// R2CDNBase is the public CDN custom domain in front of the public bucket (e.g. https://img.faazio.com).
 	// Optional: when unset, public objects are served through the gateway's own /assets/{key} route,
 	// which 302-redirects to a short-lived presigned GET (no custom domain / r2.dev needed).
@@ -131,7 +137,12 @@ type Config struct {
 	PSTNWebhookToken     string
 	PSTNTimeLimitSeconds int
 	PSTNTimeOutSeconds   int
-	AllowedOrigins       []string
+	// In-app voice (100ms VOIP) and masked/toll-free calling (Exotel PSTN) are parked for future
+	// reference: direct native `tel:` calling is the shipped path. Both flags default false; setting
+	// either true is the only way the corresponding call routes leave 501 FEATURE_DISABLED.
+	EnableInAppVoice      bool
+	EnableTollFreeMasking bool
+	AllowedOrigins        []string
 	OTelEnabled          bool
 }
 
@@ -166,6 +177,8 @@ func Load() Config {
 		R2PublicBucket:              env("R2_PUBLIC_BUCKET", "faazio-public"),
 		R2PrivateBucket:             env("R2_PRIVATE_BUCKET", "faazio-private"),
 		R2CDNBase:                   env("R2_CDN_BASE", ""),
+		LocalMediaDir:               env("LOCAL_MEDIA_DIR", ""),
+		LocalStraightLineMatrix:     envBool("LOCAL_STRAIGHT_LINE_MATRIX", false),
 		PublicBaseURL:               envFirst("PUBLIC_BASE_URL", "RENDER_EXTERNAL_URL"),
 		CFZoneID:                    env("CF_ZONE_ID", ""),
 		CFAPIToken:                  env("CF_API_TOKEN", ""),
@@ -198,6 +211,8 @@ func Load() Config {
 		PSTNWebhookToken:            env("PSTN_WEBHOOK_TOKEN", ""),
 		PSTNTimeLimitSeconds:        envInt("PSTN_TIME_LIMIT_SECONDS", 900),
 		PSTNTimeOutSeconds:          envInt("PSTN_TIMEOUT_SECONDS", 30),
+		EnableInAppVoice:            envBool("ENABLE_IN_APP_VOICE", false),
+		EnableTollFreeMasking:       envBool("ENABLE_TOLL_FREE_MASKING", false),
 		AllowedOrigins:              splitCSV(env("ALLOWED_ORIGINS", "")),
 		OTelEnabled:                 envBool("OTEL_ENABLED", false),
 		AIBaseURL:                   env("AI_BASE_URL", ""),

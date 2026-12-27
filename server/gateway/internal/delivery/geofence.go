@@ -65,7 +65,10 @@ func (h *Handler) checkGeofence(ctx context.Context, riderID, stopID string) err
 	}
 	for _, stop := range stops[riderID] {
 		if stop.StopID == stopID {
-			return geofenceViolation(&hb, &stop, h.geofenceMaxMeters)
+			if violation := geofenceViolation(&hb, &stop, h.geofenceMaxMeters); violation != nil {
+				return violation
+			}
+			return nil
 		}
 	}
 	return nil

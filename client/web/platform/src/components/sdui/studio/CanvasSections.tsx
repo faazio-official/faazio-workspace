@@ -96,7 +96,7 @@ export function SectionHeaderReplica({
       {seeAllLabel ? (
         <span
           className="flex shrink-0 items-center gap-0.5 text-[11px] font-medium"
-          style={{ color: accent || undefined }}
+          style={{ color: accent ? accessibleAccent(accent) : undefined }}
         >
           {seeAllLabel}
           <ChevronRight className="h-3 w-3" aria-hidden />
@@ -104,6 +104,46 @@ export function SectionHeaderReplica({
       ) : null}
     </div>
   );
+}
+
+function parseHex(hex: string): [number, number, number] | null {
+  const value = hex.trim().replace("#", "");
+  if (!/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(value)) return null;
+  const full = value.length === 3 ? value.split("").map((c) => c + c).join("") : value;
+  return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
+}
+
+function relativeLuminance(rgb: [number, number, number]): number {
+  const linear = (channel: number) => {
+    const s = channel / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+}
+
+function contrastRatio(a: [number, number, number], b: [number, number, number]): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+const WHITE: [number, number, number] = [255, 255, 255];
+const INK: [number, number, number] = [0, 0, 0];
+
+/** Picks black or white chip text, whichever contrasts more with the chip fill. */
+export function readableOn(background: string): string {
+  const rgb = parseHex(background);
+  if (!rgb) return "#ffffff";
+  return contrastRatio(rgb, WHITE) >= contrastRatio(rgb, INK) ? "#ffffff" : "#000000";
+}
+
+/** Darkens an accent until it reaches body-text contrast on a light surface. */
+export function accessibleAccent(color: string): string {
+  const rgb = parseHex(color);
+  if (!rgb) return color;
+  if (contrastRatio(rgb, WHITE) >= 5) return color;
+  const [r, g, b] = rgb;
+  return `#${[r, g, b].map((c) => Math.round(c * 0.55).toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** One product card: square image, 1-line name, stacked MRP over price, `+ Add` pill. */
@@ -175,8 +215,8 @@ function ChipRail({ section }: { section: SduiSection }) {
       {chips.map((chip) => (
         <span
           key={chip.id}
-          className="shrink-0 rounded-full px-2 py-1 text-[10px] font-medium text-white"
-          style={{ backgroundColor: chip.accent }}
+          className="shrink-0 rounded-full px-2 py-1 text-[10px] font-medium"
+          style={{ backgroundColor: chip.accent, color: readableOn(chip.accent) }}
         >
           {chip.label}
         </span>

@@ -68,6 +68,7 @@ func (h *Handler) Register(r chi.Router) {
 		g.Put("/admin/seller-store-offers/{id}", h.updateStoreOffer)
 		g.Delete("/admin/seller-store-offers/{id}", h.deleteStoreOffer)
 	})
+	h.registerOfferGovernance(r)
 }
 
 func (h *Handler) listCaps(w http.ResponseWriter, r *http.Request) {

@@ -309,7 +309,7 @@ func TestDeleteWithMove(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		select id from directory.stores where app = 'MART'::app_brand and is_live order by id limit 1`).
 		Scan(&storeID); err != nil {
-		t.Skipf("no live MART store to hang test listings on: %v", err)
+		t.Fatalf("seed data missing: no live MART store to hang test listings on: %v", err)
 	}
 
 	mkProduct := func(id, category, taxonomyID string) {
@@ -440,7 +440,7 @@ func TestCategoryProductCount(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		select id from directory.stores where app = 'MART'::app_brand and is_live order by id limit 1`).
 		Scan(&storeID); err != nil {
-		t.Skipf("no live MART store to hang test listings on: %v", err)
+		t.Fatalf("seed data missing: no live MART store to hang test listings on: %v", err)
 	}
 
 	cat, err := repo.Create(ctx, Input{App: "MART", Name: "ZZ Count Cat", SortOrder: 9400, GSTRateCategoryID: "gst-mart-packaged"}, "test")

@@ -12,9 +12,13 @@ import type { TensorflowModel } from 'react-native-fast-tflite';
 export const FACE_INPUT_SIZE = 112;
 export const FACE_EMBEDDING_DIM = 192;
 
-/** Spoof-model input: MiniFASNetV2 takes an 80×80 crop (2.7× the face box). */
+/**
+ * Spoof-model input: MiniFASNetV2 takes an 80×80 crop in NCHW BGR raw 0..255. The crop side is
+ * 1.4× the face box: calibrated on-device against a real face, where 1.1–1.4× scored live ≈0.99
+ * and the old 2.7× framing (face too small in the 80×80 tile) scored live ≈0.0002.
+ */
 export const LIVENESS_INPUT_SIZE = 80;
-export const LIVENESS_CROP_SCALE = 2.7;
+export const LIVENESS_CROP_SCALE = 1.4;
 /** Below this score the frame is a printed photo or a replayed screen. Server floor: 0.80. */
 export const LIVENESS_THRESHOLD = 0.8;
 /** Mean luminance window (0..255) the capture must stay inside. */
@@ -137,6 +141,39 @@ export function assertPlausibleEmbedding(v: readonly number[]): void {
   const variance = Math.max(0, sumSquares / n - mean * mean);
   if (Math.sqrt(variance) < 0.02) throw new Error('Face embedding looks flat');
   if (maxAbs > 0.65) throw new Error('Face embedding has one dominant component');
+}
+
+/**
+ * ML Kit face detection on Android only accepts YUV frames, so the camera captures in `yuv`
+ * mode and VisionCamera's `toArrayBuffer()` hands over the luma plane (1 byte per pixel, with
+ * `bytesPerRow` row padding). Expand that plane into a 3-channel grey RGB buffer so the quality
+ * gates and the RGB embedding model consume one uniform 3-byte-per-pixel layout. Enrollment and
+ * verification both go through this path, so the templates stay comparable.
+ */
+export function lumaPlaneToRgb(
+  buffer: ArrayBuffer,
+  width: number,
+  height: number,
+  bytesPerRow: number,
+): ArrayBuffer {
+  if (width <= 0 || height <= 0) throw new Error('Frame has no size');
+  const stride = bytesPerRow > 0 ? bytesPerRow : width;
+  const src = new Uint8Array(buffer);
+  if (stride < width || src.length < stride * height) {
+    throw new Error(`Luma frame is too small for ${width}x${height} (row ${stride})`);
+  }
+  const out = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y += 1) {
+    const row = y * stride;
+    for (let x = 0; x < width; x += 1) {
+      const v = src[row + x]!;
+      const dst = (y * width + x) * 3;
+      out[dst] = v;
+      out[dst + 1] = v;
+      out[dst + 2] = v;
+    }
+  }
+  return out.buffer;
 }
 
 function channelsOf(bytes: Uint8Array, width: number, height: number): number {
@@ -302,11 +339,53 @@ export async function embeddingFromTensor(tensor: Float32Array): Promise<number[
 }
 
 /**
- * Passive anti-spoofing: run MiniFASNetV2 over a 2.7× face crop and return the live probability
+ * Passive anti-spoofing: run MiniFASNetV2 over a 1.4× face crop and return the live probability
  * (0..1). A frame scoring below LIVENESS_THRESHOLD is a printed photo or a replayed screen and is
  * refused locally, so no attempt is spent. The model is required: a missing asset is an error,
  * never a silent 1.0 that would let every spoof through.
  */
+export function buildLivenessTensor(
+  buffer: ArrayBuffer,
+  width: number,
+  height: number,
+  face: FaceBox,
+): Float32Array {
+  const bytes = new Uint8Array(buffer);
+  const channels = channelsOf(bytes, width, height);
+  const side = Math.max(face.width, face.height) * LIVENESS_CROP_SCALE;
+  const originX = face.x + face.width / 2 - side / 2;
+  const originY = face.y + face.height / 2 - side / 2;
+  const scale = side / LIVENESS_INPUT_SIZE;
+  const plane = LIVENESS_INPUT_SIZE * LIVENESS_INPUT_SIZE;
+  // Model input is [1, 3, 80, 80] NCHW, BGR, raw 0..255 (litert-community Silent-Face-Anti-Spoofing).
+  const tensor = new Float32Array(plane * 3);
+  for (let y = 0; y < LIVENESS_INPUT_SIZE; y += 1) {
+    const srcY = Math.min(height - 1, Math.max(0, Math.round(originY + y * scale)));
+    for (let x = 0; x < LIVENESS_INPUT_SIZE; x += 1) {
+      const srcX = Math.min(width - 1, Math.max(0, Math.round(originX + x * scale)));
+      const src = (srcY * width + srcX) * channels;
+      const dst = y * LIVENESS_INPUT_SIZE + x;
+      tensor[dst] = bytes[src + 2]!;
+      tensor[plane + dst] = bytes[src + 1]!;
+      tensor[plane * 2 + dst] = bytes[src]!;
+    }
+  }
+  return tensor;
+}
+
+/** Index 1 is the "real face" class in MiniFASNetV2's 3-class output (fake / real / fake-2.7). */
+export function liveProbabilityFromOutput(values: readonly number[]): number {
+  if (values.length < 2) throw new Error('Liveness model returned an unexpected output');
+  const sum = values.reduce((a, b) => a + b, 0);
+  const alreadySoftmax =
+    values.every((v) => v >= 0 && v <= 1) && Math.abs(sum - 1) < 1e-2;
+  if (alreadySoftmax) return values[1]!;
+  const max = Math.max(...values);
+  const exps = values.map((v) => Math.exp(v - max));
+  const total = exps.reduce((a, b) => a + b, 0);
+  return total === 0 ? 0 : exps[1]! / total;
+}
+
 export async function runLivenessCheck(
   buffer: ArrayBuffer,
   width: number,
@@ -314,33 +393,10 @@ export async function runLivenessCheck(
   face: FaceBox,
 ): Promise<number> {
   const model = await loadSpoofModel();
-  const bytes = new Uint8Array(buffer);
-  const channels = channelsOf(bytes, width, height);
-  const side = Math.max(face.width, face.height) * LIVENESS_CROP_SCALE;
-  const originX = face.x + face.width / 2 - side / 2;
-  const originY = face.y + face.height / 2 - side / 2;
-  const scale = side / LIVENESS_INPUT_SIZE;
-  const tensor = new Float32Array(LIVENESS_INPUT_SIZE * LIVENESS_INPUT_SIZE * 3);
-  for (let y = 0; y < LIVENESS_INPUT_SIZE; y += 1) {
-    const srcY = Math.min(height - 1, Math.max(0, Math.round(originY + y * scale)));
-    for (let x = 0; x < LIVENESS_INPUT_SIZE; x += 1) {
-      const srcX = Math.min(width - 1, Math.max(0, Math.round(originX + x * scale)));
-      const src = (srcY * width + srcX) * channels;
-      const dst = (y * LIVENESS_INPUT_SIZE + x) * 3;
-      tensor[dst] = (bytes[src]! - 127.5) / 128;
-      tensor[dst + 1] = (bytes[src + 1]! - 127.5) / 128;
-      tensor[dst + 2] = (bytes[src + 2]! - 127.5) / 128;
-    }
-  }
-  const outputs = await model.run([tensor]);
+  const outputs = await model.run([buildLivenessTensor(buffer, width, height, face)]);
   const raw = outputs[0];
   if (!raw || raw.length < 2) throw new Error('Liveness model returned an unexpected output');
-  const values = Array.from(Float32Array.from(raw as ArrayLike<number>));
-  const max = Math.max(...values);
-  const exps = values.map((v) => Math.exp(v - max));
-  const total = exps.reduce((a, b) => a + b, 0);
-  // Index 1 is the "real face" class in MiniFASNetV2's 3-class output (fake / real / fake-2.7).
-  return total === 0 ? 0 : exps[1]! / total;
+  return liveProbabilityFromOutput(Array.from(Float32Array.from(raw as ArrayLike<number>)));
 }
 
 /** Cosine similarity in [-1, 1]; both inputs are already L2-normalized. */

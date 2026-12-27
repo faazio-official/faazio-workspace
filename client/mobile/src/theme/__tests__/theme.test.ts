@@ -3,6 +3,11 @@ import {
   getStatusBarBarStyle,
   lightPalette,
 } from '@/theme/theme';
+import {
+  customerContrastFailures,
+  meetsTouchTarget,
+  runCustomerGeometryContractChecks,
+} from '@/test-utils/geometryCheck';
 
 describe('theme palette', () => {
   it('ships a single fixed light palette', () => {
@@ -28,5 +33,19 @@ describe('theme palette', () => {
     expect(theme.colors.background).toBe(lightPalette.background);
     expect(theme.colors.text).toBe(lightPalette.text);
     expect(theme.fonts).toEqual(fonts);
+  });
+
+  it('keeps every customer text pair at 4.5:1 or better, including subtle text on white', () => {
+    expect(customerContrastFailures()).toEqual([]);
+    expect(customerContrastFailures({ ...lightPalette, textSubtle: '#7C8CA1' }).length).toBeGreaterThan(0);
+  });
+
+  it('passes the customer geometry contract at 360/390/768/1280', () => {
+    const result = runCustomerGeometryContractChecks();
+    expect(result.failures).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.checks).toBeGreaterThan(20);
+    expect(meetsTouchTarget(43, 43, 44)).toBe(false);
+    expect(meetsTouchTarget(48, 48)).toBe(true);
   });
 });

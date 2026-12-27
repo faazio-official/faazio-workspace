@@ -154,6 +154,39 @@ func (r *Repo) grantChanged(userID string) {
 	}
 }
 
+// grantChangedTree invalidates the moved login and every delegated child it owns, so a parent
+// pause or scope shrink reaches child sessions on their very next request instead of waiting for
+// the 2 s snapshot to expire.
+func (r *Repo) grantChangedTree(ctx context.Context, userID string) {
+	r.grantChanged(userID)
+	if r.pool == nil || userID == "" {
+		return
+	}
+	rows, err := r.pool.Query(ctx,
+		`select user_id from admins.portal_users where parent_user_id = $1 and deleted_at is null`, userID)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var child string
+		if rows.Scan(&child) == nil {
+			r.grantChanged(child)
+		}
+	}
+}
+
+// delegatedVerticalAllowed rejects a child grant that would hold a vertical toggle its parent
+// lacks (no privilege elevation through an assistant account).
+func delegatedVerticalAllowed(parentMart, parentFood, parentPharma bool, u UpdateParams) error {
+	if (u.MartAccess != nil && *u.MartAccess && !parentMart) ||
+		(u.FoodAccess != nil && *u.FoodAccess && !parentFood) ||
+		(u.PharmaAccess != nil && *u.PharmaAccess && !parentPharma) {
+		return fmt.Errorf("%w: a sub admin cannot hold a vertical its parent lacks", ErrForbidden)
+	}
+	return nil
+}
+
 func (r *Repo) ready() error {
 	if r.pool == nil {
 		return errors.New("hierarchy: database not configured")
@@ -377,6 +410,11 @@ func (r *Repo) Create(ctx context.Context, actor auth.Identity, p CreateParams) 
 	mart := derefBool(p.MartAccess, true)
 	food := derefBool(p.FoodAccess, true)
 	pharma := derefBool(p.PharmaAccess, true)
+	if actor.VerticalSet {
+		if (mart && !actor.MartAccess) || (food && !actor.FoodAccess) || (pharma && !actor.PharmaAccess) {
+			return Admin{}, fmt.Errorf("%w: a sub admin cannot hold a vertical its parent lacks", ErrForbidden)
+		}
+	}
 	caps := p.Capabilities
 	if caps == nil {
 		caps = []string{}
@@ -481,6 +519,23 @@ func (r *Repo) Update(ctx context.Context, actor auth.Identity, userID string, u
 		return Admin{}, err
 	}
 
+	// A delegated child can never hold a vertical toggle its parent does not have.
+	if subject.ParentUserID != "" {
+		var pMart, pFood, pPharma bool
+		if err := tx.QueryRow(ctx, `
+			select mart_access, food_access, pharma_access
+			  from admins.portal_users
+			 where user_id = $1 and deleted_at is null`, subject.ParentUserID).Scan(&pMart, &pFood, &pPharma); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Admin{}, fmt.Errorf("%w: parent grant is unavailable", ErrForbidden)
+			}
+			return Admin{}, err
+		}
+		if err := delegatedVerticalAllowed(pMart, pFood, pPharma, u); err != nil {
+			return Admin{}, err
+		}
+	}
+
 	before := map[string]any{
 		"capabilities": subject.Capabilities, "scopeDistricts": subject.ScopeDistricts,
 		"delegationFlags": subject.DelegationFlags, "grantLimits": subject.GrantLimits,
@@ -579,7 +634,7 @@ func (r *Repo) Update(ctx context.Context, actor auth.Identity, userID string, u
 	if err := tx.Commit(ctx); err != nil {
 		return Admin{}, err
 	}
-	r.grantChanged(userID)
+	r.grantChangedTree(ctx, userID)
 	return r.Get(ctx, actor, userID)
 }
 
@@ -616,7 +671,7 @@ func (r *Repo) Delete(ctx context.Context, actor auth.Identity, userID string) e
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	r.grantChanged(userID)
+	r.grantChangedTree(ctx, userID)
 	return nil
 }
 

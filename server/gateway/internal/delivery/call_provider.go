@@ -89,7 +89,18 @@ type CallConfig struct {
 	HMSEndpoint string
 	// RingingAckSeconds is the window before a VOIP call may fall back to PSTN (default 3).
 	RingingAckSeconds int
+	// InAppVoiceEnabled / TollFreeMaskingEnabled are the parked-feature gates. They default false:
+	// direct native `tel:` calling is active and in-app voice / masked toll-free calling is kept
+	// only as future-reference code behind these flags (see docs/future-ref/calling-and-masking.md).
+	InAppVoiceEnabled      bool
+	TollFreeMaskingEnabled bool
 }
+
+// VoipActive reports that in-app voice is both parked-on and fully configured.
+func (c CallConfig) VoipActive() bool { return c.InAppVoiceEnabled && c.CanVoIP() }
+
+// PSTNActive reports that masked/toll-free bridging is both parked-on and configured.
+func (c CallConfig) PSTNActive() bool { return c.TollFreeMaskingEnabled && c.CanPSTN() }
 
 // CanVoIP reports whether both a token signer and a room source are configured.
 func (c CallConfig) CanVoIP() bool {

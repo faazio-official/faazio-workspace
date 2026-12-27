@@ -105,7 +105,7 @@ export function HierarchyVisualTree({
           <ol
             className={cn(
               "relative grid gap-2",
-              scope === "super" ? "grid-cols-5" : "grid-cols-3",
+              scope === "super" ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5" : "grid-cols-2 sm:grid-cols-3",
             )}
           >
             {tiers.map((node) => {

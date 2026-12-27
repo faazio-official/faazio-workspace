@@ -28,6 +28,7 @@ func NewHandler(repo *Repo, audit contracts.AuditWriter) *Handler {
 func (h *Handler) Register(r chi.Router) {
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Get("/admin/festival/calendar", h.list)
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Post("/admin/festival/calendar", h.create)
+	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Put("/admin/festival/calendar/{id}", h.update)
 	r.With(auth.RequireRole(auth.RoleSuperAdmin)).Delete("/admin/festival/calendar/{id}", h.delete)
 }
 
@@ -46,12 +47,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
 		return
 	}
-	if err := Validate(req); err != nil {
+	if err := ValidateWrite(req); err != nil {
 		httpx.Fail(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	// A newly-inserted window is live unless the operator deletes it (the calendar has no edit
-	// route); this also stops a missing `active` field from silently creating a dead row.
+	// A newly-inserted window is live unless the operator deletes it.
 	req.Active = true
 	created, err := h.repo.Insert(r.Context(), req, auth.UserID(r.Context()))
 	if err != nil {
@@ -92,7 +92,63 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
 
-// Validate checks a festival payload. Dates are YYYY-MM-DD and end must not precede start.
+func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	var req Festival
+	if err := httpx.Decode(r, &req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	if err := ValidateWrite(req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	updated, err := h.repo.Update(r.Context(), id, req, auth.UserID(r.Context()))
+	if err != nil {
+		if strings.Contains(err.Error(), "not found") {
+			httpx.Fail(w, http.StatusNotFound, "not_found", "festival not found")
+			return
+		}
+		httpx.Fail(w, http.StatusInternalServerError, "festival_unavailable", "could not update festival")
+		return
+	}
+	if h.audit != nil {
+		after, _ := json.Marshal(updated)
+		_ = h.audit.Audit(r.Context(), contracts.AuditEntry{
+			ActorID: auth.UserID(r.Context()), ActorRole: auth.Role(r.Context()),
+			Action: "FESTIVAL_UPDATE", Entity: "ops.festival_calendar", EntityID: updated.ID, After: after,
+		})
+	}
+	httpx.JSON(w, http.StatusOK, updated)
+}
+
+// ValidateWrite enforces the new API contract: calendar envelopes must auto-revert, carry a
+// valid phase, and optional platform-fee overrides must be non-negative.
+func ValidateWrite(f Festival) error {
+	if err := Validate(f); err != nil {
+		return err
+	}
+	if strings.TrimSpace(f.AutoRevertAt) == "" {
+		return errors.New("autoRevertAt is required")
+	}
+	expires, err := time.Parse(time.RFC3339, f.AutoRevertAt)
+	if err != nil {
+		return errors.New("autoRevertAt must be RFC3339")
+	}
+	start, _ := time.Parse("2006-01-02", f.StartDate)
+	if !expires.After(start) {
+		return errors.New("autoRevertAt must be after startDate")
+	}
+	if f.Phase != "" && f.Phase != "PRE_HEAT" && f.Phase != "EARLY_ACCESS" && f.Phase != "PEAK" && f.Phase != "COOLDOWN" {
+		return errors.New("phase must be PRE_HEAT, EARLY_ACCESS, PEAK or COOLDOWN")
+	}
+	if f.PlatformFeeOverridePaisa != nil && *f.PlatformFeeOverridePaisa < 0 {
+		return errors.New("platformFeeOverridePaisa must be >= 0")
+	}
+	return nil
+}
+
+// Validate checks a legacy festival payload. Dates are YYYY-MM-DD and end must not precede start.
 func Validate(f Festival) error {
 	if strings.TrimSpace(f.Name) == "" {
 		return errors.New("name is required")

@@ -48,15 +48,15 @@ func TestSubmitRefusesLoginEmailInUse(t *testing.T) {
 	}
 
 	type conflictBody struct {
-		Code               string `json:"code"`
-		Message            string `json:"message"`
-		MatchedField       string `json:"matchedField"`
-		PortalLoginExists  bool   `json:"portalLoginExists"`
-		ExistingSellerID   string `json:"existingSellerId"`
-		ExistingUserID     string `json:"existingUserId"`
-		Status             string `json:"status"`
-		BusinessName       string `json:"businessName"`
-		Error              struct {
+		Code              string `json:"code"`
+		Message           string `json:"message"`
+		MatchedField      string `json:"matchedField"`
+		PortalLoginExists bool   `json:"portalLoginExists"`
+		ExistingSellerID  string `json:"existingSellerId"`
+		ExistingUserID    string `json:"existingUserId"`
+		Status            string `json:"status"`
+		BusinessName      string `json:"businessName"`
+		Error             struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`

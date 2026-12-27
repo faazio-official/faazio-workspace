@@ -6,6 +6,7 @@ import {
   onMessage,
   onNotificationOpenedApp,
   onTokenRefresh,
+  setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
 import type { RemoteMessage } from '@react-native-firebase/messaging';
 import {
@@ -13,6 +14,7 @@ import {
   readNotificationPermission,
   requestNotificationPermission,
 } from './notificationPermission';
+import { startNativeSellerAlarm, stopNativeSellerAlarm } from './sellerAlarmNative';
 
 let cachedToken: string | null = null;
 let initialPushConsumed = false;
@@ -95,19 +97,61 @@ function playOrderBeep(): void {
 
 // The active alarm loop, owned by the WebView bridge contract (`faazio:alarm`). One at a time.
 let alarmTimer: ReturnType<typeof setInterval> | null = null;
+let alarmBurstTimer: ReturnType<typeof setTimeout> | null = null;
 const ALARM_EVERY_MS = 3_000;
+const SELLER_ALARM_BURST_MS = 45_000;
 
-/** Start the repeating order alarm (beep + buzz every 3 s). Idempotent. */
-export function startSellerOrderAlarm(): void {
+/**
+ * Start the repeating order alarm for a bounded burst. Idempotent per order id: the native seller
+ * service (typed foreground service on the ALARM stream) owns the loud ring when present, and the
+ * JS beep loop is the fallback for builds without the native module. Deduplication by orderId means
+ * a repeated poll/push never restarts the timer or layers a second stream.
+ */
+let alarmOrderId: string | null = null;
+export function startSellerOrderAlarm(
+  burstMs = SELLER_ALARM_BURST_MS,
+  orderId: string | null = null,
+): void {
+  const boundedMs = Math.max(30_000, Math.min(45_000, Number.isFinite(burstMs) ? burstMs : SELLER_ALARM_BURST_MS));
+  if (alarmTimer && orderId && alarmOrderId === orderId) return;
+  alarmOrderId = orderId;
+  if (alarmBurstTimer) clearTimeout(alarmBurstTimer);
+  alarmBurstTimer = setTimeout(() => stopSellerOrderAlarm(), boundedMs);
+  startNativeSellerAlarm(orderId ?? '', boundedMs);
   if (alarmTimer) return;
   playOrderBeep();
   alarmTimer = setInterval(playOrderBeep, ALARM_EVERY_MS);
 }
 
 /** Stop the repeating order alarm. Safe to call when nothing is ringing. */
-export function stopSellerOrderAlarm(): void {
+/**
+ * Background/quit-state seller alert handler. Registered at the seller entry module so a data-only
+ * NEW_ORDER push still starts the bounded alarm burst when the WebView is backgrounded or killed.
+ */
+export function registerSellerBackgroundMessaging(): void {
+  try {
+    setBackgroundMessageHandler(getMessaging(), async (message: RemoteMessage) => {
+      if (String(message.data?.kind ?? '') === 'SELLER_ORDER_HANDLED') {
+        stopSellerOrderAlarm(String(message.data?.order_id ?? '') || null);
+        return;
+      }
+      const { orderId, url } = targetFromMessage(message);
+      if (orderId || url) startSellerOrderAlarm(undefined, orderId);
+    });
+  } catch {
+    // Native Firebase not configured — foreground push and polling still work.
+  }
+}
+
+export function stopSellerOrderAlarm(orderId?: string | null): void {
+  // With an order id, a stop for order #1 never silences a pending order #2.
+  if (orderId && alarmOrderId && alarmOrderId !== orderId) return;
   if (alarmTimer) clearInterval(alarmTimer);
+  if (alarmBurstTimer) clearTimeout(alarmBurstTimer);
   alarmTimer = null;
+  alarmBurstTimer = null;
+  alarmOrderId = null;
+  stopNativeSellerAlarm(orderId ?? null);
   try {
     Vibration.cancel();
   } catch {
@@ -175,9 +219,13 @@ export async function startSellerPush(handlers: SellerPushHandlers): Promise<() 
       handlers.onToken(token);
     });
     const unsubMessage = onMessage(messaging, (message) => {
+      if (String(message.data?.kind ?? '') === 'SELLER_ORDER_HANDLED') {
+        stopSellerOrderAlarm(String(message.data?.order_id ?? '') || null);
+        return;
+      }
       const { orderId, storeId, url } = targetFromMessage(message);
       if (!orderId && !url) return;
-      playOrderBeep();
+      startSellerOrderAlarm(undefined, orderId);
       handlers.onOrder(orderId, storeId, url);
     });
     const unsubOpen = onNotificationOpenedApp(messaging, (message) => {

@@ -14,6 +14,6 @@ appId: com.faazio.deliverypartner
 - assertVisible: "Enter the 6-digit code"
 - inputText: ${TEST_RIDER_OTP}
 - extendedWaitUntil:
-    visible: "Offers"
+    visible: "Feed"
     timeout: 45000
-- assertVisible: "Offers"
+- assertVisible: "Feed"

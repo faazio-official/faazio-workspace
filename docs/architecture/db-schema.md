@@ -1,5 +1,13 @@
 # Faazio DB Schema Bible
 
+> Consolidated 2026-12-24: historical audit/flow docs named inline below were merged into
+> `docs/MASTER_AUDIT.md` and `docs/flows/` and then deleted.
+
+> **Legacy provenance note:** any remaining inline mention of `user-interaction-workflow/*`,
+> `FAAZIO_USER_FLOW_GUIDE.md`, `SELLER_WORKFLOWS.md`, `PAGE_CATALOG.md` or `PENDING_WORK.md` is a
+> historical label, not a live path — those files were deleted after their facts were merged into
+> `docs/flows/INDEX.md` and `docs/MASTER_AUDIT.md`. Read those two for current authority.
+
 > **Status:** REFERENCE — Production implemented, scaling stage planned. This is the canonical, LLM-greppable
 > reference for the microservice databases behind `server/`. It answers, for every table: *which
 > microservice → which DB → which language → which schema → which datatype → which cache key → which
@@ -3348,7 +3356,7 @@ government-validation status, so a merchant could be activated without an audita
    `ENTERPRISE` seeded `v1`), `name`, `description`, `commission_pct` (1–100), `settlement_days`
    (0–30), `settlement_terms`, `rate_card_version`, `is_active`, timestamps. The client reads
    `GET /sellers/contract-tiers`; it never hardcodes commission or settlement terms. No portal admin
-   editor yet (see `KNOWN_GAPS.md`).
+   editor yet (see `docs/MASTER_AUDIT.md` known gaps).
 2. `sellers.sellers` gains the acceptance audit and resolved contract:
    `terms_accepted_at/ip/account_id`, `partner_agreement_accepted_at/ip/account_id`,
    `ip_license_granted_at/ip/account_id`, `contract_tier` (FK → `sellers.contract_tiers`),
@@ -4039,8 +4047,8 @@ seeds collide with `sdui_layout_versions_scope_version_idx` once a layout exists
 ### 12.55 District vertical availability + unavailable-page counters (migration `0178`)
 
 **Authority:** `monolith-breakdown.md` §1 (districts row); customer
-[sub-app-vertical-unavailable.md](../user-interaction-workflow/customer/home/sub-app-vertical-unavailable.md);
-portal [district-admin-roster.md](../user-interaction-workflow/seller/web-portal/district-admin-roster.md).
+[sub-app-vertical-unavailable flow](../flows/INDEX.md);
+portal [district-admin-roster flow](../flows/INDEX.md).
 
 - The district's live verticals are **derived, not stored**: `mart_access`/`food_access`/`pharma_access`
   on `admins.district_admins` (`0130`) are the switch. A vertical is live in a district while at least

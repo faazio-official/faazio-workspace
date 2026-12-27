@@ -22,6 +22,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,6 +54,9 @@ type Config struct {
 	// unset but this is set, public object URLs are built as PublicBase/assets/{key} and the gateway
 	// 302-redirects them to a short-lived presigned GET.
 	PublicBase string
+	// LocalDir enables a local-only filesystem object store for the E2E harness. Never set in
+	// production; when set it takes precedence over R2 credentials.
+	LocalDir string
 }
 
 // Signer presigns R2 requests. Use New; a nil *Signer is a safe no-op that reports ErrDisabled.
@@ -64,6 +69,7 @@ type Signer struct {
 	endpoint      string
 	cdnBase       string
 	publicBase    string
+	localDir      string
 	now           func() time.Time
 	// cdnOnce resolves the configured CDN host once, so a custom domain that was planned but never
 	// attached (DNS NXDOMAIN) degrades to the gateway's /assets path instead of emitting dead URLs.
@@ -76,6 +82,18 @@ func New(cfg Config) *Signer {
 	cfg.AccountID = strings.TrimSpace(cfg.AccountID)
 	cfg.AccessKeyID = strings.TrimSpace(cfg.AccessKeyID)
 	cfg.SecretKey = strings.TrimSpace(cfg.SecretKey)
+	localDir := strings.TrimSpace(cfg.LocalDir)
+	if localDir != "" {
+		s := &Signer{
+			publicBucket:  cfg.PublicBucket,
+			privateBucket: cfg.PrivateBucket,
+			cdnBase:       strings.TrimRight(strings.TrimSpace(cfg.CDNBase), "/"),
+			publicBase:    strings.TrimRight(strings.TrimSpace(cfg.PublicBase), "/"),
+			localDir:      filepath.Clean(localDir),
+			now:           time.Now,
+		}
+		return s
+	}
 	if cfg.AccountID == "" || cfg.AccessKeyID == "" || cfg.SecretKey == "" {
 		return nil
 	}
@@ -98,8 +116,11 @@ func New(cfg Config) *Signer {
 	}
 }
 
-// Enabled reports whether the signer has credentials.
-func (s *Signer) Enabled() bool { return s != nil && s.secretKey != "" }
+// Enabled reports whether the signer has credentials (or a local object store).
+func (s *Signer) Enabled() bool { return s != nil && (s.secretKey != "" || s.localDir != "") }
+
+// Local reports whether the signer writes to the local-only filesystem store.
+func (s *Signer) Local() bool { return s != nil && s.localDir != "" }
 
 // PublicBucket returns the public bucket name (empty when disabled).
 func (s *Signer) PublicBucket() string {
@@ -129,7 +150,7 @@ func (s *Signer) BucketFor(private bool) string {
 // planned but never attached to the bucket fails DNS, and emitting its URLs yields broken images; the
 // check runs once and only matters when a gateway /assets fallback exists.
 func (s *Signer) cdnUsable() bool {
-	if s.cdnBase == "" {
+	if s.cdnBase == "" || s.localDir != "" {
 		return false
 	}
 	s.cdnOnce.Do(func() {
@@ -296,17 +317,26 @@ func (s *Signer) PublicOrigin() string {
 // PresignPut returns a short-lived presigned PUT URL for bucket/key. The client uploads the bytes
 // directly to R2; binary never proxies through the gateway.
 func (s *Signer) PresignPut(_ context.Context, bucket, key string, expires time.Duration) (string, error) {
+	if s.Local() {
+		return s.localURL(http.MethodPut, bucket, key, expires)
+	}
 	return s.presign("PUT", bucket, key, expires)
 }
 
 // PresignGet returns a short-lived presigned GET URL. Used for private objects (Rx/KYC) and, when no
 // CDN custom domain is configured, for public objects served through the gateway's /assets redirect.
 func (s *Signer) PresignGet(_ context.Context, bucket, key string, expires time.Duration) (string, error) {
+	if s.Local() {
+		return s.localURL(http.MethodGet, bucket, key, expires)
+	}
 	return s.presign("GET", bucket, key, expires)
 }
 
 // PresignDelete returns a short-lived presigned DELETE URL (GC of orphaned objects).
 func (s *Signer) PresignDelete(_ context.Context, bucket, key string, expires time.Duration) (string, error) {
+	if s.Local() {
+		return s.localURL(http.MethodDelete, bucket, key, expires)
+	}
 	return s.presign("DELETE", bucket, key, expires)
 }
 
@@ -330,6 +360,9 @@ func (e *PutError) Unwrap() error { return e.Err }
 //
 // A nil signer returns ErrDisabled. The object is written with the supplied content type.
 func (s *Signer) PutObject(ctx context.Context, bucket, key, contentType string, body []byte) error {
+	if s.Local() {
+		return s.LocalPut(bucket, key, body)
+	}
 	url, err := s.PresignPut(ctx, bucket, key, time.Minute)
 	if err != nil {
 		return err
@@ -357,6 +390,16 @@ func (s *Signer) PutObject(ctx context.Context, bucket, key, contentType string,
 // object write (the media GC sweeper); a nil signer returns ErrDisabled. A 404 is treated as success
 // (idempotent — the object is already gone).
 func (s *Signer) DeleteObject(ctx context.Context, bucket, key string) error {
+	if s.Local() {
+		full, err := s.localPath(bucket, key)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
 	url, err := s.PresignDelete(ctx, bucket, key, time.Minute)
 	if err != nil {
 		return err

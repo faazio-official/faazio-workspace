@@ -141,7 +141,6 @@ func TestMaskAccount(t *testing.T) {
 	}
 }
 
-
 // TestNormalizeCategoryIDs covers the restaurant-type set a FOOD shop sends (0229): it is trimmed,
 // blank-free, de-duplicated, capped and kept in the order the picker showed — the same rule the leaf
 // set follows (0211), so the array written is exactly what the merchant picked.

@@ -26,7 +26,7 @@ func TestWave2AReverseCODPaymentVoidsPayout(t *testing.T) {
 	}{
 		{`insert into checkout.users (user_id, name, email, phone) values ($1,'Rev','rev@example.test','+919000000003')`, []any{userID}},
 		{`insert into checkout.orders (order_id, order_number, user_id, placed_at, status, total_paisa, payment_mode)
-		  values ($1,$2,$3,now(),'DELIVERED',40000,'COD_CASH')`, []any{orderID, "ORD-" + sfx, userID}},
+		  values ($1,$2,$3,now(),'Delivered',40000,'COD_CASH')`, []any{orderID, "ORD-" + sfx, userID}},
 		{`insert into checkout.payments (id, order_id, user_id, method, amount_paisa, status, razorpay_payment_id)
 		  values ($1,$2,$3,'COD',40000,'PAID',$4)`, []any{paymentID, orderID, userID, "rzp-" + sfx}},
 		{`insert into delivery.delivery_boys (rider_id, user_id, phone, full_name, state_code, hub_zone, city, pincode, vehicle_type, max_capacity, status, is_available)
@@ -75,7 +75,7 @@ func TestWave2AReverseCODPaymentVoidsPayout(t *testing.T) {
 		t.Fatalf("set paid: %v", err)
 	}
 	var count int
-	if err := pool.QueryRow(ctx, `select count(*) from delivery.payment_adjustments where order_id=$1`, orderID).Scan(&count); err != nil {
+	if err := pool.QueryRow(ctx, `select count(*) from checkout.payment_adjustments where order_id=$1`, orderID).Scan(&count); err != nil {
 		t.Fatalf("count adjustments: %v", err)
 	}
 	if count != 1 {

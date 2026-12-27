@@ -8,7 +8,8 @@ import AppText from '@/components/AppText';
 import { gateway, type DeliveryOrder, type DeliveryZoneBoundary } from '@/services/api/GatewayClient';
 import { getCoarsePosition } from '@/services/location';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
-import { COCKPIT, CT_RADIUS, CT_SHADOW, CT_TONE, CT_TYPE } from '../theme/tokens';
+import { type CockpitPalette, CT_FLOAT_SHADOW, CT_RADIUS, CT_TONE, CT_TYPE } from '../theme/tokens';
+import { useCockpitColors } from '../theme/themeStore';
 import type { LatLng } from '@/features/delivery-partner/routeGeometry';
 import type { DeliveryPartnerStackParamList } from '@/features/delivery-partner/navigation';
 import { hs, ms, vs } from '@/utils/responsive';
@@ -26,6 +27,8 @@ const ZONE_OUTSIDE_FILL = 'rgba(217,119,6,0.22)';
 
 export function ZoneMapScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const rider = useDeliveryPartnerStore((s) => s.rider);
   const mapRef = useRef<MapView | null>(null);
   const [position, setPosition] = useState<LatLng | null>(null);
@@ -160,7 +163,7 @@ export function ZoneMapScreen({ navigation }: Props) {
             tracksViewChanges={false}
           >
             <View style={styles.pin}>
-              <Store size={ms(14)} color={COCKPIT.warning} strokeWidth={2.2} />
+              <Store size={ms(14)} color={C.warning} strokeWidth={2.2} />
             </View>
           </Marker>
         ))}
@@ -173,7 +176,7 @@ export function ZoneMapScreen({ navigation }: Props) {
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
-          <ArrowLeft size={ms(18)} color={COCKPIT.ink} strokeWidth={2.2} />
+          <ArrowLeft size={ms(18)} color={C.ink} strokeWidth={2.2} />
         </Pressable>
         <View style={styles.zoneChip}>
           <AppText style={styles.zoneChipText} numberOfLines={1}>Assigned delivery zone</AppText>
@@ -187,7 +190,7 @@ export function ZoneMapScreen({ navigation }: Props) {
           accessibilityRole="button"
           accessibilityLabel="Recenter on rider"
         >
-          <Crosshair size={ms(19)} color={COCKPIT.brand} strokeWidth={2} />
+          <Crosshair size={ms(19)} color={C.brand} strokeWidth={2} />
         </Pressable>
         <Pressable
           onPress={fit}
@@ -195,7 +198,7 @@ export function ZoneMapScreen({ navigation }: Props) {
           accessibilityRole="button"
           accessibilityLabel="Fit entire zone"
         >
-          <Maximize size={ms(18)} color={COCKPIT.inkMuted} strokeWidth={2} />
+          <Maximize size={ms(18)} color={C.inkMuted} strokeWidth={2} />
         </Pressable>
       </View>
 
@@ -222,7 +225,7 @@ export function ZoneMapScreen({ navigation }: Props) {
         ) : null}
         <View style={styles.sheetMeta}>
           <View style={styles.metaItem}>
-            <Store size={ms(14)} color={COCKPIT.brand} strokeWidth={2} />
+            <Store size={ms(14)} color={C.brand} strokeWidth={2} />
             <AppText style={styles.metaText}>{storeCount} active store{storeCount === 1 ? '' : 's'}</AppText>
           </View>
           <AppText style={styles.metaMuted}>H3 zone coverage</AppText>
@@ -232,8 +235,8 @@ export function ZoneMapScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COCKPIT.canvas },
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.canvas },
   topBar: {
     position: 'absolute',
     top: 0,
@@ -248,28 +251,26 @@ const styles = StyleSheet.create({
     width: ms(40),
     height: ms(40),
     borderRadius: ms(20),
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
     alignItems: 'center',
     justifyContent: 'center',
-    ...CT_SHADOW.card,
+    ...CT_FLOAT_SHADOW,
   },
   zoneChip: {
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
     paddingHorizontal: hs(12),
     paddingVertical: vs(9),
     borderRadius: CT_RADIUS.md,
-    ...CT_SHADOW.card,
+    ...CT_FLOAT_SHADOW,
   },
-  zoneChipText: { ...CT_TYPE.micro, color: COCKPIT.ink },
+  zoneChipText: { ...CT_TYPE.micro, color: C.ink },
   outsidePill: {
     alignSelf: 'flex-start',
     marginTop: vs(8),
-    backgroundColor: COCKPIT.warningSoft,
+    backgroundColor: C.warningSoft,
     borderRadius: CT_RADIUS.pill,
     paddingHorizontal: hs(10),
     paddingVertical: vs(6),
-    borderWidth: 1,
-    borderColor: COCKPIT.warning,
   },
   outsidePillText: { ...CT_TYPE.micro, color: CT_TONE.warning.fg },
   fabColumn: { position: 'absolute', left: hs(16), bottom: vs(190), gap: vs(10) },
@@ -277,32 +278,29 @@ const styles = StyleSheet.create({
     width: ms(46),
     height: ms(46),
     borderRadius: ms(23),
-    backgroundColor: COCKPIT.card,
+    backgroundColor: C.card,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: COCKPIT.border,
-    ...CT_SHADOW.card,
+    ...CT_FLOAT_SHADOW,
   },
   sheet: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: COCKPIT.card,
-    borderTopWidth: 1,
-    borderTopColor: COCKPIT.border,
+    backgroundColor: C.card,
+    ...CT_FLOAT_SHADOW,
     paddingHorizontal: hs(20),
     paddingTop: vs(16),
     borderTopLeftRadius: CT_RADIUS.xl,
     borderTopRightRadius: CT_RADIUS.xl,
   },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sheetKicker: { ...CT_TYPE.micro, color: COCKPIT.brand },
+  sheetKicker: { ...CT_TYPE.micro, color: C.brand },
   demandRow: { flexDirection: 'row', alignItems: 'center', gap: hs(5) },
-  demandDot: { width: ms(6), height: ms(6), borderRadius: ms(3), backgroundColor: COCKPIT.success },
-  demandText: { ...CT_TYPE.micro, color: COCKPIT.inkMuted },
-  sheetTitle: { ...CT_TYPE.title, color: COCKPIT.ink, marginTop: vs(8) },
+  demandDot: { width: ms(6), height: ms(6), borderRadius: ms(3), backgroundColor: C.success },
+  demandText: { ...CT_TYPE.micro, color: C.inkMuted },
+  sheetTitle: { ...CT_TYPE.title, color: C.ink, marginTop: vs(8) },
   sheetMeta: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -310,18 +308,16 @@ const styles = StyleSheet.create({
     marginTop: vs(12),
     paddingTop: vs(12),
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COCKPIT.border,
+    borderTopColor: C.border,
   },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: hs(6) },
-  metaText: { ...CT_TYPE.micro, color: COCKPIT.ink },
-  metaMuted: { ...CT_TYPE.micro, color: COCKPIT.inkSubtle },
+  metaText: { ...CT_TYPE.micro, color: C.ink },
+  metaMuted: { ...CT_TYPE.micro, color: C.inkSubtle },
   pin: {
     width: ms(28),
     height: ms(28),
     borderRadius: ms(14),
-    backgroundColor: COCKPIT.warningSoft,
-    borderWidth: 1,
-    borderColor: COCKPIT.warning,
+    backgroundColor: C.warningSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -337,8 +333,8 @@ const styles = StyleSheet.create({
     width: ms(12),
     height: ms(12),
     borderRadius: ms(6),
-    backgroundColor: COCKPIT.brand,
+    backgroundColor: C.brand,
     borderWidth: 2,
-    borderColor: COCKPIT.onBrand,
+    borderColor: C.onBrand,
   },
 });

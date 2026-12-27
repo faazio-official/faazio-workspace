@@ -120,3 +120,35 @@ func TestNewInvoiceTotals(t *testing.T) {
 		t.Fatalf("unexpected invoice id %q", inv.InvoiceID)
 	}
 }
+func TestComputeHSNBreakdown(t *testing.T) {
+	lines := []Line{
+		{GrossPaisa: 118000, GSTRatePct: 18, HSNCode: "3004"},
+		{GrossPaisa: 118000, GSTRatePct: 18, HSNCode: "3004"},
+		{GrossPaisa: 105000, GSTRatePct: 5, HSNCode: "3004"},
+		{GrossPaisa: 10000, GSTRatePct: 0, HSNCode: ""},
+	}
+	b := Compute(lines, DefaultRates())
+	if len(b.HSNBreakdown) != 3 {
+		t.Fatalf("hsn rows = %d, want 3: %+v", len(b.HSNBreakdown), b.HSNBreakdown)
+	}
+	// Sorted by HSN then rate: "" @0, "3004" @5, "3004" @18.
+	row := b.HSNBreakdown[2]
+	if row.HSNCode != "3004" || row.GSTRatePct != 18 || row.TaxableValuePaisa != 200000 || row.ProductTaxPaisa != 36000 {
+		t.Fatalf("hsn 3004@18 = %+v, want taxable 200000 tax 36000", row)
+	}
+	row5 := b.HSNBreakdown[1]
+	if row5.HSNCode != "3004" || row5.GSTRatePct != 5 || row5.TaxableValuePaisa != 100000 || row5.ProductTaxPaisa != 5000 {
+		t.Fatalf("hsn 3004@5 = %+v, want taxable 100000 tax 5000", row5)
+	}
+	row0 := b.HSNBreakdown[0]
+	if row0.HSNCode != "" || row0.TaxableValuePaisa != 10000 || row0.ProductTaxPaisa != 0 {
+		t.Fatalf("unclassified row = %+v, want taxable 10000 tax 0", row0)
+	}
+	var sum int64
+	for _, h := range b.HSNBreakdown {
+		sum += h.TaxableValuePaisa
+	}
+	if sum != b.TaxableValuePaisa {
+		t.Fatalf("hsn taxable sum %d != breakdown taxable %d", sum, b.TaxableValuePaisa)
+	}
+}

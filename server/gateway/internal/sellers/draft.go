@@ -27,10 +27,10 @@ import (
 // are uploaded only when the merchant submits the real application (POST /sellers).
 
 const (
-	draftNameMax    = 160
-	draftPhoneMax   = 20
-	draftEmailMax   = 160
-	draftTextMax    = 240
+	draftNameMax  = 160
+	draftPhoneMax = 20
+	draftEmailMax = 160
+	draftTextMax  = 240
 	// draftAddressMax bounds a street address. It is counted in runes (see clampText), so a Tamil,
 	// Kannada, Hindi or Malayalam address gets the same room as an English one.
 	draftAddressMax = 600
@@ -51,35 +51,35 @@ type DraftPhotos struct {
 // steps plus attachment status. The superadmin console renders it in the same section layout the
 // applicant sees, so support can read an application back to them instead of guessing.
 type DraftDetails struct {
-	OwnerName            string      `json:"ownerName,omitempty"`
-	OwnerPhone           string      `json:"ownerPhone,omitempty"`
-	OwnerPhoneCountry    string      `json:"ownerPhoneCountry,omitempty"`
-	ContactEmail         string      `json:"contactEmail,omitempty"`
-	PAN                  string      `json:"pan,omitempty"`
-	GSTIN                string      `json:"gstin,omitempty"`
-	BusinessAddress      string      `json:"businessAddress,omitempty"`
-	ShopName             string      `json:"shopName,omitempty"`
-	ShopPhone            string      `json:"shopPhone,omitempty"`
-	ShopPhoneSameAsOwner bool        `json:"shopPhoneSameAsOwner,omitempty"`
-	ShopAddress          string      `json:"shopAddress,omitempty"`
-	Category             string      `json:"category,omitempty"`
-	CategoryID           string      `json:"categoryId,omitempty"`
-	CategoryLabel        string      `json:"categoryLabel,omitempty"`
-	CategoryPath         string      `json:"categoryPath,omitempty"`
-	StateCode            string      `json:"stateCode,omitempty"`
-	DistrictCode         string      `json:"districtCode,omitempty"`
-	PinAddress           string      `json:"pinAddress,omitempty"`
-	Latitude             float64     `json:"latitude,omitempty"`
-	Longitude            float64     `json:"longitude,omitempty"`
-	Pinned               bool        `json:"pinned,omitempty"`
-	LicenceLabel         string      `json:"licenceLabel,omitempty"`
-	LicenceNumber        string      `json:"licenceNumber,omitempty"`
-	PlatformFee          string      `json:"platformFee,omitempty"`
-	TierCode             string      `json:"tierCode,omitempty"`
-	BankBeneficiary      string      `json:"bankBeneficiary,omitempty"`
-	BankName             string      `json:"bankName,omitempty"`
-	BankAccount          string      `json:"bankAccount,omitempty"`
-	BankIFSC             string      `json:"bankIfsc,omitempty"`
+	OwnerName            string  `json:"ownerName,omitempty"`
+	OwnerPhone           string  `json:"ownerPhone,omitempty"`
+	OwnerPhoneCountry    string  `json:"ownerPhoneCountry,omitempty"`
+	ContactEmail         string  `json:"contactEmail,omitempty"`
+	PAN                  string  `json:"pan,omitempty"`
+	GSTIN                string  `json:"gstin,omitempty"`
+	BusinessAddress      string  `json:"businessAddress,omitempty"`
+	ShopName             string  `json:"shopName,omitempty"`
+	ShopPhone            string  `json:"shopPhone,omitempty"`
+	ShopPhoneSameAsOwner bool    `json:"shopPhoneSameAsOwner,omitempty"`
+	ShopAddress          string  `json:"shopAddress,omitempty"`
+	Category             string  `json:"category,omitempty"`
+	CategoryID           string  `json:"categoryId,omitempty"`
+	CategoryLabel        string  `json:"categoryLabel,omitempty"`
+	CategoryPath         string  `json:"categoryPath,omitempty"`
+	StateCode            string  `json:"stateCode,omitempty"`
+	DistrictCode         string  `json:"districtCode,omitempty"`
+	PinAddress           string  `json:"pinAddress,omitempty"`
+	Latitude             float64 `json:"latitude,omitempty"`
+	Longitude            float64 `json:"longitude,omitempty"`
+	Pinned               bool    `json:"pinned,omitempty"`
+	LicenceLabel         string  `json:"licenceLabel,omitempty"`
+	LicenceNumber        string  `json:"licenceNumber,omitempty"`
+	PlatformFee          string  `json:"platformFee,omitempty"`
+	TierCode             string  `json:"tierCode,omitempty"`
+	BankBeneficiary      string  `json:"bankBeneficiary,omitempty"`
+	BankName             string  `json:"bankName,omitempty"`
+	BankAccount          string  `json:"bankAccount,omitempty"`
+	BankIFSC             string  `json:"bankIfsc,omitempty"`
 	// 0211: the taxonomy leaves the merchant picked under their category (with their display
 	// labels, so support reads the same names they saw) and the Food shop's diet.
 	SubCategoryIDs    []string `json:"subCategoryIds,omitempty"`
@@ -87,9 +87,9 @@ type DraftDetails struct {
 	// 0229: the restaurant types a FOOD shop picked (with their display labels, like the leaves), so
 	// support reads the same names the merchant saw. Empty for a Mart/Pharma draft, whose CategoryID
 	// stays the whole binding.
-	CategoryIDs    []string `json:"categoryIds,omitempty"`
-	CategoryLabels []string `json:"categoryLabels,omitempty"`
-	DietaryMode    string   `json:"dietaryMode,omitempty"`
+	CategoryIDs    []string    `json:"categoryIds,omitempty"`
+	CategoryLabels []string    `json:"categoryLabels,omitempty"`
+	DietaryMode    string      `json:"dietaryMode,omitempty"`
 	Photos         DraftPhotos `json:"photos"`
 }
 
@@ -152,7 +152,7 @@ func (d DraftDetails) sanitized() DraftDetails {
 		// Food draft keeps every pick the merchant made (or stopped at) visible to support.
 		CategoryIDs:    clampCodeList(d.CategoryIDs, draftCodeMax),
 		CategoryLabels: clampTextList(d.CategoryLabels, draftCodeMax),
-		DietaryMode:       draftDietaryMode(d.DietaryMode),
+		DietaryMode:    draftDietaryMode(d.DietaryMode),
 		Photos: DraftPhotos{
 			Shop:     attachmentStatus(d.Photos.Shop),
 			Licence:  attachmentStatus(d.Photos.Licence),

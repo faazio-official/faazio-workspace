@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, StyleSheet, TouchableOpacity, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AppText from '@/components/AppText';
-import { FaazioLogo } from '@/components/FaazioLogo';
 import { DPPage, DPButton, DPSectionCard, DPStatusPill, DPEmptyState } from '@/components/shared/dp';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { gateway, type DeliveryPartnerRider } from '@/services/api/GatewayClient';
 import { useAuthStore } from '@/state/authStore';
 import { useDeliveryPartnerStore } from '@/state/deliveryPartnerStore';
@@ -45,6 +46,7 @@ function flaggedDocs(rider: DeliveryPartnerRider) {
 }
 
 export function SubmissionSuccessScreen({ navigation }: Props) {
+  const styles = useDpStyles(makeStyles);
   const rider = useDeliveryPartnerStore((s) => s.rider);
   const setRider = useDeliveryPartnerStore((s) => s.setRider);
   const reset = useDeliveryPartnerStore((s) => s.reset);
@@ -87,7 +89,6 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <View style={styles.header}>
-        <FaazioLogo size={24} variant="welcome" />
         <AppText style={styles.title}>Application received</AppText>
       </View>
 
@@ -158,31 +159,32 @@ export function SubmissionSuccessScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  body: { paddingTop: vs(8) },
-  header: { alignItems: 'center', gap: vs(10), marginBottom: vs(16) },
-  title: { ...DP_TYPE.title, color: DELIVERY.ink },
-  card: { marginBottom: vs(14) },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(10) },
-  flex: { flex: 1 },
-  name: { ...DP_TYPE.title, color: DELIVERY.ink },
-  meta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(3) },
-  copy: { ...DP_TYPE.body, color: DELIVERY.ink, marginTop: vs(12) },
-  reason: { ...DP_TYPE.caption, color: DELIVERY.warning, marginTop: vs(8) },
-  flagged: { marginTop: vs(12), gap: vs(8) },
-  flaggedRow: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: DELIVERY.border,
-    paddingTop: vs(8),
-  },
-  flaggedLabel: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600', textTransform: 'capitalize' },
-  flaggedNote: { ...DP_TYPE.caption, color: DELIVERY.warning, marginTop: vs(3) },
-  error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },
-  linkWrap: {
-    minHeight: DELIVERY.touch.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: vs(12),
-  },
-  link: { ...DP_TYPE.label, color: DELIVERY.inkMuted, fontWeight: '500' },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    body: { paddingTop: vs(8) },
+    header: { alignItems: 'flex-start', marginBottom: vs(16) },
+    title: { ...DP_TYPE.title, color: C.ink },
+    card: { marginBottom: vs(14) },
+    row: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(10) },
+    flex: { flex: 1 },
+    name: { ...DP_TYPE.title, color: C.ink },
+    meta: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(3) },
+    copy: { ...DP_TYPE.body, color: C.ink, marginTop: vs(12) },
+    reason: { ...DP_TYPE.caption, color: C.warning, marginTop: vs(8) },
+    flagged: { marginTop: vs(12), gap: vs(8) },
+    flaggedRow: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.hairline,
+      paddingTop: vs(8),
+    },
+    flaggedLabel: { ...DP_TYPE.label, color: C.ink, fontWeight: '600', textTransform: 'capitalize' },
+    flaggedNote: { ...DP_TYPE.caption, color: C.warning, marginTop: vs(3) },
+    error: { ...DP_TYPE.caption, color: C.danger, marginBottom: vs(10) },
+    linkWrap: {
+      minHeight: DELIVERY.touch.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: vs(12),
+    },
+    link: { ...DP_TYPE.label, color: C.inkMuted, fontWeight: '500' },
+  });

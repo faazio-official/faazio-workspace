@@ -933,7 +933,7 @@ export default function ZonesPage() {
               description="Clear the filters, or add a zone for this district."
             />
           }>
-            <div className="relative overflow-hidden bg-[#080d1a]">
+            <div className="relative flex flex-col overflow-hidden bg-[#080d1a]">
               <ZoneBaseMap
                 boundaryGeojsonUrl={config.indiaBoundaryGeojsonUrl}
                 zones={visible}
@@ -953,7 +953,7 @@ export default function ZonesPage() {
                 onPaintCell={handlePaintCell}
                 basemap={basemap}
               />
-              <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-full border border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300">
+              <div className="relative z-10 order-first flex flex-wrap items-center gap-1 border-b border-slate-700 bg-slate-900/85 p-1 text-[11px] text-slate-300 lg:absolute lg:left-3 lg:top-3 lg:max-w-[calc(100%-1.5rem)] lg:rounded-full lg:border">
                 {ZONE_OVERLAYS.map((mode) => (
                   <button
                     key={mode}
@@ -1897,7 +1897,7 @@ export default function ZonesPage() {
                             className="inline-block size-2.5 shrink-0 rounded-full"
                             style={{ backgroundColor: zoneColor(zone.zoneId, zone.zoneCode) }}
                           />
-                          <span className="min-w-0 flex-1">
+                          <span className="min-w-[8rem] flex-1">
                             <span className="flex items-center gap-1.5">
                               <span
                                 className={

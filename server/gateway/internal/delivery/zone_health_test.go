@@ -140,7 +140,7 @@ func TestZoneHealthNoRowsAndRealTimestamps(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		select district_code, state_code from admins.district_master order by district_code limit 1`).
 		Scan(&district, &state); err != nil {
-		t.Skipf("no district to attach a test zone to: %v", err)
+		t.Fatalf("no district to attach a test zone to: %v", err)
 	}
 
 	sfx := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -275,7 +275,7 @@ func TestZoneOrdersPerHourAndOnlineRiders(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		select district_code, state_code from admins.district_master order by district_code limit 1`).
 		Scan(&district, &state); err != nil {
-		t.Skipf("no district to attach a test zone to: %v", err)
+		t.Fatalf("no district to attach a test zone to: %v", err)
 	}
 
 	sfx := fmt.Sprintf("%d", time.Now().UnixNano())

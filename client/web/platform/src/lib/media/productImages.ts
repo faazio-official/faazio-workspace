@@ -49,7 +49,7 @@ export interface ProductImageSource {
 /**
  * Resolves a stored value to a displayable URL. Handles remote URLs, data URLs
  * and `r2:<key>` R2 references. Seeded `mock://` placeholders (and any legacy
- * storage key without a scheme) resolve to null so the bundled fallback wins.
+ * storage key without a scheme) resolve to null — never silently to a remote image.
  */
 export function resolveImage(value: string | undefined): string | null {
   if (!value) return null;
@@ -63,9 +63,16 @@ export function resolveImage(value: string | undefined): string | null {
   return null;
 }
 
-/** Primary image for a product card, table row or detail header. */
+/**
+ * Primary image for a product card, table row or detail header. The bundled seed photo is only
+ * used when the row carries no image at all (or the explicit `mock://` seed placeholder); a real
+ * URL that fails to resolve stays null instead of being masked by the bundled photo.
+ */
 export function productImage(product: ProductImageSource): string | null {
-  return resolveImage(product.imageUrl) ?? SEEDED[product.productId] ?? null;
+  const resolved = resolveImage(product.imageUrl);
+  if (resolved) return resolved;
+  if (product.imageUrl && !product.imageUrl.startsWith("mock://")) return null;
+  return SEEDED[product.productId] ?? null;
 }
 
 /** Every image for a product, primary first, de-duplicated. */

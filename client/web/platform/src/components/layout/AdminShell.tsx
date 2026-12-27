@@ -59,7 +59,7 @@ import { districtName, stateForDistrict } from "@/lib/api/reference";
 import { RoleGate } from "@/components/layout/RoleGate";
 import { FaazioWordmark } from "@/components/brand/FaazioWordmark";
 import { ThemeMenu } from "@/components/layout/ThemeToggle";
-import { ROLE_LABEL, canEnter } from "@/lib/auth/permissions";
+import { ROLE_LABEL, canEnter, missingCapabilities } from "@/lib/auth/permissions";
 import { ComponentHelp } from "@/components/patterns/ComponentHelp";
 
 export function AdminShell({
@@ -174,7 +174,7 @@ export function AdminShell({
         <NotificationPushBridge scope="admin" />
         <aside
           className={cn(
-            "hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex",
+            "hidden h-screen min-h-0 shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex",
             collapsed ? "w-16" : "w-60",
           )}
         >
@@ -192,7 +192,7 @@ export function AdminShell({
             ) : null}
           </div>
 
-          <nav className="flex-1 overflow-y-auto px-2 py-4">
+          <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-4">
             {groups.map((group) => (
               <div key={group} className="mb-5">
                 <SidebarNavGroupLabel collapsed={collapsed}>{group}</SidebarNavGroupLabel>
@@ -247,7 +247,7 @@ export function AdminShell({
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border bg-card/95 px-4 backdrop-blur lg:static">
+          <header className="sticky top-0 z-20 flex min-h-14 flex-wrap items-center gap-2 border-b border-border bg-card/95 px-3 py-1.5 backdrop-blur sm:gap-3 sm:px-4 lg:static lg:h-14 lg:flex-nowrap lg:py-0">
             <Button
               variant="ghost"
               size="icon"
@@ -259,8 +259,8 @@ export function AdminShell({
             >
               <Menu className="size-4" />
             </Button>
-            <span className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-border bg-secondary px-2 py-1 text-[11px] font-medium text-foreground/70">
-              <span className="truncate">
+            <span className="order-last inline-flex min-h-[44px] min-w-0 w-full flex-none items-center gap-2 overflow-hidden rounded-lg border border-border bg-secondary px-2 py-1 text-[11px] font-medium text-foreground/70 lg:order-none lg:min-h-0 lg:w-auto lg:flex-1">
+              <span className="min-w-0 truncate leading-tight">
                 {scope === "DISTRICT"
                   ? session?.districtCode
                     ? `${session.districtCode} · ${districtName(districts, session.districtCode)} · ${stateForDistrict(districts, session.districtCode)}`
@@ -273,7 +273,7 @@ export function AdminShell({
             {scope === "DISTRICT" && session?.role === "SUPER_ADMIN" ? (
               <Link
                 href="/admin/super"
-                className="flex shrink-0 items-center gap-2 rounded-lg border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-2 rounded-lg border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground sm:min-h-0 sm:min-w-0"
                 aria-label="Return to super admin console"
               >
                 <ArrowLeft className="size-4 shrink-0" />
@@ -348,6 +348,8 @@ export function AdminShell({
             {deniedItem ? (
               <NoAccess
                 item={deniedItem.label}
+                guard={deniedItem}
+                isSuperAdmin={session?.role === "SUPER_ADMIN"}
                 home={scope === "DISTRICT" ? "/admin/district" : "/admin/super"}
               />
             ) : (
@@ -384,15 +386,44 @@ export function AdminShell({
 }
 
 /** Shown when a signed-in admin opens a page their grant does not include. */
-function NoAccess({ item, home }: { item: string; home: string }) {
+function NoAccess({
+  item,
+  guard,
+  isSuperAdmin,
+  home,
+}: {
+  item: string;
+  guard: { capability?: Parameters<typeof missingCapabilities>[0]["capability"]; anyOf?: Parameters<typeof missingCapabilities>[0]["anyOf"] };
+  isSuperAdmin: boolean;
+  home: string;
+}) {
+  const missing = missingCapabilities(guard);
+  const eitherOf = !guard.capability && missing.length > 1;
+  const granter = isSuperAdmin
+    ? "the Super Admin account itself"
+    : "your district admin (or the Super Admin) from Team & Access";
   return (
     <div className="mx-auto max-w-md py-16 text-center">
       <ShieldAlert className="mx-auto size-7 text-muted-foreground" />
       <h1 className="mt-3 text-[15px] font-semibold">No access to {item}</h1>
       <p className="mt-1 text-[13px] text-muted-foreground">
-        Your permissions do not include this page. Ask the owner, or your district admin, to grant it from
-        Hierarchy.
+        Your permissions do not include this page. Ask {granter} to grant{" "}
+        {eitherOf ? "any one of" : ""} the missing capability:
       </p>
+      {missing.length > 0 ? (
+        <ul className="mt-2 flex flex-wrap justify-center gap-1.5">
+          {missing.map((cap) => (
+            <li
+              key={cap}
+              className="rounded-md border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-foreground"
+            >
+              {cap}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-[12px] text-muted-foreground">This page has no capability rule assigned.</p>
+      )}
       <Button asChild size="sm" variant="outline" className="mt-4">
         <Link href={home}>Back to overview</Link>
       </Button>

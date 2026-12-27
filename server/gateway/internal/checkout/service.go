@@ -381,6 +381,21 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	if err != nil {
 		return Order{}, err
 	}
+	if err := CheckVerticalMix(snapshots, ids); err != nil {
+		return Order{}, err
+	}
+	if err := CheckDrugSchedules(snapshots, ids); err != nil {
+		return Order{}, err
+	}
+	for _, it := range req.Items {
+		snap, ok := snapshots[it.ProductID]
+		if !ok {
+			continue
+		}
+		if err := CheckItemQty(it.ProductID, it.Qty, snap.StockMinQty, snap.StockMaxQty); err != nil {
+			return Order{}, err
+		}
+	}
 	// A seller the Super Admin is removing still shows on old carts, but can never take a new order.
 	drainIDs := make([]string, 0, len(snapshots))
 	for _, snap := range snapshots {
@@ -455,6 +470,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		name       string
 		sellerID   string
 		storeID    string
+		hsnCode    string
 	}
 	priced := make([]pricedLine, 0, len(req.Items))
 	vendorSet := map[string]struct{}{}
@@ -508,6 +524,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 			name:       snap.Name,
 			sellerID:   snap.SellerID,
 			storeID:    storeID,
+			hsnCode:    snap.HSNCode,
 		})
 		if snap.SellerID != "" {
 			sellerSet[snap.SellerID] = struct{}{}
@@ -587,6 +604,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 		}
 		taxLines = append(taxLines, taxmath.Line{
 			GrossPaisa: p.grossPaisa, GSTRatePct: p.ratePct, PlatformFeePct: sf.PlatformFeePct,
+			HSNCode: p.hsnCode,
 		})
 	}
 	// The prep promise (0213): the worst shop's published prep estimate plus its active Food rush
@@ -742,6 +760,29 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	}
 	// Persist the customer-paid basis; payout reuses it (never re-derives surges from query params).
 	order.DeliveryZoneID = deliveryPrice.ZoneID
+	minOrderPaisa, err := s.repo.MinOrderValuePaisa(ctx, order.DeliveryZoneID)
+	if err != nil {
+		return Order{}, err
+	}
+	if err := CheckMinOrderValue(breakdown.GrossProductPaisa, minOrderPaisa); err != nil {
+		return Order{}, err
+	}
+	// Rx payment policy: when the resolved policy is ONLINE_ONLY, COINS/COD tenders are refused.
+	if req.PaymentMethod != "" && !strings.EqualFold(req.PaymentMethod, "UPI") &&
+		strings.EqualFold(req.PaymentMethod, "COD") {
+		mode, perr := s.repo.PharmaRxPaymentMode(ctx, order.DeliveryZoneID)
+		if perr != nil {
+			return Order{}, perr
+		}
+		for _, it := range req.Items {
+			if snap, ok := snapshots[it.ProductID]; ok && strings.EqualFold(snap.App, "PHARMA") {
+				if strings.EqualFold(mode, "ONLINE_ONLY") {
+					return Order{}, ErrRxOnlineOnly
+				}
+				break
+			}
+		}
+	}
 	order.DeliveryDistanceKm = deliveryPrice.DistanceKm
 	order.QuotedDistanceKm = deliveryPrice.DistanceKm
 	order.RouteProvider = routeProvider
@@ -779,15 +820,18 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	for _, p := range priced {
 		linesByStore[p.storeID] = append(linesByStore[p.storeID], taxmath.Line{
 			GrossPaisa: p.grossPaisa, GSTRatePct: p.ratePct, PlatformFeePct: storeFees[p.storeID].PlatformFeePct,
+			HSNCode: p.hsnCode,
 		})
 	}
 	splits := make([]OrderSplit, 0, len(storeIDs))
+	splitBreakdowns := make(map[string]taxmath.Breakdown, len(storeIDs))
 	for _, storeID := range storeIDs {
 		storeLines := linesByStore[storeID]
 		if len(storeLines) == 0 {
 			continue
 		}
 		sb := taxmath.Compute(storeLines, splitRates)
+		splitBreakdowns[storeID] = sb
 		splits = append(splits, OrderSplit{
 			SplitID:           newSplitID(),
 			OrderID:           order.ID,
@@ -811,22 +855,58 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 	order.TCSPaisa = breakdown.TCSPaisa
 	order.TDSPaisa = breakdown.TDSPaisa
 
-	sellerID, sellerName, sellerGSTIN := "", "", ""
-	if len(profiles) == 1 {
-		for _, p := range profiles {
-			sellerID, sellerName, sellerGSTIN = p.SellerID, p.ShopName, p.GSTIN
-		}
-	} else if len(profiles) > 1 {
-		sellerName = "Faazio Marketplace (multi-seller order)"
+	storeLegal, err := s.repo.StoreLegalProfiles(ctx, storeIDs)
+	if err != nil {
+		return Order{}, err
 	}
-	invoice := taxmath.NewInvoice(order.ID, order.OrderNumber, userID, sellerID, sellerName, sellerGSTIN,
-		breakdown, couponDiscountPaisa+cardDiscountPaisa)
-	order.InvoiceID = invoice.InvoiceID
-	order.TotalChargedPaisa = invoice.TotalPaisa
+	discountTotal := couponDiscountPaisa + cardDiscountPaisa
+	placedAt := time.Now().UTC()
+	invoices := make([]taxmath.Invoice, 0, len(splits))
+	discountRemaining := discountTotal
+	for i, sp := range splits {
+		prof := profiles[sp.SellerID]
+		sb := splitBreakdowns[sp.StoreID]
+		share := int64(0)
+		if i == len(splits)-1 {
+			share = discountRemaining
+		} else if breakdown.GrossProductPaisa > 0 {
+			share = discountTotal * sb.GrossProductPaisa / breakdown.GrossProductPaisa
+			if share > discountRemaining {
+				share = discountRemaining
+			}
+		}
+		discountRemaining -= share
+		inv := taxmath.NewInvoice(order.ID, order.OrderNumber, userID, sp.SellerID, prof.ShopName, prof.GSTIN, sb, share)
+		inv.SplitID = sp.SplitID
+		inv.SellerLegalName = prof.ShopName
+		inv.SellerFSSAI = storeLegal[sp.StoreID].FSSAI
+		inv.SellerDrugLicense = storeLegal[sp.StoreID].DrugLicense
+		inv.PharmacistName = storeLegal[sp.StoreID].PharmacistName
+		inv.PharmacistRegNo = storeLegal[sp.StoreID].PharmacistRegNo
+		inv.PlacedAt = placedAt
+		invoices = append(invoices, inv)
+		if i == 0 {
+			order.InvoiceID = inv.InvoiceID
+			order.InvoiceNumber = inv.InvoiceNumber
+		}
+		if order.PharmacistName == "" && storeLegal[sp.StoreID].PharmacistName != "" {
+			order.PharmacistName = storeLegal[sp.StoreID].PharmacistName
+			order.PharmacistRegNo = storeLegal[sp.StoreID].PharmacistRegNo
+		}
+	}
+	if len(invoices) == 0 {
+		marketplace := taxmath.NewInvoice(order.ID, order.OrderNumber, userID, "", "Faazio Marketplace", "",
+			breakdown, discountTotal)
+		marketplace.PlacedAt = placedAt
+		invoices = append(invoices, marketplace)
+		order.InvoiceID = marketplace.InvoiceID
+		order.InvoiceNumber = marketplace.InvoiceNumber
+	}
+	order.TotalChargedPaisa = clampNonNeg(breakdown.TotalChargedPaisa - discountTotal)
 
 	// Durable payment ledger: recorded in the same transaction as the order. The amount is derived
 	// server-side from the invoice total minus coins redeemed (client never dictates the amount).
-	paidPaisa := invoice.TotalPaisa - coins
+	paidPaisa := order.TotalChargedPaisa - coins
 	if paidPaisa < 0 {
 		paidPaisa = 0
 	}
@@ -888,7 +968,24 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, req PlaceOrder
 				return ErrInsufficientStock
 			}
 		}
-		return s.repo.InsertOrderTx(ctx, tx, order, lines, req.IdempotencyKey, []taxmath.Invoice{invoice}, splits, payments...)
+		if err := s.repo.InsertOrderTx(ctx, tx, order, lines, req.IdempotencyKey, invoices, splits, payments...); err != nil {
+			return err
+		}
+		if reserver, ok := s.stock.(interface {
+			ReserveStockTx(context.Context, pgx.Tx, string, string, []contracts.StockReserveItem, time.Time) error
+		}); ok {
+			items := make([]contracts.StockReserveItem, 0, len(req.Items))
+			for _, it := range req.Items {
+				if snap, ok := snapshots[it.ProductID]; ok && snap.IsMenuDish {
+					continue
+				}
+				items = append(items, contracts.StockReserveItem{ProductID: it.ProductID, Qty: it.Qty})
+			}
+			if err := reserver.ReserveStockTx(ctx, tx, order.ID, userID, items, time.Now().UTC().Add(15*time.Minute)); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		if errors.Is(err, ErrIdempotencyConflict) {
 			// A concurrent request with the same key won the race and committed: replay its order.
@@ -954,6 +1051,7 @@ func (s *Service) CreateOrderFromRx(ctx context.Context, q contracts.Prescriptio
 		}
 		lines = append(lines, OrderLineItem{
 			LineID:    fmt.Sprintf("%s-l%d", q.ID, i+1),
+			ProductID: l.ProductID,
 			Name:      l.Name,
 			Qty:       l.Qty,
 			UnitPrice: unit,
@@ -973,8 +1071,30 @@ func (s *Service) CreateOrderFromRx(ctx context.Context, q contracts.Prescriptio
 		TotalChargedPaisa: q.QuotedTotalPaisa,
 		PaymentStatus:     "PENDING_PAYMENT",
 		RxID:              q.ID,
+		PharmacistName:    q.PharmacistName,
+		PharmacistRegNo:   q.PharmacistRegNo,
 	}
-	if err := s.repo.InsertRxOrder(ctx, order, lines); err != nil {
+	reserveItems := make([]contracts.StockReserveItem, 0, len(lines))
+	for _, li := range lines {
+		if li.ProductID != "" && li.Qty > 0 {
+			reserveItems = append(reserveItems, contracts.StockReserveItem{ProductID: li.ProductID, Qty: li.Qty})
+		}
+	}
+	err := s.repo.WithTx(ctx, func(tx pgx.Tx) error {
+		if err := s.repo.insertRxOrderTx(ctx, tx, order, lines); err != nil {
+			return err
+		}
+		if len(reserveItems) == 0 {
+			return nil
+		}
+		if reserver, ok := s.stock.(interface {
+			ReserveStockTx(context.Context, pgx.Tx, string, string, []contracts.StockReserveItem, time.Time) error
+		}); ok {
+			return reserver.ReserveStockTx(ctx, tx, order.ID, q.UserID, reserveItems, time.Now().UTC().Add(15*time.Minute))
+		}
+		return nil
+	})
+	if err != nil {
 		// Race: a concurrent accept won the unique(rx_id) insert — return that order instead of failing.
 		if existing, ok, rerr := s.repo.OrderByRxForUser(ctx, q.ID, q.UserID); rerr == nil && ok {
 			return existing, nil

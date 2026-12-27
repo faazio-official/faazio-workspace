@@ -1,5 +1,9 @@
 # Web Portal (Next.js) — architecture deep dive
 
+> **Legacy pointer note:** references below to `user-interaction-workflow/*`, `PAGE_CATALOG.md` or
+> `PENDING_WORK.md` are historical provenance only. Those files were consolidated into
+> `docs/flows/INDEX.md` and `docs/MASTER_AUDIT.md`.
+
 The Faazio Partner Portal is the seller / district-admin / super-admin console. It
 renders from a Zustand store that is hydrated from the Go Chi gateway when
 `NEXT_PUBLIC_GATEWAY_URL` is set (`client/web/platform/src/lib/api/sync.ts`); there are no bundled
@@ -49,7 +53,7 @@ Vite reference (all 3 consoles).
 menus, orders, prescriptions, returns, reviews, payments, analytics, support, settings,
 onboarding. This is where paid hero campaigns (`seller/ads` wizard) and organic offers are authored.
 The campaign wizard's **what→where** placements map 1:1 to the paid mobile surfaces documented in
-`PAGE_CATALOG.md` §2.5/§2.6: `MART_HERO`/`FOOD_HERO` (house hero carousels) — the former `STORE_TOP`
+`docs/architecture/mobile-app.md` (home and Mart hero surfaces): `MART_HERO`/`FOOD_HERO` (house hero carousels) — the former `STORE_TOP`
 restaurant-profile band was removed in `0152`, so a seller target now resolves to an app-wide hero
 or a product rail only.
 
@@ -337,7 +341,7 @@ A separate **connectivity** layer (`src/lib/connectivityStore.ts`, `navigator.on
 | `admin/super/layouts` | **SDUI layout control plane** (`0148`): vertical/screen/district selector (PAN_INDIA fallback), fixed-slot map with keyboard-accessible reorder, JSON Import validated by Zod (strict schema 1.2), **Download UI** export, live phone-frame preview with a server-clock countdown, and a version timeline with one-click **Rollback** — every write hits `POST /admin/sdui/layouts/publish`/`rollback`, which flushes the `sdui:screen:*` Valkey keys |
 | `admin/super/festival` · `admin/super/coupons` | promo authority |
 | `admin/super/products` · `admin/super/sellers` | catalog/seller authority — the products board is the **global catalog** with seven counted tabs (Pending review / Changes requested / Active / Rejected / Delisted / Trash / All), search across product, store, seller and ID, sector + store filters, 25/50 group pagination, expandable per-option rows and inline approve / request changes / reject / delist / delete; bulk actions settle every group and report partial failures, and the 7-day trash groups siblings with Restore + Delete forever (`DELETE /seller/products/{id}/permanent`). The shared `ProductReviewDialog` stays editable on live listings, shows every option's selling price against its MRP, and can Delist with a note (see `docs/user-interaction-workflow/seller/web-portal/super-admin-products.md`); the seller list links into the shared KYC review detail and shows the platform fee |
-| `admin/super/gst-rates` · `admin/super/coverage` | GST slab master + coverage — the named slab pick-list per sector (`tax.gst_rate_categories`, `0118`: name + sector + GST rate, `GET|POST /admin/tax/gst-rate-categories`, `PUT|DELETE /admin/tax/gst-rate-categories/{id}`; delete is a soft deactivate refused while a category links it). Categories link to a slab, never invent a rate — see `docs/user-interaction-workflow/seller/web-portal/super-admin-gst-rates.md` |
+| `admin/super/gst-rates` · `admin/super/coverage` | GST slab master + coverage — the named slab pick-list per sector (`tax.gst_rate_categories`, `0118`: name + sector + GST rate, `GET|POST /admin/tax/gst-rate-categories`, `PUT|DELETE /admin/tax/gst-rate-categories/{id}`; delete is a soft deactivate refused while a category links it). Categories link to a slab, never invent a rate — see `docs/flows/INDEX.md` |
 | `admin/super/categories` | central category taxonomy (`taxonomy.categories`) — `ALL`/Mart/Food/Pharma/**Main app header** filter chips over the primary app, a **Main app header** table (`GET /admin/categories?header=MAIN_APP_HEADER`) for the standalone header-only categories plus the Mart/Pharma categories shared into the mobile main header, and create/edit/soft-delete. The sheet has **no parent-id input** — a new category is top-level (`parentId = null`) and its children are the inline sub-category rows the gateway binds as drill-in children (`parent_id = <this category>`); an edit omits `parentId`, so the repo keeps the stored parent. Every category (parent and each inline sub-category) carries a **mandatory GST pick** (`tax.category_gst_rates`, `0119`; FOOD is pinned to 5%, and a **Main app header** pool offers the combined active Mart + Pharma slab list), the header-label pills (`taxonomy.category_headers`, `0115`) and inline sub-category rows written in the same save; each sub-category row also requires a **Tamil name and Tamil description** (stacked row layout in a wider sheet). The primary app label is fixed and FOOD cannot be tagged `MAIN_APP_HEADER`. See `docs/user-interaction-workflow/seller/web-portal/super-admin-categories.md` |
 | `admin/super/rewards` · `admin/super/users` · `admin/super/districts` | platform — `users` is the customer directory (`GET /customers?q=`, server-filtered by name/phone/user id, shows the sign-in phone, `0110`); `districts` is the **district coverage** master (`GET /admin/districts` + `GET /admin/districts/trash`, `POST`/`PUT`/`PATCH toggle`/`DELETE` + `restore`/`permanent` under `/admin/districts/*` — SUPER_ADMIN CRUD, soft delete with a 7-day trash, active toggle; the writable `admins.district_master`, `0114`/`0134`), and `districts/[code]` is the per-district drill-down (supply, campaigns, roster) |
 | `admin/{district,super}/fee-change-requests` | seller-initiated platform-fee change review — district admins see their district, super admins every district; the seller's own reason (`seller_note`, `0106`) is shown under the shop name, approve applies the fee to the named vendor store, reject requires a reason (server-enforced one pending request per store, `0072`) |
@@ -535,10 +539,10 @@ console and the super admin console on that device.
   sub-users use `GET`/`POST /seller/sub-users` + `POST /seller/sub-users/{id}/resend` + `DELETE
   /seller/sub-users/{id}` (tables from `0097`/`0098`; the invite returns a one-time accept link the
   owner shares, `/accept-invite?token=…` completes it — see
-  `docs/user-interaction-workflow/seller/web-portal/accept-invite.md`),
+  `docs/flows/INDEX.md`),
   and appearance is browser-local; **Security** rotates the seller's own sign-in email
   (`PUT /auth/portal/email`, re-auth popup) and password (`PUT /auth/portal/password`), see
-  `docs/user-interaction-workflow/seller/web-portal/settings.md`),
+  `docs/flows/INDEX.md`),
   `/admin/super/settings` (Appearance section) and `/admin/district/settings`
   (new page, added to `DISTRICT_ADMIN_NAV`).
 - **The sidebar is a surface, not a slab.** The shells use the `--sidebar-*`
@@ -688,9 +692,10 @@ projection is name-only until `READY`/`FULFILLED`. Order rows carry the portal l
 (`NEW`→`PACKED`→`SHIPPED`→`DELIVERED`, plus `CANCELLED`/`RETURNED`; gateway `REJECTED` maps to the
 portal's `CANCELLED` bucket). NEW cards call the explicit rollback-safe
 `PUT /seller/orders/{id}/accept` / `reject` decisions; later stages advance with
-`PUT /orders/{id}/status`. A PACKED order shows **Pickup QR**, which fetches
-`GET /seller/orders/{id}/pickup-qr` (a short-lived HMAC token from the delivery context, rendered by
-`qrcode.react`) for the rider to scan; the header scan icon opens the same sheet. The seller orders
+`PUT /orders/{id}/status`. A PACKED order shows **Pickup OTP**, which fetches
+`GET /seller/orders/{id}/pickup-otp` (the 4-digit code from the delivery context, 0194) for the
+seller to read to the rider at handover; the rider types it into the Pickup OTP sheet. Pickup
+handover is OTP-only. The seller orders
 slice is hydrated from `GET /seller/orders` for a seller (the
 customer name is intentionally not exposed — cards show the order id); admin roles hydrate it from
 their role-isolated boards (`GET /admin/orders` / `GET /admin/district/orders`), which **do** carry

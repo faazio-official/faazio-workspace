@@ -28,7 +28,6 @@ import {
   Package,
   Plus,
   Printer,
-  QrCode,
   Receipt,
   Repeat,
   Search,
@@ -74,7 +73,7 @@ import {
   PortalProductRow,
   PortalProductsEmpty,
   PortalProgress,
-  PortalQr,
+  PortalOtp,
   PortalRadioRow,
   PortalScroll,
   PortalSearchRow,
@@ -1182,12 +1181,12 @@ export function AddonsScreen({ activeTarget }: ScreenProps) {
 }
 
 /**
- * `/seller/orders` — `OrdersTopBar` with the search + scan icons, the status
- * pills with their counts, then the order cards. The Pickup QR button only
- * exists on a packed card, so the `order-qr` step opens the Ready tab.
+ * `/seller/orders` — `OrdersTopBar` with the search + help icons, the status
+ * pills with their counts, then the order cards. The Pickup OTP button only
+ * exists on a packed card, so the `order-otp` step opens the Ready tab.
  */
 export function OrdersBoardScreen({ activeTarget }: ScreenProps) {
-  const ready = is(activeTarget, "order-qr");
+  const ready = is(activeTarget, "order-otp");
 
   return (
     <PortalPhone>
@@ -1215,8 +1214,8 @@ export function OrdersBoardScreen({ activeTarget }: ScreenProps) {
         {ready ? (
           <PortalOrderCard
             stage="packed"
-            qrTarget="order-qr"
-            qrActive={is(activeTarget, "order-qr")}
+            otpTarget="order-otp"
+            otpActive={is(activeTarget, "order-otp")}
           />
         ) : (
           <PortalOrderCard
@@ -1448,10 +1447,10 @@ export function OrderHistoryScreen({ activeTarget }: ScreenProps) {
 }
 
 /**
- * `/seller/orders` with the pickup-QR sheet open: the Ready tab's packed card
- * sits behind a `Pickup QR` sheet, exactly where the console opens it.
+ * `/seller/orders` with the pickup-OTP sheet open: the Ready tab's packed card
+ * sits behind a `Pickup OTP` sheet, exactly where the console opens it.
  */
-export function PickupQrScreen({ activeTarget }: ScreenProps) {
+export function PickupOtpScreen({ activeTarget }: ScreenProps) {
   return (
     <PortalPhone>
       <PortalOrdersHeader />
@@ -1466,13 +1465,13 @@ export function PickupQrScreen({ activeTarget }: ScreenProps) {
         />
         <PortalOrderCard stage="packed" />
       </PortalScroll>
-      <PortalSheet title="Pickup QR" target="qr-code" active={is(activeTarget, "qr-code")}>
+      <PortalSheet title="Pickup OTP" target="otp-code" active={is(activeTarget, "otp-code")}>
         <p className="tp-sheet-note tp-sheet-note--center">
-          Order #FAZ10428 — ask the delivery partner to scan this code at pickup.
+          Order #FAZ10428 — read this 4-digit code to the delivery partner at pickup.
         </p>
-        <PortalQr />
+        <PortalOtp />
         <p className="tp-sheet-note">
-          The code is short-lived, so a stale one is refused at the door.
+          The code is single-use and short-lived, so a stale one is refused at the door.
         </p>
       </PortalSheet>
       <PortalBottomNav mode="orders" food />

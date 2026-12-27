@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -9,7 +9,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { ArrowRight, Check } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { COCKPIT, CT_RADIUS, CT_TYPE } from '../theme/tokens';
+import { type CockpitPalette, CT_RADIUS, CT_TYPE } from '../theme/tokens';
+import { useCockpitColors } from '../theme/themeStore';
 import { ms } from '@/utils/responsive';
 
 const THUMB = ms(52);
@@ -30,6 +31,8 @@ interface Props {
  * the UI thread and the spring never drops frames.
  */
 export function SwipeAction({ label, onConfirm, disabled = false, disabledReason, tone = 'brand' }: Props) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const offset = useSharedValue(0);
   const startX = useSharedValue(0);
   const limit = useSharedValue(1);
@@ -77,19 +80,19 @@ export function SwipeAction({ label, onConfirm, disabled = false, disabledReason
   }));
 
   const fill = disabled
-    ? COCKPIT.canvas
+    ? C.canvas
     : tone === 'success'
-      ? COCKPIT.successSoft
+      ? C.successSoft
       : tone === 'danger'
-        ? COCKPIT.dangerSoft
-        : COCKPIT.brandSoft;
+        ? C.dangerSoft
+        : C.brandSoft;
   const fg = disabled
-    ? COCKPIT.inkSubtle
+    ? C.inkSubtle
     : tone === 'success'
-      ? COCKPIT.success
+      ? C.success
       : tone === 'danger'
-        ? COCKPIT.danger
-        : COCKPIT.brand;
+        ? C.danger
+        : C.brand;
 
   return (
     <View
@@ -98,7 +101,7 @@ export function SwipeAction({ label, onConfirm, disabled = false, disabledReason
       accessibilityRole="button"
       accessibilityLabel={disabled ? (disabledReason ?? label) : label}
     >
-      <AppText style={[styles.label, { color: disabled ? COCKPIT.inkSubtle : fg }]} numberOfLines={1}>
+      <AppText style={[styles.label, { color: disabled ? C.inkSubtle : fg }]} numberOfLines={1}>
         {disabled ? (disabledReason ?? label) : label}
       </AppText>
       {trackWidth > 0 ? (
@@ -106,15 +109,15 @@ export function SwipeAction({ label, onConfirm, disabled = false, disabledReason
           <Animated.View
             style={[
               styles.thumb,
-              { backgroundColor: disabled ? COCKPIT.inkSubtle : fg },
+              { backgroundColor: disabled ? C.inkSubtle : fg },
               thumbStyle,
             ]}
           >
             <Animated.View style={[styles.icon, arrowStyle]}>
-              <ArrowRight size={ms(20)} color={COCKPIT.onBrand} strokeWidth={2.4} />
+              <ArrowRight size={ms(20)} color={C.onBrand} strokeWidth={2.4} />
             </Animated.View>
             <Animated.View style={[styles.icon, checkStyle]}>
-              <Check size={ms(20)} color={COCKPIT.onBrand} strokeWidth={2.6} />
+              <Check size={ms(20)} color={C.onBrand} strokeWidth={2.6} />
             </Animated.View>
           </Animated.View>
         </GestureDetector>
@@ -123,7 +126,7 @@ export function SwipeAction({ label, onConfirm, disabled = false, disabledReason
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: CockpitPalette) => StyleSheet.create({
   track: {
     height: THUMB + PAD * 2,
     borderRadius: CT_RADIUS.lg,

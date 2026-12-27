@@ -1,11 +1,12 @@
 "use client";
-import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSellerMutation } from "@/lib/api/useSellerMutation";
 import { PageHeader, Card, EmptyState, Sheet, RadioRow, SectorBadge, FixedActionBar } from "@/components/sellers/kit";
 import { formatDateTime, formatINR } from "@/lib/format";
-import { acceptOrder, advanceOrder, packOrder, rejectOrder } from "@/lib/api";
+import { acceptOrder, advanceOrder, getSellerOrderContacts, markOrderItemOutOfStock, packOrder, rejectOrder } from "@/lib/api";
+import { DirectCallActions } from "@/components/sellers/DirectCallActions";
+import type { DirectContactView } from "@/data/types";
 import { useOrder, useActiveStore } from "@/lib/api/hooks";
 import { orderStatusLabel } from "@/lib/sector";
 import type { OrderRecord, OrderStatus } from "@/data/types";
@@ -29,9 +30,27 @@ const REJECT_BY_SECTOR: Record<string, string[]> = {
 
 function OrderDetail() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const order = useOrder(id);
   const { stores, setActiveStoreId } = useActiveStore();
   const [rejecting, setRejecting] = useState(false);
+  const [contacts, setContacts] = useState<{
+    customerContact?: DirectContactView | undefined;
+    riderContact?: DirectContactView | undefined;
+  }>({});
+  const orderId = order?.orderId;
+  useEffect(() => {
+    if (!orderId) return;
+    let cancelled = false;
+    void getSellerOrderContacts(orderId)
+      .then((c) => {
+        if (!cancelled) setContacts(c);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId]);
   const sector = order?.sector;
   const rejectReasons = REJECT_BY_SECTOR[sector ?? "DEFAULT"] ?? REJECT_BY_SECTOR["DEFAULT"]!;
   const [reason, setReason] = useState<string>(rejectReasons[0]!);
@@ -63,6 +82,10 @@ function OrderDetail() {
     },
     { success: "Order updated", errorTitle: "Could not update the order" },
   );
+  const markOos = useSellerMutation(
+    (current: OrderRecord, lineId: string) => markOrderItemOutOfStock(current.orderId, lineId),
+    { success: "Item marked out of stock", errorTitle: "Could not update the item" },
+  );
   const reject = useSellerMutation(
     (current: OrderRecord, why: string) => rejectOrder(current.orderId, why),
     {
@@ -78,9 +101,13 @@ function OrderDetail() {
         <PageHeader title="Order" />
         <div className="px-4 pt-4">
           <EmptyState text="This order is no longer available" />
-          <Link href="/seller/orders" className="block text-center text-sm font-semibold text-info">
+          <button
+            type="button"
+            onClick={() => router.push("/seller/orders")}
+            className="block w-full text-center text-sm font-semibold text-info"
+          >
             Back to orders
-          </Link>
+          </button>
         </div>
       </>
     );
@@ -112,6 +139,13 @@ function OrderDetail() {
               <SectorBadge sector={order.sector} />
             </span>
           </div>
+          {(contacts.customerContact || contacts.riderContact) && (
+            <div className="mt-3 space-y-2 border-t pt-3">
+              <p className="text-xs font-semibold text-muted-foreground">Direct contact</p>
+              <DirectCallActions contact={contacts.customerContact} peerLabel="Customer" />
+              <DirectCallActions contact={contacts.riderContact} peerLabel="Rider" />
+            </div>
+          )}
         </Card>
 
         <Card>
@@ -136,12 +170,22 @@ function OrderDetail() {
             <ul className="space-y-1.5 text-sm">
               {order.lineItems.map((line, i) => (
                 <li key={`${line.name}-${line.variant ?? ""}-${i}`} className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate">
+                  <span className={`min-w-0 flex-1 truncate ${line.isOos ? "text-muted-foreground line-through" : ""}`}>
                     {line.name}
                     {line.variant ? ` · ${line.variant}` : ""}
                   </span>
                   <span className="num shrink-0 text-xs text-muted-foreground">× {line.qty}</span>
                   <span className="num shrink-0 text-xs">{formatINR(line.unitPrice * 100)}</span>
+                  {(order.status === "NEW" || order.status === "ACCEPTED") && line.lineId && !line.isOos && (
+                    <button
+                      type="button"
+                      onClick={() => void markOos.run(order, line.lineId!)}
+                      disabled={markOos.pending}
+                      className="shrink-0 rounded-md border border-border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
+                    >
+                      Out of stock
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

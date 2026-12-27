@@ -54,6 +54,33 @@ export async function enableOrderAlerts(): Promise<NotificationPermission | "uns
   return Notification.permission;
 }
 
+export const SELLER_ALARM_BURST_MS = 45_000;
+const SELLER_ALARM_PULSE_MS = 1_500;
+
+let sellerAlarmTimer: number | null = null;
+let sellerAlarmBurst: number | null = null;
+const activeSellerOrderIds = new Set<string>();
+
+export function startSellerOrderAlarm(orderId: string): void {
+  if (!orderId || activeSellerOrderIds.has(orderId)) return;
+  activeSellerOrderIds.add(orderId);
+  if (sellerAlarmTimer !== null) return;
+  const pulse = () => playNewOrderChime();
+  pulse();
+  sellerAlarmTimer = window.setInterval(pulse, SELLER_ALARM_PULSE_MS);
+  sellerAlarmBurst = window.setTimeout(() => stopSellerOrderAlarm(), SELLER_ALARM_BURST_MS);
+}
+
+export function stopSellerOrderAlarm(orderId?: string): void {
+  if (orderId) activeSellerOrderIds.delete(orderId);
+  else activeSellerOrderIds.clear();
+  if (orderId && activeSellerOrderIds.size > 0) return;
+  if (sellerAlarmTimer !== null) window.clearInterval(sellerAlarmTimer);
+  if (sellerAlarmBurst !== null) window.clearTimeout(sellerAlarmBurst);
+  sellerAlarmTimer = null;
+  sellerAlarmBurst = null;
+}
+
 export function playNewOrderChime(): void {
   const audio = ctx;
   if (!audio || audio.state !== "running") return;

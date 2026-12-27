@@ -249,6 +249,11 @@ if (gatewayUrl) {
   if (isRelease && parsed.protocol !== 'https:') {
     fail('Release builds require an https GATEWAY_URL (refusing to embed cleartext config).');
   }
+  // Local device E2E uses .env.android.delivery (gitignored) with GATEWAY_URL=http://127.0.0.1:28080
+  // plus `adb reverse tcp:28080 tcp:28080`; release builds must never embed a loopback host.
+  if (isRelease && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname)) {
+    fail('Release builds cannot target a loopback GATEWAY_URL; set the public https gateway.');
+  }
 }
 
 if (webPortalUrl) {

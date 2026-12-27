@@ -136,6 +136,7 @@ function mapRxQuote(v: unknown): QuoteItemRecord[] | undefined {
   return v.map((raw): QuoteItemRecord => {
     const it = raw as Raw;
     return {
+      ...(it["productId"] ? { productId: str(it["productId"]) } : {}),
       name: str(it["name"]),
       qty: num(it["qty"], 1),
       mrpPaisa: toPaisa(num(it["mrp"])),
@@ -653,6 +654,10 @@ export async function hydrateFromGateway(): Promise<boolean> {
         productId: raw.id,
         inStock: raw.inStock,
         etaMinutes: parseEtaMinutes(raw.eta),
+        ...(typeof raw.stockQty === "number" ? { stockQty: raw.stockQty } : {}),
+        ...(typeof raw.lowStockThreshold === "number" ? { lowStockThreshold: raw.lowStockThreshold } : {}),
+        ...(typeof raw.minQty === "number" ? { minQty: raw.minQty } : {}),
+        ...(typeof raw.maxQty === "number" ? { maxQty: raw.maxQty } : {}),
         ...(raw.batchNo ? { batchNo: raw.batchNo } : {}),
         ...(raw.expiryDate ? { expiryDate: raw.expiryDate } : {}),
         updatedAt: raw.updatedAt,
@@ -694,7 +699,7 @@ export async function hydrateFromGateway(): Promise<boolean> {
   if (hasSlice(rewardLedger)) {
     patch["rewardLedger"] = rewardLedger.map(
       (e): RewardLedgerEntry => ({
-        entryId: str(e["entryId"]),
+        entryId: str(e["entryId"] ?? e["id"]),
         type: str(e["type"], "EARN") as RewardLedgerEntry["type"],
         coins: num(e["coins"]),
         rupees: num(e["rupees"]),
@@ -775,8 +780,26 @@ export function mapSellerOrderRow(
     sector: (store?.sector ?? "MART") as OrderRecord["sector"],
     itemsCount,
     amountPaisa: num(raw["totalChargedPaisa"]) || lineTotalPaisa,
+    priceBreakdown: (() => {
+      const items = lineTotalPaisa || num(raw["taxableValuePaisa"]) + num(raw["productTaxPaisa"]);
+      const productTax = num(raw["productTaxPaisa"]);
+      const platformFee = num(raw["platformFeePaisa"]);
+      const platformGst = num(raw["platformGstPaisa"]);
+      const deliveryFee = num(raw["deliveryFeePaisa"]);
+      const totalCharged = num(raw["totalChargedPaisa"]);
+      if (!items && !platformFee && !deliveryFee && !totalCharged) return undefined;
+      return {
+        itemsPaisa: items,
+        productTaxPaisa: productTax,
+        platformFeePaisa: platformFee,
+        platformGstPaisa: platformGst,
+        deliveryFeePaisa: deliveryFee,
+        totalChargedPaisa: totalCharged || lineTotalPaisa,
+      };
+    })(),
     status: mappedStatus,
     placedAt,
+    acceptExpiresAt: str(raw["acceptExpiresAt"]) || undefined,
     slaDueAt: Number.isFinite(placed) ? new Date(placed + 4 * 60 * 60 * 1000).toISOString() : placedAt,
     // The line's `variant` is the option label the customer actually bought (checkout.order_items.variant),
     // so the packing list can tell 250 g from 500 g.

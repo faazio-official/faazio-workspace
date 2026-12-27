@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/platform/cache"
+	"github.com/faazio/server/gateway/internal/platform/testenv"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -105,8 +107,12 @@ func e2eDo(t *testing.T, srv *httptest.Server, method, path, phone, role string,
 }
 
 func faceChallenge(t *testing.T, srv *httptest.Server, phone string) faceChallengeResp {
+	return faceChallengePurpose(t, srv, phone, FacePurposeVerify)
+}
+
+func faceChallengePurpose(t *testing.T, srv *httptest.Server, phone, purpose string) faceChallengeResp {
 	t.Helper()
-	code, body := e2eDo(t, srv, "POST", "/delivery/face/challenge", phone, "", nil)
+	code, body := e2eDo(t, srv, "POST", "/delivery/face/challenge", phone, "", map[string]any{"purpose": purpose})
 	if code != http.StatusOK {
 		t.Fatalf("challenge: got %d want 200: %s", code, body)
 	}
@@ -125,7 +131,7 @@ func seedFaceRider(t *testing.T, pool *pgxpool.Pool, srv *httptest.Server, tag s
 // seedFaceRiderWithAnchor enrolls a caller-supplied front anchor for a rider that already exists.
 func seedFaceRiderWithAnchor(t *testing.T, pool *pgxpool.Pool, srv *httptest.Server, rider e2eRider, anchor []float64) (e2eRider, []float64) {
 	t.Helper()
-	ch := faceChallenge(t, srv, rider.phone)
+	ch := faceChallengePurpose(t, srv, rider.phone, FacePurposeRegister)
 	code, body := e2eDo(t, srv, "POST", "/delivery/face/register", rider.phone, "", map[string]any{
 		"front": anchor, "left": testEmbedding(101), "right": testEmbedding(202),
 		"livenessScore": 0.95, "nonce": ch.Nonce,
@@ -210,7 +216,7 @@ func TestE2EFakeVectorAttack(t *testing.T) {
 
 	// The same guard runs on enrollment: a fake 3-pose enrollment cannot mint an anchor.
 	fresh := seedRider(t, pool, "fakevec-reg")
-	ch := faceChallenge(t, srv, fresh.phone)
+	ch := faceChallengePurpose(t, srv, fresh.phone, FacePurposeRegister)
 	code, body := e2eDo(t, srv, "POST", "/delivery/face/register", fresh.phone, "", map[string]any{
 		"front": oneHotEmbedding(), "left": testEmbedding(3), "right": testEmbedding(4),
 		"livenessScore": 0.95, "nonce": ch.Nonce,
@@ -247,11 +253,11 @@ func TestE2ENonceReplayAndExpiry(t *testing.T) {
 		t.Fatalf("replay: got %d want 403 NONCE_INVALID: %s", code, body)
 	}
 
-	// An expired nonce is refused too.
+	// An expired nonce is refused too (simulate expiry by deleting the Valkey key, as TTL would).
 	ch2 := faceChallenge(t, srv, rider.phone)
-	if _, err := pool.Exec(context.Background(), `
-		update delivery.face_challenges set expires_at = now() - interval '5 seconds' where nonce=$1`,
-		ch2.Nonce); err != nil {
+	vc := testenv.Cache(t)
+	testenv.RequireCache(t, vc)
+	if err := vc.Client().Del(context.Background(), cache.FaceChallengeKey(ch2.Nonce)).Err(); err != nil {
 		t.Fatalf("expire nonce: %v", err)
 	}
 	code, body = e2eDo(t, srv, "POST", "/delivery/face/verify", rider.phone, "", map[string]any{
@@ -382,7 +388,7 @@ func TestE2EDuplicateCredentialAndFace(t *testing.T) {
 	riderA, anchor := seedFaceRiderWithAnchor(t, pool, srv, seedRider(t, pool, "dupface-a"),
 		testEmbedding(float64(len("dupface-a"))+11+math.Mod(float64(time.Now().UnixNano()), 1e6)))
 	fresh := seedRider(t, pool, "dupface-b")
-	ch := faceChallenge(t, srv, fresh.phone)
+	ch := faceChallengePurpose(t, srv, fresh.phone, FacePurposeRegister)
 	code, body = e2eDo(t, srv, "POST", "/delivery/face/register", fresh.phone, "", map[string]any{
 		"front": anchor, "left": anchor, "right": anchor, "livenessScore": 0.95, "nonce": ch.Nonce,
 	})
@@ -421,9 +427,10 @@ func TestE2ETemplatePoisoningAnchorIsImmutable(t *testing.T) {
 		t.Fatalf("read anchor: %v", err)
 	}
 	// Repeated borderline passes (0.75: above the 0.72 gate, below the 0.85 refresh floor) must
-	// never touch the anchor or the secondary templates.
-	borderline := mixEmbedding(anchor, testEmbedding(55), 0.75)
+	// never touch the anchor or the secondary templates. Each pass is a distinct capture (a fresh
+	// embedding hash), as a real camera produces — identical vectors are rejected as replays.
 	for i := 0; i < 3; i++ {
+		borderline := mixEmbedding(anchor, testEmbedding(float64(55+i)), 0.75)
 		code, body := verifyWith(t, srv, rider.phone, borderline, 0.95)
 		if code != http.StatusOK {
 			t.Fatalf("borderline pass %d: got %d want 200: %s", i, code, body)
@@ -688,8 +695,9 @@ func TestE2ERandomMidShiftEnforcement(t *testing.T) {
 		t.Fatalf("in-flight stop update while gated: got %d want 200: %s", code, body)
 	}
 
-	// Passing the verification clears the gate and the accept then succeeds.
-	if code, body := verifyWith(t, srv, rider.phone, anchor, 0.95); code != http.StatusOK {
+	// Passing the verification clears the gate and the accept then succeeds. Use a fresh capture
+	// vector: re-submitting the exact earlier embedding would be rejected as a replay.
+	if code, body := verifyWith(t, srv, rider.phone, mixEmbedding(anchor, testEmbedding(71), 0.99), 0.95); code != http.StatusOK {
 		t.Fatalf("gate verify: got %d want 200: %s", code, body)
 	}
 	if _, err := pool.Exec(context.Background(), `
@@ -759,7 +767,8 @@ func TestE2EApprovalAndReversibleLifecycle(t *testing.T) {
 		t.Fatalf("approve with verified bank + face: got %d want 200: %s", code, body)
 	}
 
-	// A rider with no enrolled face can never be approved.
+	// 0274: enrollment is post-approval, so approval no longer requires a face anchor. A rider
+	// with no face can be approved and enrols before the go-online gate.
 	noFace := seedRider(t, pool, "noface")
 	if _, err := pool.Exec(context.Background(), `
 		insert into delivery.delivery_bank_accounts
@@ -774,8 +783,19 @@ func TestE2EApprovalAndReversibleLifecycle(t *testing.T) {
 	}
 	code, body = e2eDo(t, srv, "PUT", "/delivery/register/"+noFace.riderID+"/verify", "", "SUPER_ADMIN",
 		map[string]any{"approveProfile": true})
-	if code != http.StatusConflict || !strings.Contains(string(body), "enrol their face") {
-		t.Fatalf("approve without a face: got %d want 409: %s", code, body)
+	if code != http.StatusOK {
+		t.Fatalf("approve without a face: got %d want 200: %s", code, body)
+	}
+
+	// Post-approval only: a still-pending applicant cannot mint a face challenge (409).
+	pending := seedRider(t, pool, "pending-face")
+	if _, err := pool.Exec(context.Background(), `
+		update delivery.delivery_boys set status='PENDING_REVIEW' where rider_id=$1`, pending.riderID); err != nil {
+		t.Fatalf("set pending: %v", err)
+	}
+	code, body = e2eDo(t, srv, "POST", "/delivery/face/challenge", pending.phone, "", nil)
+	if code != http.StatusConflict {
+		t.Fatalf("challenge for pre-approval rider: got %d want 409: %s", code, body)
 	}
 
 	// reset-face: Super Admin only, reason required, and it clears the anchor + templates.

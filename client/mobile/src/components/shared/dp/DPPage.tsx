@@ -1,8 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
@@ -13,6 +12,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppText from '@/components/AppText';
 import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { hs, vs } from '@/utils/responsive';
 
 interface DPPageProps {
@@ -27,7 +28,7 @@ interface DPPageProps {
   header?: React.ReactNode;
 }
 
-/** Full-bleed page: safe-area top + scroll body on `surface`. */
+/** Full-bleed page: safe-area top + scroll body on the flat canvas. */
 export function DPPage({
   children,
   refreshControl,
@@ -37,6 +38,8 @@ export function DPPage({
   header,
 }: DPPageProps) {
   const insets = useSafeAreaInsets();
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const scroll = (
     <ScrollView
       style={styles.scroll}
@@ -80,6 +83,8 @@ export function DPPageHeader({
   leading,
   actions,
 }: DPPageHeaderProps) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   return (
     <View style={styles.header}>
       <View style={styles.headerTop}>
@@ -94,15 +99,16 @@ export function DPPageHeader({
   );
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: DELIVERY.surface },
-  scroll: { flex: 1 },
-  content: { padding: hs(16), paddingBottom: DELIVERY.space.LIST_BOTTOM },
-  header: { marginTop: vs(8), marginBottom: vs(16) },
-  headerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8) },
-  leading: { paddingTop: vs(2) },
-  headerText: { flex: 1 },
-  title: { ...DP_TYPE.title, color: DELIVERY.ink, fontWeight: '500', marginTop: vs(4) },
-  description: { ...DP_TYPE.body, color: DELIVERY.inkMuted, marginTop: vs(8) },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: hs(8) },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    page: { flex: 1, backgroundColor: C.canvas },
+    scroll: { flex: 1 },
+    content: { padding: hs(16), paddingBottom: DELIVERY.space.LIST_BOTTOM },
+    header: { marginTop: vs(8), marginBottom: vs(16) },
+    headerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8) },
+    leading: { paddingTop: vs(2) },
+    headerText: { flex: 1 },
+    title: { ...DP_TYPE.title, color: C.ink, fontWeight: '500', marginTop: vs(4) },
+    description: { ...DP_TYPE.body, color: C.inkMuted, marginTop: vs(8) },
+    actions: { flexDirection: 'row', alignItems: 'center', gap: hs(8) },
+  });

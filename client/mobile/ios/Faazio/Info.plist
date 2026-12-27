@@ -45,6 +45,7 @@
 	<false/>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>tel</string>
 		<string>gpay</string>
 		<string>phonepe</string>
 		<string>paytm</string>

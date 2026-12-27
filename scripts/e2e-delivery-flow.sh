@@ -32,7 +32,7 @@ echo "-- Workflow 1: place COD order + pay order --"
 go test -count=1 -v ./internal/checkout -run \
   'TestPlaceOrderCODHappyPathTransaction|TestPlaceOrderIdempotencyReplay|TestPayOrderCODCreatesReceiptAndInvalidatesCache'
 
-echo "-- Workflows 2-6: rider accept/reject, pickup QR, payment gate, OTP delivery --"
+echo "-- Workflows 2-6: rider accept/reject, pickup OTP, payment gate, OTP delivery --"
 go test -count=1 -v ./internal/delivery -run 'TestDelivery'
 
 echo "-- Workflow 7: order feedback --"

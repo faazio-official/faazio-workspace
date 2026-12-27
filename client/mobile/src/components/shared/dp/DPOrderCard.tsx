@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Animated, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { MapPin } from 'lucide-react-native';
 import AppText from '@/components/AppText';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import { hs, ms, vs } from '@/utils/responsive';
 import { DPButton } from './DPButton';
 import { DPSectionCard } from './DPSectionCard';
@@ -12,19 +14,14 @@ import { usePressScale } from './DPPress';
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 interface DPOrderCardProps {
-  /** Store / party name shown top-left. */
   title: string;
-  /** Timestamp or order id under the title. */
   meta?: string;
   status?: string;
   statusLabel?: string;
-  /** Optional route rail (signature DPRouteRail). */
   rail?: React.ReactNode;
   party?: { name: string; address?: string };
-  /** Pre-formatted money string (use `formatRupees`). */
   amount?: string;
   amountNote?: string;
-  /** e.g. "3 stops · 4 km · Cash". */
   submeta?: string;
   actionLabel?: string;
   onAction?: () => void;
@@ -33,11 +30,6 @@ interface DPOrderCardProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/**
- * Summary card for an order on the Home / Orders lists: title + status, the
- * route rail, the party row, then money and meta with one action. Not a
- * one-size screen — offer-specific actions stay in the screen that owns them.
- */
 export function DPOrderCard({
   title,
   meta,
@@ -54,6 +46,8 @@ export function DPOrderCard({
   accessibilityLabel,
   style,
 }: DPOrderCardProps) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const { onPressIn, onPressOut, animatedStyle } = usePressScale();
   const card = (
     <DPSectionCard style={style}>
@@ -71,7 +65,7 @@ export function DPOrderCard({
 
       {party ? (
         <View style={styles.party}>
-          <MapPin size={ms(16)} color={DELIVERY.inkMuted} strokeWidth={1.5} style={styles.partyIcon} />
+          <MapPin size={ms(16)} color={C.inkMuted} strokeWidth={1.5} style={styles.partyIcon} />
           <View style={styles.partyText}>
             <AppText style={styles.partyName} numberOfLines={1}>
               {party.name}
@@ -123,29 +117,30 @@ export function DPOrderCard({
   );
 }
 
-const styles = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8) },
-  headText: { flex: 1 },
-  title: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '500' },
-  meta: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
-  railWrap: { marginTop: vs(12) },
-  party: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8), marginTop: vs(12) },
-  partyIcon: { marginTop: vs(2) },
-  partyText: { flex: 1 },
-  partyName: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '500' },
-  partyAddress: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
-  foot: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: hs(8),
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: DELIVERY.border,
-    paddingTop: vs(12),
-    marginTop: vs(12),
-  },
-  footText: { flex: 1 },
-  amount: { ...DP_TYPE.title, color: DELIVERY.ink },
-  amountNote: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, fontWeight: '400' },
-  submetaText: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    head: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8) },
+    headText: { flex: 1 },
+    title: { ...DP_TYPE.label, color: C.ink, fontWeight: '500' },
+    meta: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+    railWrap: { marginTop: vs(12) },
+    party: { flexDirection: 'row', alignItems: 'flex-start', gap: hs(8), marginTop: vs(12) },
+    partyIcon: { marginTop: vs(2) },
+    partyText: { flex: 1 },
+    partyName: { ...DP_TYPE.label, color: C.ink, fontWeight: '500' },
+    partyAddress: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+    foot: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: hs(8),
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: C.hairline,
+      paddingTop: vs(12),
+      marginTop: vs(12),
+    },
+    footText: { flex: 1 },
+    amount: { ...DP_TYPE.title, color: C.ink },
+    amountNote: { ...DP_TYPE.caption, color: C.inkMuted, fontWeight: '400' },
+    submetaText: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+  });

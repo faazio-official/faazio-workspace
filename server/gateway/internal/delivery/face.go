@@ -5,14 +5,17 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/faazio/server/gateway/internal/platform/cache"
 	"github.com/faazio/server/gateway/internal/platform/httpx"
 	"github.com/jackc/pgx/v5"
 )
@@ -154,6 +157,7 @@ type faceEmbeddingRequest struct {
 	Embedding     []float64 `json:"embedding"`
 	LivenessScore float64   `json:"livenessScore"`
 	Nonce         string    `json:"nonce"`
+	DeviceID      string    `json:"deviceId,omitempty"`
 	Pose          string    `json:"pose,omitempty"`
 	SelfieKey     string    `json:"selfieKey,omitempty"`
 }
@@ -165,6 +169,7 @@ type faceRegisterRequest struct {
 	Right         []float64 `json:"right"`
 	LivenessScore float64   `json:"livenessScore"`
 	Nonce         string    `json:"nonce"`
+	DeviceID      string    `json:"deviceId,omitempty"`
 	SelfieKey     string    `json:"selfieKey,omitempty"`
 }
 
@@ -375,12 +380,25 @@ func (r *Repo) FaceStatus(ctx context.Context, riderID string) (FaceGateState, e
 	return st, err
 }
 
-// CreateFaceChallenge mints a single-use nonce (60 s TTL) with a random challenge the rider must
-// perform. The challenge is server-chosen so a recorded blink video is not reusable.
-func (r *Repo) CreateFaceChallenge(ctx context.Context, riderID string) (FaceChallengeResponse, error) {
-	if err := r.ready(); err != nil {
-		return FaceChallengeResponse{}, err
-	}
+// Face challenge purposes: a nonce minted for one purpose cannot be consumed for the other.
+const (
+	FacePurposeRegister = "REGISTER"
+	FacePurposeVerify   = "VERIFY"
+)
+
+// FaceModelVersion labels the on-device embedding + liveness model pair in the audit row.
+const FaceModelVersion = "mobilefacenet-192+tflite-minifasnetv2"
+
+// validFacePurpose reports whether a requested challenge purpose is REGISTER or VERIFY.
+func validFacePurpose(p string) bool {
+	return p == FacePurposeRegister || p == FacePurposeVerify
+}
+
+// issueFaceChallenge mints a single-use nonce (60 s TTL) with a random challenge the rider must
+// perform. The challenge is server-chosen so a recorded blink video is not reusable. The nonce
+// and its rider/purpose/device binding live only in Valkey (atomic GETDEL consume); a disabled or
+// unreachable store returns cache.ErrFaceChallengeStoreUnavailable and the caller fails closed.
+func (h *Handler) issueFaceChallenge(ctx context.Context, riderID, purpose, deviceID string) (FaceChallengeResponse, error) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return FaceChallengeResponse{}, err
@@ -392,9 +410,14 @@ func (r *Repo) CreateFaceChallenge(ctx context.Context, riderID string) (FaceCha
 	}
 	kind := []string{"BLINK", "TURN_LEFT", "TURN_RIGHT"}[int(kindByte[0])%3]
 	expires := time.Now().Add(FaceChallengeTTL)
-	if _, err := r.pool.Exec(ctx, `
-		insert into delivery.face_challenges (nonce, rider_id, challenge_type, expires_at)
-		values ($1,$2,$3,$4)`, nonce, riderID, kind, expires); err != nil {
+	rec := cache.FaceChallengeRecord{
+		RiderID:       riderID,
+		Purpose:       purpose,
+		ChallengeType: kind,
+		DeviceID:      deviceID,
+		ExpiresAt:     expires.Unix(),
+	}
+	if err := h.cache.PutFaceChallenge(ctx, nonce, rec, FaceChallengeTTL); err != nil {
 		return FaceChallengeResponse{}, err
 	}
 	return FaceChallengeResponse{
@@ -417,22 +440,37 @@ func challengePrompt(kind string) string {
 	}
 }
 
-// consumeChallenge marks a nonce used atomically inside the caller's transaction. A nonce that is
-// unknown, belongs to another rider, has expired or was already used is one error.
-func consumeChallenge(ctx context.Context, tx pgx.Tx, riderID, nonce string) (string, error) {
-	var kind string
-	err := tx.QueryRow(ctx, `
-		update delivery.face_challenges
-		   set used_at = now()
-		 where nonce = $1 and rider_id = $2 and used_at is null and expires_at > now()
-		 returning challenge_type`, nonce, riderID).Scan(&kind)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNonceInvalid
+// nonceHash is the irreversible audit fingerprint of a challenge nonce (never the raw nonce).
+func nonceHash(nonce string) string {
+	if nonce == "" {
+		return ""
 	}
-	if err != nil {
-		return "", err
+	sum := sha256.Sum256([]byte(nonce))
+	return hex.EncodeToString(sum[:])
+}
+
+// consumeFaceChallenge burns the challenge nonce in Valkey (atomic GETDEL). Replay, expiry,
+// wrong rider/purpose/device and an unknown nonce are one nonce-invalid answer; an unreachable
+// store is a 503 and never bypasses validation. The challenge type feeds the audit row.
+func (h *Handler) consumeFaceChallenge(w http.ResponseWriter, ctx context.Context, riderID, purpose, nonce, deviceID string, liveness float64) (string, bool) {
+	rec, cerr := h.cache.ConsumeFaceChallenge(ctx, nonce, riderID, purpose, deviceID)
+	switch {
+	case cerr == nil:
+		return rec.ChallengeType, true
+	case errors.Is(cerr, cache.ErrFaceChallengeNotFound), errors.Is(cerr, cache.ErrFaceChallengeMismatch):
+		if lerr := logFaceAttempt(ctx, h.repo, riderID, purpose, "", liveness, math.NaN(), "NONCE_INVALID",
+			faceLogMeta{NonceHash: nonceHash(nonce)}); lerr != nil {
+			h.writeErr(w, lerr)
+			return "", false
+		}
+		httpx.Fail(w, http.StatusForbidden, FaceCodeNonceInvalid,
+			"this challenge has expired or was already used; request a new one")
+		return "", false
+	default:
+		httpx.Fail(w, http.StatusServiceUnavailable, "challenge_store_unavailable",
+			"face challenge verification is temporarily unavailable; try again")
+		return "", false
 	}
-	return kind, nil
 }
 
 // faceScoreArg turns an optional score into a nullable SQL argument (NaN or a negative
@@ -451,12 +489,16 @@ func logFaceAttempt(ctx context.Context, r *Repo, riderID, mode, challengeType s
 	if len(meta) > 0 {
 		m = meta[0]
 	}
+	version := m.ModelVersion
+	if version == "" {
+		version = FaceModelVersion
+	}
 	_, err := r.pool.Exec(ctx, `
 		insert into delivery.face_verification_logs
-		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome, embedding_hash, selfie_key)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome, embedding_hash, selfie_key, nonce_hash, model_version)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		"fv-"+shortID(), riderID, mode, challengeType,
-		faceScoreArg(liveness), faceScoreArg(similarity), outcome, m.Hash, m.SelfieKey)
+		faceScoreArg(liveness), faceScoreArg(similarity), outcome, m.Hash, m.SelfieKey, m.NonceHash, version)
 	return err
 }
 
@@ -466,12 +508,16 @@ func logFaceAttemptTx(ctx context.Context, tx pgx.Tx, riderID, mode, challengeTy
 	if len(meta) > 0 {
 		m = meta[0]
 	}
+	version := m.ModelVersion
+	if version == "" {
+		version = FaceModelVersion
+	}
 	_, err := tx.Exec(ctx, `
 		insert into delivery.face_verification_logs
-		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome, embedding_hash, selfie_key)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		  (log_id, rider_id, mode, challenge_type, liveness_score, similarity, outcome, embedding_hash, selfie_key, nonce_hash, model_version)
+		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		"fv-"+shortID(), riderID, mode, challengeType,
-		faceScoreArg(liveness), faceScoreArg(similarity), outcome, m.Hash, m.SelfieKey)
+		faceScoreArg(liveness), faceScoreArg(similarity), outcome, m.Hash, m.SelfieKey, m.NonceHash, version)
 	return err
 }
 
@@ -481,7 +527,7 @@ func logFaceAttemptTx(ctx context.Context, tx pgx.Tx, riderID, mode, challengeTy
 // owner's face, and it flags a duplicate face against another rider's anchor (pgvector). It
 // never stamps face_verified_at: only a real passing /verify may, so enrolment alone never
 // satisfies the shift gate.
-func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseSet, liveness float64, nonce string, selfieKey ...string) (FaceRegisterResult, error) {
+func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseSet, liveness float64, challengeType, nonce string, selfieKey ...string) (FaceRegisterResult, error) {
 	if err := r.ready(); err != nil {
 		return FaceRegisterResult{}, err
 	}
@@ -520,11 +566,8 @@ func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseS
 		return FaceRegisterResult{}, ErrFaceAlreadyRegistered
 	}
 
-	challengeType, err := consumeChallenge(ctx, tx, riderID, nonce)
-	if err != nil {
-		return FaceRegisterResult{}, err
-	}
-
+	// The nonce was already consumed atomically in Valkey by the handler (consumeFaceChallenge);
+	// only the challenge type travels here for the audit row.
 	front := vectorLiteral(poses.Front)
 	left := vectorLiteral(poses.Left)
 	right := vectorLiteral(poses.Right)
@@ -596,7 +639,8 @@ func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseS
 		}
 	}
 
-	if err := logFaceAttemptTx(ctx, tx, riderID, "REGISTER", challengeType, liveness, math.NaN(), "PASS", faceLogMeta{Hash: regHash, SelfieKey: selfie}); err != nil {
+	nonceHashHex := nonceHash(nonce)
+	if err := logFaceAttemptTx(ctx, tx, riderID, "REGISTER", challengeType, liveness, math.NaN(), "PASS", faceLogMeta{Hash: regHash, SelfieKey: selfie, NonceHash: nonceHashHex}); err != nil {
 		return FaceRegisterResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -617,7 +661,7 @@ func (r *Repo) RegisterFace(ctx context.Context, riderID string, poses FacePoseS
 // FaceAnchorRefreshThreshold it refreshes that pose's secondary template — never the anchor, so a
 // slow drift can never poison the identity reference. A borderline pass (0.72-0.84) updates
 // nothing.
-func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float32, pose string, liveness float64, nonce string, selfieKey ...string) (FaceVerifyResult, error) {
+func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float32, pose string, liveness float64, challengeType, nonce string, selfieKey ...string) (FaceVerifyResult, error) {
 	if err := r.ready(); err != nil {
 		return FaceVerifyResult{}, err
 	}
@@ -630,7 +674,7 @@ func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float
 		selfie = k
 	}
 	verifyHash := embeddingHash(candidate)
-	meta := faceLogMeta{Hash: verifyHash, SelfieKey: selfie}
+	meta := faceLogMeta{Hash: verifyHash, SelfieKey: selfie, NonceHash: nonceHash(nonce)}
 	if err := validateEmbeddingPlausibility(candidate); err != nil {
 		return FaceVerifyResult{}, err
 	}
@@ -667,22 +711,20 @@ func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float
 		return FaceVerifyResult{}, ErrFaceNotRegistered
 	}
 
-	// Reject a replayed captured embedding reused with a fresh nonce within 24 hours.
+	// Reject a replayed captured embedding reused with a fresh nonce within 24 hours. Only
+	// VERIFY rows count: the enrollment (REGISTER) row carries the anchor's own hash, and the
+	// first legitimate verify against that anchor must not be rejected for matching it.
 	var replayed bool
 	if err := tx.QueryRow(ctx, `
 		select exists(
 			select 1 from delivery.face_verification_logs
-			 where rider_id=$1 and embedding_hash=$2
+			 where rider_id=$1 and embedding_hash=$2 and mode='VERIFY'
 			   and outcome in ('PASS','RETRY_SOFT_FAIL','HARD_FAIL_PENALTY')
 			   and created_at > now() - interval '24 hours')`, riderID, verifyHash).Scan(&replayed); err != nil {
 		return FaceVerifyResult{}, err
 	}
 	if replayed {
-		ct := ""
-		if consumed, cerr := consumeChallenge(ctx, tx, riderID, nonce); cerr == nil {
-			ct = consumed
-		}
-		if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", ct, liveness, math.NaN(), FaceCodeReplay, meta); err != nil {
+		if err := logFaceAttemptTx(ctx, tx, riderID, "VERIFY", challengeType, liveness, math.NaN(), FaceCodeReplay, meta); err != nil {
 			return FaceVerifyResult{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -700,11 +742,8 @@ func (r *Repo) VerifyFace(ctx context.Context, riderID string, candidate []float
 		return FaceVerifyResult{}, err
 	}
 
-	challengeType, err := consumeChallenge(ctx, tx, riderID, nonce)
-	if err != nil {
-		return FaceVerifyResult{}, err
-	}
-
+	// The nonce was already consumed atomically in Valkey by the handler (consumeFaceChallenge);
+	// the challenge type travels here for the audit row.
 	similarity := anchorSim
 	if secondarySim > similarity {
 		similarity = secondarySim
@@ -973,7 +1012,7 @@ func scheduleMidShiftFaceCheckTx(ctx context.Context, tx pgx.Tx, riderID string)
 
 // faceStatus handles GET /delivery/face/status.
 func (h *Handler) faceStatus(w http.ResponseWriter, r *http.Request) {
-	rider, err := h.currentRider(r.Context())
+	rider, err := h.currentFaceEnroller(r.Context())
 	if err != nil {
 		h.writeErr(w, err)
 		return
@@ -996,15 +1035,46 @@ func (h *Handler) faceStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // faceChallenge handles POST /delivery/face/challenge: a single-use nonce plus a server-chosen
-// challenge the rider must perform in the captured frame.
+// challenge the rider must perform in the captured frame. The nonce lives in Valkey only; an
+// unreachable store answers 503 and never issues a challenge without a burnable record.
 func (h *Handler) faceChallenge(w http.ResponseWriter, r *http.Request) {
-	rider, err := h.currentRider(r.Context())
+	rider, err := h.currentFaceEnroller(r.Context())
 	if err != nil {
 		h.writeErr(w, err)
 		return
 	}
-	challenge, err := h.repo.CreateFaceChallenge(r.Context(), rider.RiderID)
+	var req struct {
+		Purpose  string `json:"purpose"`
+		DeviceID string `json:"deviceId"`
+	}
+	if r.Body != nil {
+		raw, rerr := io.ReadAll(r.Body)
+		if rerr != nil {
+			httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+			return
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if derr := json.Unmarshal(raw, &req); derr != nil {
+				httpx.Fail(w, http.StatusBadRequest, "bad_request", "invalid request body")
+				return
+			}
+		}
+	}
+	purpose := strings.TrimSpace(req.Purpose)
+	if purpose == "" {
+		purpose = FacePurposeVerify
+	}
+	if !validFacePurpose(purpose) {
+		httpx.Fail(w, http.StatusBadRequest, "invalid_purpose", "purpose must be REGISTER or VERIFY")
+		return
+	}
+	challenge, err := h.issueFaceChallenge(r.Context(), rider.RiderID, purpose, strings.TrimSpace(req.DeviceID))
 	if err != nil {
+		if errors.Is(err, cache.ErrFaceChallengeStoreUnavailable) {
+			httpx.Fail(w, http.StatusServiceUnavailable, "challenge_store_unavailable",
+				"face challenge verification is temporarily unavailable; try again")
+			return
+		}
 		h.writeErr(w, err)
 		return
 	}
@@ -1044,7 +1114,7 @@ func faceRateLimited(w http.ResponseWriter) {
 
 // registerFace handles POST /delivery/face/register: 3-pose enrollment with a single-use nonce.
 func (h *Handler) registerFace(w http.ResponseWriter, r *http.Request) {
-	rider, err := h.currentRider(r.Context())
+	rider, err := h.currentFaceEnroller(r.Context())
 	if err != nil {
 		h.writeErr(w, err)
 		return
@@ -1100,8 +1170,12 @@ func (h *Handler) registerFace(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_selfie_key", serr.Error())
 		return
 	}
+	challengeType, ok := h.consumeFaceChallenge(w, r.Context(), rider.RiderID, FacePurposeRegister, nonce, req.DeviceID, req.LivenessScore)
+	if !ok {
+		return
+	}
 	result, err := h.repo.RegisterFace(r.Context(), rider.RiderID,
-		FacePoseSet{Front: front, Left: left, Right: right}, req.LivenessScore, nonce, selfieKey)
+		FacePoseSet{Front: front, Left: left, Right: right}, req.LivenessScore, challengeType, nonce, selfieKey)
 	switch {
 	case errors.Is(err, ErrFaceAlreadyRegistered):
 		httpx.Fail(w, http.StatusConflict, FaceCodeAlreadyEnrol,
@@ -1183,8 +1257,12 @@ func (h *Handler) verifyFace(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "invalid_selfie_key", serr.Error())
 		return
 	}
+	challengeType, ok := h.consumeFaceChallenge(w, r.Context(), rider.RiderID, FacePurposeVerify, nonce, req.DeviceID, req.LivenessScore)
+	if !ok {
+		return
+	}
 	result, err := h.repo.VerifyFace(r.Context(), rider.RiderID, embedding,
-		strings.ToUpper(strings.TrimSpace(req.Pose)), req.LivenessScore, nonce, selfieKey)
+		strings.ToUpper(strings.TrimSpace(req.Pose)), req.LivenessScore, challengeType, nonce, selfieKey)
 	switch {
 	case errors.Is(err, ErrFaceNotRegistered):
 		httpx.Fail(w, http.StatusConflict, FaceCodeNotRegistered, "register a face before verifying")

@@ -18,6 +18,8 @@ package taxmath
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"sort"
+	"time"
 	"math"
 	"strings"
 )
@@ -61,6 +63,16 @@ type Line struct {
 	// (the store's directory.stores.platform_fee_pct). 0 means a commission-free seller: the fee
 	// and its GST are both zero and the seller keeps the full gross minus statutory TCS/TDS.
 	PlatformFeePct int
+	// HSNCode is the product's GST HSN/SAC classification; empty groups under "" on the invoice.
+	HSNCode string
+}
+
+// HSNSummary is one HSN/rate row of the invoice's GST breakup.
+type HSNSummary struct {
+	HSNCode           string `json:"hsnCode"`
+	GSTRatePct        int    `json:"gstRatePct"`
+	TaxableValuePaisa int64  `json:"taxableValuePaisa"`
+	ProductTaxPaisa   int64  `json:"productTaxPaisa"`
 }
 
 // Breakdown is the immutable money split for one order. All fields are paisa.
@@ -76,6 +88,7 @@ type Breakdown struct {
 	TotalChargedPaisa int64 `json:"totalChargedPaisa"`
 	SellerNetPaisa    int64 `json:"sellerNetPaisa"`
 	EffectiveGSTRate  int   `json:"taxRatePct"`
+	HSNBreakdown      []HSNSummary `json:"hsnBreakdown,omitempty"`
 }
 
 // Compute splits the order's GST-inclusive gross into taxable value, product GST, per-store platform
@@ -97,6 +110,11 @@ func Compute(lines []Line, rates Rates) Breakdown {
 	}
 
 	var b Breakdown
+	type hsnKey struct {
+		hsn  string
+		rate int
+	}
+	hsnTotals := map[hsnKey]*HSNSummary{}
 	for _, l := range lines {
 		gross := l.GrossPaisa
 		if gross < 0 {
@@ -113,6 +131,26 @@ func Compute(lines []Line, rates Rates) Breakdown {
 		// Platform commission: charged per line at the seller-set rate so multi-store orders settle
 		// each vendor's own fee. percentOf returns 0 for a commission-free line (PlatformFeePct 0).
 		b.PlatformFeePaisa += percentOf(gross, float64(l.PlatformFeePct))
+		k := hsnKey{hsn: strings.TrimSpace(l.HSNCode), rate: rate}
+		row, ok := hsnTotals[k]
+		if !ok {
+			row = &HSNSummary{HSNCode: k.hsn, GSTRatePct: rate}
+			hsnTotals[k] = row
+		}
+		row.TaxableValuePaisa += taxable
+		row.ProductTaxPaisa += gross - taxable
+	}
+	if len(hsnTotals) > 0 {
+		b.HSNBreakdown = make([]HSNSummary, 0, len(hsnTotals))
+		for _, row := range hsnTotals {
+			b.HSNBreakdown = append(b.HSNBreakdown, *row)
+		}
+		sort.Slice(b.HSNBreakdown, func(i, j int) bool {
+			if b.HSNBreakdown[i].HSNCode != b.HSNBreakdown[j].HSNCode {
+				return b.HSNBreakdown[i].HSNCode < b.HSNBreakdown[j].HSNCode
+			}
+			return b.HSNBreakdown[i].GSTRatePct < b.HSNBreakdown[j].GSTRatePct
+		})
 	}
 	// GST on the commission is the platform's own liability — recorded on the invoice for the
 	// platform to remit, never withheld from the seller. TCS/TDS stay statutory on the gross.
@@ -160,6 +198,14 @@ type Invoice struct {
 	SellerID            string
 	SellerName          string
 	SellerGSTIN         string
+	// SplitID is the checkout.order_splits row this invoice belongs to (empty for legacy single
+	// invoices). One immutable invoice is issued per seller split.
+	SplitID            string
+	SellerLegalName    string
+	SellerFSSAI        string
+	SellerDrugLicense  string
+	PharmacistName     string
+	PharmacistRegNo    string
 	TaxRatePct          int
 	TaxableValuePaisa   int64
 	ProductTaxPaisa     int64
@@ -171,7 +217,18 @@ type Invoice struct {
 	CouponDiscountPaisa int64
 	TotalPaisa          int64
 	SellerNetPaisa      int64
+	HSNBreakdown        []HSNSummary
 	PDFKey              string
+	PlacedAt            time.Time
+}
+
+// PlacedDateOrNow formats the invoice date (YYYY-MM-DD) from placement time, falling back to today.
+func (i Invoice) PlacedDateOrNow() string {
+	t := i.PlacedAt
+	if t.IsZero() {
+		t = time.Now()
+	}
+	return t.Format("2006-01-02")
 }
 
 // NewInvoice assembles the invoice record from a computed breakdown plus seller identity.
@@ -204,6 +261,7 @@ func NewInvoice(orderID, orderNumber, customerID, sellerID, sellerName, sellerGS
 		CouponDiscountPaisa: couponDiscountPaisa,
 		TotalPaisa:          total,
 		SellerNetPaisa:      b.SellerNetPaisa,
+		HSNBreakdown:        b.HSNBreakdown,
 	}
 }
 

@@ -9,7 +9,9 @@ import {
   DPErrorState,
   DPSkeleton,
 } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { gateway, type PayoutSettings, type RiderPayout } from '@/services/api/GatewayClient';
 import { hs, vs } from '@/utils/responsive';
 import type { DeliveryPartnerStackParamList } from '../navigation';
@@ -20,6 +22,7 @@ type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'EarningsDeta
 
 /** Single-order payout breakdown from `GET /delivery/payouts/{orderId}`. */
 export function EarningsDetailScreen({ navigation, route }: Props) {
+  const styles = useDpStyles(makeStyles);
   const { orderId } = route.params;
   const [payout, setPayout] = useState<RiderPayout | null>(null);
   const [rateCard, setRateCard] = useState<PayoutSettings | null>(null);
@@ -74,8 +77,9 @@ export function EarningsDetailScreen({ navigation, route }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  card: { marginBottom: vs(12) },
-  note: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
-  error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginBottom: vs(10) },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    card: { marginBottom: vs(12) },
+    note: { ...DP_TYPE.caption, color: C.inkMuted },
+    error: { ...DP_TYPE.caption, color: C.danger, marginBottom: vs(10) },
+  });

@@ -516,6 +516,10 @@ export interface ProductRecord {
   attributes?: ProductAttributes;
   isVeg: boolean;
   isPrescription: boolean;
+  /** CDSCO drug schedule (0265): OTC | H | H1 | X. */
+  drugSchedule?: string | undefined;
+  /** GST HSN/SAC code (0265), 4-8 digits. */
+  hsnCode?: string | undefined;
   status: ProductStatus;
   /** Admin moderation note when status is REJECTED (migration 0087). */
   reviewReason?: string | undefined;
@@ -535,9 +539,23 @@ export interface StockRecord {
   batchNo?: string | undefined;
   /** `YYYY-MM-DD`. A past date makes the row unavailable on every server read. */
   expiryDate?: string | undefined;
+  /** Wave 3 unit-count fields (null when the SKU is unlimited/legacy). */
+  stockQty?: number | null | undefined;
+  lowStockThreshold?: number | null | undefined;
+  minQty?: number | null | undefined;
+  maxQty?: number | null | undefined;
 }
 
 /** checkout.orders */
+/** Server-projected direct-call contact (same contract as the mobile client). */
+export interface DirectContactView {
+  label?: string | undefined;
+  phone_display?: string | undefined;
+  phone_e164?: string | undefined;
+  available: boolean;
+  unavailable_reason?: string | undefined;
+}
+
 export interface OrderRecord {
   orderId: string;
   /** Human order number (admin boards). Optional: the seller wire omits it. */
@@ -547,6 +565,9 @@ export interface OrderRecord {
   customerName: string;
   /** Real customer phone, server-provided on the admin boards only. */
   customerPhone?: string | undefined;
+  /** Direct-call contacts from the seller-scoped order detail (`GET /seller/orders/{id}`). */
+  customerContact?: DirectContactView | undefined;
+  riderContact?: DirectContactView | undefined;
   /** Vendor business name, server-provided on the admin boards only. */
   sellerName?: string | undefined;
   /**
@@ -577,6 +598,8 @@ export interface OrderRecord {
   placedAt: string;
   /** When the order last changed status (admin boards). */
   statusDate?: string | undefined;
+  /** Server-side deadline for accepting a NEW seller order. */
+  acceptExpiresAt?: string | undefined;
   slaDueAt: string;
   fulfillment?: string | undefined;
   /**
@@ -584,11 +607,26 @@ export interface OrderRecord {
    * ("250 g"), so a multi-pack order reads "Ghee · 250 g" per line instead of "Ghee" twice.
    */
   lineItems?: OrderLineSummary[] | undefined;
+  /** Server-side fee snapshot, when the wire carries it (seller orders). */
+  priceBreakdown?: OrderPriceBreakdown | undefined;
+}
+
+export interface OrderPriceBreakdown {
+  itemsPaisa: number;
+  productTaxPaisa: number;
+  platformFeePaisa: number;
+  platformGstPaisa: number;
+  deliveryFeePaisa: number;
+  totalChargedPaisa: number;
 }
 
 export interface OrderLineSummary {
   /** Catalog product id (checkout.order_items.product_id) for the order-card stock toggle. */
   productId?: string | undefined;
+  /** checkout.order_items.line_id — used by the Wave 3 out-of-stock toggle. */
+  lineId?: string | undefined;
+  /** True once the seller marked this line out of stock (totals already recomputed). */
+  isOos?: boolean | undefined;
   name: string;
   variant?: string | undefined;
   qty: number;
@@ -995,6 +1033,8 @@ export type PrescriptionFulfillment = "DELIVERY" | "PICKUP";
 
 /** pharma.quote_items — one seller-entered quote line (money in integer paisa on the web). */
 export interface QuoteItemRecord {
+  /** Optional catalog SKU link so Rx order creation reserves that product's stock (FEFO). */
+  productId?: string | undefined;
   name: string;
   qty: number;
   mrpPaisa: number;

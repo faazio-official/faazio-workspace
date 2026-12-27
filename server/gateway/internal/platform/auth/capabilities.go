@@ -243,6 +243,16 @@ func (id Identity) HasCapability(capability string) bool {
 		}
 		return false
 	}
+	if len(id.Capabilities) == 0 {
+		// Pre-0179 and test-injected identities carry no minted set: fall back to the role
+		// baseline so a live session is never locked out after the upgrade.
+		for _, k := range RoleBaseline(id.Role) {
+			if k == capability {
+				return true
+			}
+		}
+		return false
+	}
 	for _, k := range id.Capabilities {
 		if k == "*" || k == capability {
 			return true

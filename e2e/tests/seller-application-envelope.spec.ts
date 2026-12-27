@@ -14,12 +14,12 @@ const shopPhotoId = process.env.E2E_SHOP_PHOTO_ID;
 const missing = !gateway ? "E2E_GATEWAY_URL" : !shopPhotoId ? "E2E_SHOP_PHOTO_ID" : "";
 
 test.describe("seller application duplicate envelope", () => {
-  test.skip(
-    Boolean(missing),
-    `${missing} is not set: the gateway-backed envelope probe was not run`,
-  );
-
   test("a replayed application answers 409 with code and matchedField", async ({ request }) => {
+    if (missing) {
+      throw new Error(
+        `E2E setup error: ${missing} is not set; the gateway-backed envelope probe cannot run`,
+      );
+    }
     // One run identifier per run: the replay is the duplicate, a re-run must never trip a guard
     // left behind by an earlier run (the gateway keeps the shop phone and the contact email).
     const stamp = `${Date.now()}`.slice(-8);

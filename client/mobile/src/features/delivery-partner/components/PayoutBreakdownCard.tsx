@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import AppText from '@/components/AppText';
 import {
@@ -7,7 +7,9 @@ import {
   DPSeparator,
   DPStatusPill,
 } from '@/components/shared/dp';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { type CockpitPalette } from '@/delivery/theme/tokens';
+import { useCockpitColors } from '@/delivery/theme/themeStore';
 import type { RiderPayout } from '@/services/api/GatewayClient';
 import { hs, vs } from '@/utils/responsive';
 import { formatNumber, headlineRupees, lineRupees } from '../format';
@@ -24,6 +26,30 @@ export function paidAmount(payout: RiderPayout): number {
   return payout.status === 'PAID' ? payout.totalPaisa : payout.paidAmountPaisa ?? 0;
 }
 
+const SURGE_REASON_LABELS: Record<string, string> = {
+  night: 'Night',
+  weather: 'Weather',
+  weather_degraded: 'Weather',
+  festival: 'Festival',
+  zone_surge: 'Zone surge',
+};
+
+/** Rider-facing label for the comma-joined backend surge tokens, or null when empty. */
+export function surgeReasonLabel(reason?: string): string | null {
+  if (!reason) return null;
+  const parts = reason
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  const labels = parts.map(
+    (part) =>
+      SURGE_REASON_LABELS[part.toLowerCase()] ??
+      part.charAt(0).toUpperCase() + part.slice(1).replace(/_/g, ' '),
+  );
+  return Array.from(new Set(labels)).join(' + ');
+}
+
 /** ISO `paidAt` as a locale date, or null when absent/invalid. */
 export function paidOnLabel(paidAt?: string): string | null {
   if (!paidAt) return null;
@@ -37,9 +63,12 @@ export function paidOnLabel(paidAt?: string): string | null {
  * numbers can never be laid out two different ways.
  */
 export function PayoutBreakdownCard({ payout, baseDistanceKm, style }: Props) {
+  const C = useCockpitColors();
+  const styles = useMemo(() => makeStyles(C), [C]);
   const paidNow = paidAmount(payout);
   const balance = payout.balancePaisa ?? Math.max(0, payout.totalPaisa - paidNow);
   const paidOn = paidOnLabel(payout.paidAt);
+  const surgeLabel = surgeReasonLabel(payout.surgeReason);
   const baseLabel =
     baseDistanceKm && baseDistanceKm > 0
       ? `Base (first ${formatNumber(baseDistanceKm, Number.isInteger(baseDistanceKm) ? 0 : 1)} km)`
@@ -57,7 +86,7 @@ export function PayoutBreakdownCard({ payout, baseDistanceKm, style }: Props) {
       <DPKeyValueRow label={baseLabel} value={lineRupees(payout.baseRatePaisa)} />
       <DPKeyValueRow label="Extra km" value={lineRupees(payout.extraKmChargePaisa)} />
       <DPKeyValueRow
-        label={payout.surgeReason ? `Surge · ${payout.surgeReason}` : 'Surge'}
+        label={surgeLabel ? `Surge · ${surgeLabel}` : 'Surge'}
         value={lineRupees(payout.surgePaisa)}
         valueTone={payout.surgePaisa > 0 ? 'warning' : undefined}
       />
@@ -73,18 +102,19 @@ export function PayoutBreakdownCard({ payout, baseDistanceKm, style }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  rowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: hs(10),
-  },
-  totalLabel: { ...DP_TYPE.micro, color: DELIVERY.inkMuted },
-  total: {
-    ...DP_TYPE.display,
-    color: DELIVERY.ink,
-    marginTop: vs(4),
-    fontVariant: ['tabular-nums'],
-  },
-});
+const makeStyles = (C: CockpitPalette) =>
+  StyleSheet.create({
+    rowBetween: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: hs(10),
+    },
+    totalLabel: { ...DP_TYPE.micro, color: C.inkMuted },
+    total: {
+      ...DP_TYPE.display,
+      color: C.ink,
+      marginTop: vs(4),
+      fontVariant: ['tabular-nums'],
+    },
+  });

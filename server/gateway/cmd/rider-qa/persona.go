@@ -96,7 +96,24 @@ func (a *app) moveTo(ctx context.Context, s *riderSession, p point) error {
 }
 
 func (a *app) setAvailability(ctx context.Context, s *riderSession, available bool) error {
-	return errOf(a.client.put(ctx, "/delivery/availability", s.Token, map[string]bool{"available": available}, nil))
+	if !available {
+		return errOf(a.client.put(ctx, "/delivery/availability", s.Token, map[string]bool{"available": false}, nil))
+	}
+	// Going online must clear the go-online gates; the legacy availability route rejects true.
+	var res struct {
+		Status  string `json:"status"`
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+	}
+	if e := a.client.post(ctx, "/delivery/go-online", s.Token, map[string]float64{
+		"latitude": s.Where.Lat, "longitude": s.Where.Lng,
+	}, &res); e != nil {
+		return e
+	}
+	if res.Status != "READY" {
+		return fmt.Errorf("go online refused: %s (%s) %s", res.Status, res.Reason, res.Message)
+	}
+	return nil
 }
 
 // startHeartbeats keeps every virtual rider's coordinate fresh for the run, which is what the

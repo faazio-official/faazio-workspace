@@ -412,7 +412,7 @@ export function DistrictCoveragePage() {
                     ) : (
                       <Link
                         href={`/admin/super/districts/${row.districtCode}`}
-                        className="inline-flex min-h-[36px] items-center text-primary hover:underline"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center text-primary hover:underline"
                       >
                         {row.districtCode}
                       </Link>

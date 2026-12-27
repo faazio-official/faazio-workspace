@@ -1,0 +1,11 @@
+appId: com.faazio.deliverypartner
+name: Pickup OTP sheet opens and cancels cleanly
+---
+- assertVisible: "Your route"
+- assertVisible: "Enter seller pickup OTP"
+- tapOn: "Enter seller pickup OTP"
+- assertVisible: "Pickup OTP"
+- assertVisible: "Enter the 4-digit pickup OTP from the seller."
+- tapOn: "Cancel"
+- assertVisible: "Your route"
+- assertVisible: "Enter seller pickup OTP"

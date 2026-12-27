@@ -14,7 +14,7 @@ func TestTicketsAndReturns(t *testing.T) {
 
 	var orderID, userID string
 	if err := pool.QueryRow(ctx, `select order_id, user_id from checkout.orders limit 1`).Scan(&orderID, &userID); err != nil {
-		t.Skipf("no seeded order to attach a return to: %v", err)
+		t.Fatalf("no seeded order to attach a return to: %v", err)
 	}
 
 	tk, err := repo.CreateTicket(ctx, Ticket{UserID: userID, Subject: "Late delivery", Body: "Order arrived late."})
@@ -59,7 +59,7 @@ func TestReturnApprovalMovesOrderToReturned(t *testing.T) {
 		  join directory.stores v on v.id = vid
 		 where o.status = 'Delivered'
 		 limit 1`).Scan(&orderID, &userID, &sellerID, &prevStatus); err != nil {
-		t.Skipf("no delivered order with a vendor seller: %v", err)
+		t.Fatalf("no delivered order with a vendor seller: %v", err)
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `update checkout.orders set status = $1::order_status where order_id = $2`, prevStatus, orderID)

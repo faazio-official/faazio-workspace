@@ -17,7 +17,9 @@ import {
   DPSkeleton,
 } from '@/components/shared/dp';
 import { ChevronRight } from 'lucide-react-native';
-import { DELIVERY, DP_TYPE } from '@/theme/deliveryTokens';
+import { DP_TYPE } from '@/theme/deliveryTokens';
+import { useCockpitColors, type DeliveryTheme } from '@/delivery/theme/themeStore';
+import { useDpStyles } from '@/delivery/theme/useDpStyles';
 import { ms } from '@/utils/responsive';
 import {
   gateway,
@@ -87,6 +89,8 @@ function rateCardNote(card: PayoutSettings | null): string {
 type Props = NativeStackScreenProps<DeliveryPartnerStackParamList, 'Payouts'>;
 
 export function PayoutScreen(_props: Props) {
+  const C = useCockpitColors();
+  const styles = useDpStyles(makeStyles);
   const [payouts, setPayouts] = useState<RiderPayout[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -267,7 +271,7 @@ export function PayoutScreen(_props: Props) {
                       </View>
                       <View style={styles.rowFooter}>
                         <AppText style={styles.rowAction}>View breakdown</AppText>
-                        <ChevronRight size={ms(16)} color={DELIVERY.brand} strokeWidth={1.5} />
+                        <ChevronRight size={ms(16)} color={C.brand} strokeWidth={1.5} />
                       </View>
                     </DPSectionCard>
                   </Pressable>
@@ -291,7 +295,7 @@ export function PayoutScreen(_props: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: DeliveryTheme) => StyleSheet.create({
   flex: { flex: 1 },
   summaryRow: { marginBottom: vs(10) },
   codRow: {
@@ -299,18 +303,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: hs(10),
     padding: hs(14),
-    borderRadius: DELIVERY.radius.lg,
-    backgroundColor: DELIVERY.warningTint,
+    borderRadius: C.radius.lg,
+    backgroundColor: C.warningTint,
   },
-  codLabel: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
-  codNote: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(2) },
-  codValue: { ...DP_TYPE.title, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
-  note: { ...DP_TYPE.caption, color: DELIVERY.inkMuted, marginTop: vs(10) },
-  error: { ...DP_TYPE.caption, color: DELIVERY.danger, marginTop: vs(10) },
-  section: { marginTop: DELIVERY.space.SECTION },
+  codLabel: { ...DP_TYPE.label, color: C.ink, fontWeight: '600' },
+  codNote: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(2) },
+  codValue: { ...DP_TYPE.title, color: C.ink, fontVariant: ['tabular-nums'] },
+  note: { ...DP_TYPE.caption, color: C.inkMuted, marginTop: vs(10) },
+  error: { ...DP_TYPE.caption, color: C.danger, marginTop: vs(10) },
+  section: { marginTop: C.space.SECTION },
   row: { marginBottom: vs(10) },
   rowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: hs(10) },
-  rowTitle: { ...DP_TYPE.label, color: DELIVERY.ink, fontWeight: '600' },
+  rowTitle: { ...DP_TYPE.label, color: C.ink, fontWeight: '600' },
   rowAmount: {
     flexDirection: 'row',
     alignItems: 'baseline',
@@ -318,8 +322,8 @@ const styles = StyleSheet.create({
     gap: hs(10),
     marginTop: vs(10),
   },
-  rowTotalLabel: { ...DP_TYPE.caption, color: DELIVERY.inkMuted },
-  rowTotal: { ...DP_TYPE.title, color: DELIVERY.ink, fontVariant: ['tabular-nums'] },
+  rowTotalLabel: { ...DP_TYPE.caption, color: C.inkMuted },
+  rowTotal: { ...DP_TYPE.title, color: C.ink, fontVariant: ['tabular-nums'] },
   rowPressed: { opacity: 0.85 },
   rowFooter: {
     flexDirection: 'row',
@@ -328,5 +332,5 @@ const styles = StyleSheet.create({
     gap: hs(2),
     marginTop: vs(10),
   },
-  rowAction: { ...DP_TYPE.caption, color: DELIVERY.brand, fontWeight: '600' },
+  rowAction: { ...DP_TYPE.caption, color: C.brand, fontWeight: '600' },
 });

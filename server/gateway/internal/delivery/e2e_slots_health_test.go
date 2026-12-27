@@ -64,6 +64,28 @@ func seedRider(t *testing.T, pool *pgxpool.Pool, tag string) e2eRider {
 	t.Cleanup(func() {
 		pool.Exec(t.Context(), `delete from delivery.delivery_boys where rider_id=$1`, f.riderID)
 	})
+
+	// Slot booking (0264) requires the rider inside a LIVE zone with at least one H3 cell; seed
+	// a per-test zone and remove it with the rider.
+	zoneID := "zone-e2e-" + tag + "-" + sfx
+	if _, err := pool.Exec(t.Context(), `
+		insert into delivery.zones
+		  (zone_code, zone_name, district_code, state_code, is_active, zone_id, status, slot_capacity)
+		values ($1, 'E2E Zone', 'TNA', 'TN', true, $1, 'LIVE', 50)`, zoneID); err != nil {
+		t.Fatalf("seed zone: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		insert into delivery.zone_h3_cells (h3_cell, zone_id, resolution, assigned_by)
+		values ($1, $2, 7, 'e2e')`, "e2e-"+sfx, zoneID); err != nil {
+		t.Fatalf("seed zone cell: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		update delivery.delivery_boys set zone_id=$1 where rider_id=$2`, zoneID, f.riderID); err != nil {
+		t.Fatalf("assign zone: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(t.Context(), `delete from delivery.zones where zone_id=$1`, zoneID)
+	})
 	return f
 }
 

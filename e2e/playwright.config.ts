@@ -3,7 +3,9 @@ import { defineConfig } from "@playwright/test";
 // One E2E workspace for the monorepo. Specs that need the gateway read E2E_GATEWAY_URL and skip
 // loudly when it is absent (see .opencode/skills/e2e-flow-verifier/SKILL.md rule 3); the
 // landing-page-only spec runs wherever the landing page itself can start.
-const landingBaseURL = process.env.E2E_LANDING_URL || "http://127.0.0.1:3100";
+// Keep the landing dev server on its own port: the partner portal dev server already owns 3100,
+// and reusing it here silently audits portal 404s as if they were landing routes.
+const landingBaseURL = process.env.E2E_LANDING_URL || "http://127.0.0.1:3210";
 
 export default defineConfig({
   testDir: "./tests",
@@ -22,7 +24,7 @@ export default defineConfig({
     ? undefined
     : {
         command:
-          "npm --prefix ../client/web/landingpage run dev -- --host 127.0.0.1 --port 3100 --strictPort",
+          "npm --prefix ../client/web/landingpage run dev -- --host 127.0.0.1 --port 3210 --strictPort",
         url: landingBaseURL,
         reuseExistingServer: true,
         timeout: 300_000,

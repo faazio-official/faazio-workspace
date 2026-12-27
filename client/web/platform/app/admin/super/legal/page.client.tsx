@@ -121,7 +121,7 @@ export default function LegalDocumentsPage() {
                       v{doc.version}
                     </span>
                   </p>
-                  <p className="truncate text-[12px] text-muted-foreground">{doc.summary || doc.slug}</p>
+                  <p className="break-words text-[12px] text-muted-foreground">{doc.summary || doc.slug}</p>
                   <p className="num mt-1 text-[11px] text-muted-foreground">
                     Last updated {doc.updatedAt ? formatDateTime(doc.updatedAt) : "—"}
                     {doc.updatedBy ? ` · by ${doc.updatedBy}` : ""}

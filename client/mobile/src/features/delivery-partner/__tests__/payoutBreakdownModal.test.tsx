@@ -70,6 +70,28 @@ describe('PayoutBreakdownModal (payout in-page popup)', () => {
     expect(screen.getByText('Balance')).toBeTruthy();
   });
 
+  it('maps backend surge tokens to readable labels', async () => {
+    await render(
+      <PayoutBreakdownModal
+        visible
+        payout={{ ...payout, surgeReason: 'night,weather_degraded,zone_surge' }}
+        onClose={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Surge · Night + Weather + Zone surge')).toBeTruthy();
+  });
+
+  it('dedupes weather and weather_degraded into one label', async () => {
+    await render(
+      <PayoutBreakdownModal
+        visible
+        payout={{ ...payout, surgeReason: 'weather,weather_degraded' }}
+        onClose={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Surge · Weather')).toBeTruthy();
+  });
+
   it('renders nothing for the body when no payout is selected', async () => {
     await render(<PayoutBreakdownModal visible={false} payout={null} onClose={jest.fn()} />);
     expect(screen.queryByText('Payout breakdown')).toBeNull();

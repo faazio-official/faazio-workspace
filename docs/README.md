@@ -9,10 +9,9 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 3. **`UI_DESIGN_SYSTEM.md`** — required before any UI work (web platform, landing page, mobile app).
 4. **`DEVELOPER_ONBOARDING.md`** — get a device booting in ~15 minutes.
 5. `data/DATA_CONTROL.md` — data ownership & status matrix (authoritative).
-6. **`user-interaction-workflow/README.md`** — authoritative end-to-end flows per app (customer, seller, delivery, shared).
-7. **`FAAZIO_USER_FLOW_GUIDE.md`** — client-facing visual map of the customer app + partner web portal (Mermaid diagrams + button tables).
-8. `PAGE_CATALOG.md` (root) — every screen/path in the app.
-9. `PENDING_WORK.md` (root) — repo-level backlog (server/DB/web/data); app-only backlog lives in `client/mobile/PENDING_WORK.md`.
+6. **`flows/INDEX.md`** — canonical end-to-end flow specs and acceptance tests (single flow authority).
+7. **`MASTER_AUDIT.md`** — single living cross-app feature/action matrix, durability arteries, known gaps and test status.
+8. `MASTER_AUDIT.md` — single living cross-app audit (consolidated legacy flow/audit notes).
 
 ## Map
 
@@ -20,7 +19,6 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 |---|---|---|
 | [DEVELOPER_ONBOARDING.md](./DEVELOPER_ONBOARDING.md) | Numbered getting-started guide (setup → run → verify) | Everyone |
 | [UI_DESIGN_SYSTEM.md](./UI_DESIGN_SYSTEM.md) | **UI authority** + **brand colour SSOT** (Faazio Blue §5): unslop direction, nine passes, tokens, theme contract, per-surface playbooks, done checklist | Anyone touching UI |
-| [FAAZIO_USER_FLOW_GUIDE.md](./FAAZIO_USER_FLOW_GUIDE.md) | **Client-facing visual workflow guide**: customer-app + partner-portal screens, buttons, Mermaid diagrams and quick-reference tables. Must be updated on every flow change (AGENTS.md hard rule 16) | Clients / product / QA / everyone |
 | [UI_AUDIT_RUBRIC.md](./UI_AUDIT_RUBRIC.md) | **Super Admin UI & metrics rubric**: KPI-card rules, cognitive psychology laws (Hick, Miller, Fitts), DOM geometry audit standard, analytics event taxonomy (customer app → Go → Postgres), per-domain metric checklist | Engineers / product / QA |
 | [SUPERADMIN_AUDIT.md](./SUPERADMIN_AUDIT.md) | **Super Admin audit tracker**: every `/admin/super` route with prod errors, missing stats cards/metrics, UX issues, status (`PENDING`/`IN_PROGRESS`/`BLOCKED`/`DONE`) and verbatim per-route evidence | Engineers / product |
 | [BRAND_COLOR_MIGRATION.md](./BRAND_COLOR_MIGRATION.md) | Historical royal-purple → brand-blue accent change log + revert command (colour definition lives in [UI_DESIGN_SYSTEM.md](./UI_DESIGN_SYSTEM.md) §5) | Design / maintainers |
@@ -42,10 +40,8 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 | [architecture/server-gateway-plan.md](./architecture/server-gateway-plan.md) | Deep dive: production monolith + scaling-stage Go Chi microservices plan | Engineers / infra |
 | [architecture/db-schema.md](./architecture/db-schema.md) | Deep dive: production DB schemas + scaling-stage microservice targets (tables, datatypes, sample rows) | Engineers / infra |
 | [architecture/caching-cloudflare-valkey.md](./architecture/caching-cloudflare-valkey.md) | Deep dive: Cloudflare edge + Aiven Valkey cache layer | Engineers / infra |
-| [user-interaction-workflow/README.md](./user-interaction-workflow/README.md) | **Flow authority**: end-to-end user interactions per app (trigger → steps → state → API → DB → success/error/empty) | Everyone |
-| [user-interaction-workflow/KNOWN_GAPS.md](./user-interaction-workflow/KNOWN_GAPS.md) | Living audit of partial/incomplete flows and no-mocks violations | Engineers / reviewers |
-| [engineering/QA_DISCOVERY.md](./engineering/QA_DISCOVERY.md) | Forensic audit of the working tree (modules, workflows, database, API, testing, defects) | Engineers / product |
-| [engineering/THREE_LAYER_FOUNDATION_PLAN.md](./engineering/THREE_LAYER_FOUNDATION_PLAN.md) | Three-layer engineering foundation: Batch 0 preparation report and Batch 1–4 implementation plan (docs, Graphify, verification) | Engineers / agents |
+| [flows/INDEX.md](./flows/INDEX.md) | **Flow authority**: canonical end-to-end flow specs and acceptance tests | Everyone |
+| [MASTER_AUDIT.md](./MASTER_AUDIT.md) | **Audit authority**: cross-app feature matrix, known gaps and consolidated legacy audit facts | Engineers / reviewers |
 | [RUNBOOKS/RELEASE.md](./RUNBOOKS/RELEASE.md) | Build, sign, and ship Android + iOS | Release / DevOps |
 | [RUNBOOKS/CI_PIPELINE.md](./RUNBOOKS/CI_PIPELINE.md) | GitHub Actions build + release flow (Android/server, gh CLI, secrets) plus the Codemagic iOS pipeline | Release / DevOps |
 | [RUNBOOKS/IOS_RELEASE_WITHOUT_MACOS.md](./RUNBOOKS/IOS_RELEASE_WITHOUT_MACOS.md) | iOS releases from Linux — Codemagic builds/signs/uploads, submit to App Store review from the browser, no macOS needed | Release / DevOps |
@@ -61,7 +57,6 @@ Operational and architectural documentation for the **Faazio SuperApp**.
 
 - **Terminology:** **"web app" / "the web app"** means the **web platform** — `client/web/` (Next.js Partner Portal at `client/web/platform/`, plus the landing page at `client/web/landingpage/`). **"app" / "mobile app"** means the React Native SuperApp at `client/mobile/`.
 - **Architecture deep-dives** live under `docs/architecture/`.
-- **User-flow docs** live under `docs/user-interaction-workflow/<app>/<domain>/`; any flow change updates its page in the same change.
-- **Visual flow guide:** `docs/FAAZIO_USER_FLOW_GUIDE.md` must be updated (matching diagram **and** button table) in the same change as any user-facing flow, screen, route, tab or button change — by every agent/harness (opencode, Cline, Claude Code, etc.).
+- **User-flow docs** live under `docs/flows/<domain>/`; any flow change updates its spec in the same change and records cross-app status in `docs/MASTER_AUDIT.md`.
 - **Operational guides / runbooks** live under `docs/RUNBOOKS/`.
 - When you add a doc, add it to this index and to the `docs/` tree in root `AGENTS.md`.

@@ -188,6 +188,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return withRequestID(empty, id);
   }
 
+  // A 204 (DELETE replies) likewise rejects any body, even an empty buffer.
+  if (upstream.status === 204) {
+    const empty = new NextResponse(null, { status: 204, headers });
+    if (rotated) setAuthCookies(empty, rotated, slot, rememberPersisted(req, slot));
+    return withRequestID(empty, id);
+  }
+
   // Small JSON reads are buffered before the response starts. Streaming `upstream.body` means a
   // gateway socket dropped mid-payload reaches the browser as ERR_CONNECTION_CLOSED (headers are
   // already out, so no status can be sent); buffering turns that into a retryable 503 instead.

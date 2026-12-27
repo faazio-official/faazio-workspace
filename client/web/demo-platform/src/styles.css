@@ -1,0 +1,584 @@
+/* Hallmark · checked: 2026-11-01 · genre: modern-minimal (inferred)
+ * floor: fixed focus rings, sticky shell, input/chart contrast, 10px tracked labels, 320px overflow
+ * built: the project · redesign: polish · v2.1.0 (theme layer: auto / light / dark)
+ *
+ * Seller console reference layer (seller app vite reference): Figtree + brand/status/nav tokens
+ * + sheet/fade animations. Loaded once, but only the seller chrome applies `.font-seller` and the
+ * new tokens (bg-brand, bg-info, bg-nav, ...) — admin consoles keep IBM Plex Sans + Faazio blue.
+ * @import url(<figtree>) MUST stay first (CSS @import ordering).
+ */
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400..800&display=swap");
+@import "tailwindcss" source(none);
+@source "../src";
+@source "../app";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Faazio Partner Portal design system.
+ *
+ * One cool graphite ramp, Faazio blue as the only accent, figures in tabular
+ * mono. Faazio Blue is defined once in `docs/UI_DESIGN_SYSTEM.md` §5; the code
+ * anchor is `--brand-blue`. Ink #0F172A, page bg #F6F8FB, success #059669,
+ * warning #D97706, danger #DC2626. Sector colours (MART blue, FOOD green,
+ * PHARMA coral) are semantic and appear only in sector labels and the sector
+ * mix chart.
+ *
+ * THEMING
+ * Every surface token is defined twice: `:root` is the light theme, `.dark` is
+ * the dark theme. The `<html>` element carries the class, set before first
+ * paint by the inline script in `app/layout.tsx` (see `src/lib/theme`).
+ * Because every component reads tokens rather than literals, both themes are
+ * complete: no component needs a `dark:` variant to look right.
+ *
+ * The sidebar is part of the same ramp as the content — it is a quiet surface
+ * step, never a black slab against a white page. That is what the `--sidebar-*`
+ * tokens are for; do not paint the shell with `--ink-*`.
+ *
+ * Add a new token in `:root` AND `.dark`, then register it in `@theme inline`.
+ */
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Seller console (vite reference) type — applied by `.font-seller`, never the default. */
+  --font-seller: "Figtree", Inter, ui-sans-serif, system-ui, sans-serif;
+  /* Display face for money statements: a system serif, so nothing is downloaded and the page
+   * mirrors the quiet-counter paper bill. Used through `font-display`, never as the default. */
+  --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, ui-serif, serif;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-interactive: var(--interactive);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-statement: var(--statement);
+  --color-statement-foreground: var(--statement-foreground);
+  --color-statement-muted: var(--statement-muted);
+  --color-statement-rule: var(--statement-rule);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-ink: var(--ink);
+  --color-ink-foreground: var(--ink-foreground);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-border: var(--ink-border);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-active-foreground: var(--sidebar-active-foreground);
+  --color-mart: var(--mart);
+  --color-food: var(--food);
+  --color-pharma: var(--pharma);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Seller console accent/status set (vite reference hue family). Brand is the coral accent,
+   * info is the reference's blue; soft tints derive from each token so dark mode stays correct. */
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-success-soft: var(--success-soft);
+  --color-warning-soft: var(--warning-soft);
+  --color-nav: var(--nav);
+  --color-nav-foreground: var(--nav-foreground);
+
+  /* Motion curves (docs/UI_DESIGN_SYSTEM.md §3 Pass 9). Entrances ease out;
+   * on-screen movement eases in and out. Durations live in `:root` below. */
+  --ease-entrance: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* ── Light theme ─────────────────────────────────────────────────────────── */
+:root {
+  color-scheme: light;
+  --radius: 0.75rem;
+
+  /* Seller mobile chrome metrics. These are the single source of truth for the
+   * floating bottom nav height/gap, shared by the nav itself and every fixed
+   * action bar so nothing overlaps or leaves a magic-pixel gap. */
+  --seller-nav-gap: 0.75rem;
+  --seller-nav-h: 3.5rem;
+
+  /* Faazio Blue — the single brand anchor (docs/UI_DESIGN_SYSTEM.md §5).
+   * Every brand/accent token below derives from or references this value. */
+  --brand-blue: #1627e9;
+
+  /* Quiet-counter statement surface — the simulated paper bill on the pricing rate sheet and the
+   * customer's fulfilment step. It carries its own warm ink so it reads as printed paper rather
+   * than an interactive surface; the action colour is still `--primary` (Faazio Blue). */
+  --statement: #fbf7f0;
+  --statement-foreground: #2a2622;
+  --statement-muted: #6b6259;
+  --statement-rule: #e4daca;
+
+  --background: oklch(0.972 0.004 250);
+  --foreground: oklch(0.19 0.04 265);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.19 0.04 265);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.19 0.04 265);
+
+  --primary: var(--brand-blue);
+  --primary-foreground: oklch(0.99 0 0);
+  --interactive: var(--brand-blue);
+
+  /* L1 recessed fills sit *above* the L0 canvas lightness-wise (lighter), then
+   * `--card`/`--popover` (pure white, L1/L2) rise above them. */
+  --secondary: oklch(0.985 0.003 250);
+  --secondary-foreground: oklch(0.19 0.04 265);
+  --muted: oklch(0.988 0.003 250);
+  --muted-foreground: oklch(0.53 0.026 258);
+  --accent: oklch(0.945 0.02 255);
+  --accent-foreground: oklch(0.34 0.09 262);
+
+  --destructive: oklch(0.58 0.219 27);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.5 0.13 163);
+  --success-foreground: oklch(0.99 0 0);
+  --warning: oklch(0.6 0.15 62);
+  --warning-foreground: oklch(0.99 0 0);
+
+  --border: oklch(0.918 0.011 250);
+  --input: oklch(0.66 0.02 258);
+  --ring: var(--brand-blue);
+  --overlay: oklch(0.19 0.04 265 / 0.4);
+  --focus-on-ink: oklch(0.9 0.02 250);
+
+  /* Sidebar: a quiet step of the same ramp, not a separate dark world. */
+  --sidebar: oklch(0.968 0.007 255);
+  --sidebar-foreground: oklch(0.19 0.04 265);
+  --sidebar-muted: oklch(0.53 0.026 258);
+  --sidebar-border: oklch(0.918 0.011 250);
+  --sidebar-active: oklch(1 0 0);
+  --sidebar-active-foreground: oklch(0.34 0.09 262);
+
+  /* Genuinely dark surfaces only: the help popover and the seed banner. */
+  --ink: oklch(0.19 0.04 265);
+  --ink-foreground: oklch(0.97 0.005 250);
+  --ink-muted: oklch(0.68 0.022 258);
+  --ink-border: oklch(0.28 0.035 263);
+
+  --mart: var(--brand-blue);
+  --food: oklch(0.5 0.15 148);
+  --pharma: oklch(0.56 0.15 40);
+
+  /* Data series: one accent leads, the rest are neutral steps of the ramp. */
+  --chart-1: var(--brand-blue);
+  --chart-2: oklch(0.52 0.02 258);
+  --chart-3: oklch(0.68 0.018 258);
+  --chart-4: oklch(0.8 0.014 258);
+  --chart-5: oklch(0.89 0.011 258);
+
+  /* Seller console accents. `brand` is the Faazio Blue anchor (unified with the
+   * console accent); soft tints mix from the token so they stay theme-correct.
+   * `info` is a distinct semantic blue used only by seller chrome. */
+  --brand: var(--brand-blue);
+  --brand-soft: color-mix(in oklab, var(--brand) 13%, var(--card));
+  --info: oklch(0.52 0.17 255);
+  --info-soft: color-mix(in oklab, var(--info) 13%, var(--card));
+  --success-soft: color-mix(in oklab, var(--success) 13%, var(--card));
+  --warning-soft: color-mix(in oklab, var(--warning) 14%, var(--card));
+  --nav: oklch(0.22 0.01 260);
+  --nav-foreground: oklch(0.85 0.005 260);
+  --promo-from: oklch(0.94 0.025 20);
+  --promo-to: oklch(0.96 0.018 40);
+
+  /* No shadows in either theme: elevation is expressed by surface steps and hairlines. */
+}
+
+/* ── Dark theme ──────────────────────────────────────────────────────────── */
+.dark {
+  color-scheme: dark;
+
+  /* The statement paper at night: neutral dark grey, same ink role. */
+  --statement: #1c1c1c;
+  --statement-foreground: #f5f5f5;
+  --statement-muted: #a8a8a8;
+  --statement-rule: #333333;
+
+  /* Pitch-black canvas with a pure-grey elevation ramp (no hue in surfaces):
+   * ink 0.08 < sidebar 0.10 < muted/secondary 0.13 < card 0.17 < popover 0.21. */
+  --background: oklch(0 0 0);
+  --foreground: oklch(0.96 0.004 250);
+  --card: oklch(0.17 0 0);
+  --card-foreground: oklch(0.96 0.004 250);
+  /* L3 floating modal/dropdown, strictly lighter than the L2 muted/secondary. */
+  --popover: oklch(0.21 0 0);
+  --popover-foreground: oklch(0.96 0.004 250);
+
+  /* On dark, the Faazio Blue anchor (#1627E9) lifts so it still clears 4.5:1 as
+   * text on the card surface; the anchor itself stays `--brand-blue`. */
+  --primary: oklch(0.72 0.16 266);
+  --primary-foreground: oklch(0.18 0.02 265);
+  --interactive: oklch(0.78 0.13 266);
+
+  --secondary: oklch(0.13 0 0);
+  --secondary-foreground: oklch(0.96 0.004 250);
+  --muted: oklch(0.13 0 0);
+  --muted-foreground: oklch(0.72 0.02 258);
+  --accent: oklch(0.2 0 0);
+  --accent-foreground: oklch(0.93 0.03 258);
+
+  --destructive: oklch(0.68 0.19 25);
+  --destructive-foreground: oklch(0.16 0.02 265);
+  --success: oklch(0.72 0.14 163);
+  --success-foreground: oklch(0.16 0.02 265);
+  --warning: oklch(0.79 0.14 70);
+  --warning-foreground: oklch(0.16 0.02 265);
+
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.72 0.16 266);
+  --overlay: oklch(0 0 0 / 0.72);
+  --focus-on-ink: oklch(0.9 0.02 250);
+
+  /* Sidebar sits one grey step below the recessed fills, on the black canvas. */
+  --sidebar: oklch(0.1 0 0);
+  --sidebar-foreground: oklch(0.95 0.004 250);
+  --sidebar-muted: oklch(0.7 0.02 258);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-active: oklch(0.17 0 0);
+  --sidebar-active-foreground: oklch(0.97 0.01 258);
+
+  --ink: oklch(0.08 0 0);
+  --ink-foreground: oklch(0.95 0.005 250);
+  --ink-muted: oklch(0.7 0.02 258);
+  --ink-border: oklch(1 0 0 / 10%);
+
+  --mart: oklch(0.72 0.16 266);
+  --food: oklch(0.72 0.14 152);
+  --pharma: oklch(0.72 0.13 45);
+
+  --chart-1: oklch(0.72 0.16 266);
+  --chart-2: oklch(0.74 0.02 258);
+  --chart-3: oklch(0.6 0.018 258);
+  --chart-4: oklch(0.46 0.016 258);
+  --chart-5: oklch(0.36 0.014 258);
+
+  /* Seller console accents on dark: brand lifts the Faazio Blue anchor a step above the card
+   * surface so it stays readable; the nav pill stays a dark-but-visible step so the active tab
+   * (`bg-background/15`) still reads. */
+  --brand: oklch(0.72 0.16 266);
+  --brand-soft: color-mix(in oklab, var(--brand) 18%, var(--card));
+  --info: oklch(0.68 0.15 255);
+  --info-soft: color-mix(in oklab, var(--info) 20%, var(--card));
+  --success-soft: color-mix(in oklab, var(--success) 20%, var(--card));
+  --warning-soft: color-mix(in oklab, var(--warning) 22%, var(--card));
+  --nav: oklch(0.2 0 0);
+  --nav-foreground: oklch(0.65 0 0);
+  /* Promotional banners are a tinted surface with a border, not a competing
+   * full-bleed accent gradient: quiet tints stay inside the 10% accent budget. */
+  --promo-from: oklch(0.94 0.03 20);
+  --promo-to: oklch(0.96 0.02 40);
+
+  /* Depth on dark comes from surface steps and hairlines, not shadows. */
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  html {
+    font-size: 13px;
+    scrollbar-color: color-mix(in oklab, var(--color-muted-foreground) 45%, transparent) transparent;
+  }
+
+  /* The console ships a dense 13px root for desktop. On phones that same root
+   * scaled every rem down to 81% — 9.75px labels and ~23px tap targets, which
+   * is below the mobile floor (docs/UI_DESIGN_SYSTEM.md: "never zoom a dense
+   * preview down"). Give the seller console a true 16px root below md so its
+   * type, spacing and tap targets return to normal; desktop/admin keep 13px.
+   * Scoped with :has so admin routes (no `.font-seller`) are untouched. */
+  @media (max-width: 767px) {
+    html:has(.font-seller) {
+      font-size: 16px;
+    }
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    caret-color: var(--color-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-primary) 22%, transparent);
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Native controls (selects, date pickers, scrollbars) follow the theme. */
+  input,
+  select,
+  textarea {
+    color-scheme: inherit;
+  }
+
+  /* iOS Safari auto-zooms any field whose font is < 16px on focus, which then
+   * shoves fixed bars out of place. Even with a 16px root, `text-sm`/`text-xs`
+   * controls resolve below 16px, so every seller field is pinned to exactly
+   * 16px on mobile. Desktop keeps the compact sizing. */
+  @media (max-width: 767px) {
+    .font-seller input,
+    .font-seller select,
+    .font-seller textarea {
+      font-size: 16px;
+    }
+  }
+}
+
+@utility num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Elevation on every surface comes from its background step and hairline border. */
+@utility surface {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-border);
+  /* 16px outer shell: a 16px padded card nests an 8px inner radius cleanly. */
+  border-radius: 16px;
+}
+
+/* Standalone wordmark scale for 14px (h-14) header/sidebar chrome (the console
+   lockup is wordmark-only). Mirrors the landing page's
+   .wordmark-logo{height:31px} scaled down for console density. */
+@utility brand-wordmark {
+  height: 20px;
+  width: auto;
+}
+
+@utility focus-ringed {
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Keyboard focus on genuinely dark surfaces (help popover, seed banner). */
+@utility focus-ring-ink {
+  &:focus-visible {
+    outline: 2px solid var(--focus-on-ink);
+    outline-offset: 2px;
+  }
+}
+
+/* ── Seller console (vite reference) utilities ───────────────────────────── */
+/* Figtree for seller chrome only; admin surfaces keep IBM Plex Sans. */
+@utility font-seller {
+  font-family: var(--font-seller);
+}
+@utility bg-promo {
+  background-image: linear-gradient(110deg, var(--promo-from), var(--promo-to));
+}
+@utility bg-info-gradient {
+  background-image: linear-gradient(180deg, var(--info-soft), var(--background));
+}
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+/* ── Motion (docs/UI_DESIGN_SYSTEM.md §3 Pass 9) ─────────────────────────── */
+/* One token set for the whole console. Exits are 20% shorter than entrances;
+ * dropdowns sit in the 150–250ms band. Springs are reserved for drag and never
+ * used for discrete UI. */
+:root {
+  --motion-press: 120ms;
+  --motion-menu: 180ms;
+  --motion-enter: 240ms;
+  --motion-exit: 192ms;
+  --motion-move: 280ms;
+  --motion-stagger: 30ms;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes popover-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+@keyframes success-pulse {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@utility animate-sheet {
+  animation: sheet-up var(--motion-enter) var(--ease-entrance);
+}
+@utility animate-fade {
+  animation: fade-in var(--motion-enter) var(--ease-entrance);
+}
+@utility animate-popover-in {
+  animation: popover-in var(--motion-menu) var(--ease-entrance);
+}
+@utility animate-popover-out {
+  animation: popover-out var(--motion-exit) var(--ease-entrance);
+}
+@utility animate-success-pulse {
+  animation: success-pulse 600ms var(--ease-move);
+}
+
+/* Press feedback: buttons scale to 0.97; a moving switch/slider thumb stretches
+ * by 12%. Both are timed (never spring-tweened). */
+@utility press-scale {
+  transition: transform var(--motion-press) var(--ease-entrance);
+  &:active {
+    transform: scale(0.97);
+  }
+}
+@utility knob-stretch {
+  transition: transform var(--motion-press) var(--ease-entrance);
+  &:active {
+    transform: scale(1.12);
+  }
+}
+
+/* Stagger the first visible rows by 30ms each (docs/UI_DESIGN_SYSTEM.md §3). */
+@utility stagger-rows {
+  & > * {
+    animation: fade-in var(--motion-enter) var(--ease-entrance) both;
+  }
+  & > *:nth-child(1) {
+    animation-delay: calc(0 * var(--motion-stagger));
+  }
+  & > *:nth-child(2) {
+    animation-delay: calc(1 * var(--motion-stagger));
+  }
+  & > *:nth-child(3) {
+    animation-delay: calc(2 * var(--motion-stagger));
+  }
+  & > *:nth-child(4) {
+    animation-delay: calc(3 * var(--motion-stagger));
+  }
+  & > *:nth-child(5) {
+    animation-delay: calc(4 * var(--motion-stagger));
+  }
+  & > *:nth-child(6) {
+    animation-delay: calc(5 * var(--motion-stagger));
+  }
+  & > *:nth-child(7) {
+    animation-delay: calc(6 * var(--motion-stagger));
+  }
+  & > *:nth-child(n + 8) {
+    animation-delay: calc(7 * var(--motion-stagger));
+  }
+}
+
+@media (max-width: 639px) {
+  button,
+  [role="button"],
+  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  textarea {
+    min-height: 44px;
+  }
+  button,
+  [role="button"],
+  select {
+    min-width: 44px;
+  }
+  a.focus-ringed,
+  a.inline-flex,
+  a.btn {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

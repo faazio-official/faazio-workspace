@@ -268,7 +268,7 @@ func (e *wave1Env) storeSeller() (string, string) {
 	err := e.pool.QueryRow(context.Background(),
 		`select id, seller_id from directory.stores where coalesce(seller_id, '') <> '' limit 1`).Scan(&storeID, &sellerID)
 	if err != nil {
-		e.t.Skipf("no seeded store with a seller: %v", err)
+		e.t.Fatalf("no seeded store with a seller: %v", err)
 	}
 	return storeID, sellerID
 }
